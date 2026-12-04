@@ -18,16 +18,38 @@ Two failure modes are covered:
 import asyncio
 from unittest.mock import MagicMock
 
-from civ_mcp import end_turn
+from civ_mcp import end_turn, game_lifecycle
 from civ_mcp.end_turn import STALE_PENDING_SECS, should_resend_end_turn
 from civ_mcp.game_state import GameState
 from civ_mcp.lua.congress import (
     WORLD_CONGRESS_CONTEXTS,
     build_congress_submit,
     build_world_congress_dismiss,
+    congress_screens_close_lua,
     parse_world_congress_dismiss,
 )
 from civ_mcp.lua.notifications import BLOCKING_TOOL_MAP, parse_local_turn_state
+
+
+class _ScriptedConn:
+    """Replays queued InGame replies, then empty ones; records Lua sent."""
+
+    lua_states: dict[int, str] = {}
+
+    def __init__(self, replies: list[list[str]]):
+        self._replies = list(replies)
+        self.sent: list[str] = []
+
+    async def execute_write(self, lua: str) -> list[str]:
+        self.sent.append(lua)
+        return self._replies.pop(0) if self._replies else []
+
+
+def _screen_block(name: str) -> str:
+    """The part of the shared close fragment that handles one context."""
+    blocks = [b for b in congress_screens_close_lua().split("do local c = ") if b]
+    (block,) = [b for b in blocks if f'"/InGame/{name}"' in b]
+    return block
 
 
 # ---------------------------------------------------------------------------
@@ -76,12 +98,74 @@ class TestCongressScreenCoverage:
 
     def test_dismiss_popup_covers_every_context(self):
         """dismiss_popup's Phase 1 list named only Popup/Intro."""
-        import inspect
+        conn = _ScriptedConn([["DISMISSED|WorldCongressBetweenTurns"]])
+        result = asyncio.run(game_lifecycle.dismiss_popup(conn))
+        phase1 = conn.sent[0]
+        for name in WORLD_CONGRESS_CONTEXTS:
+            assert phase1.count(f'"/InGame/{name}"') == 1, name
+        assert "WorldCongressBetweenTurns" in result
 
-        from civ_mcp import game_lifecycle
 
-        src = inspect.getsource(game_lifecycle.dismiss_popup)
-        assert "WORLD_CONGRESS_CONTEXTS" in src
+class TestCongressScreenClosePaths:
+    """Each screen is closed the way its own Lua closes it.
+
+    WorldCongressPopup.ShowPopup pushes InputContext.Popup and only its own
+    ClosePopup pops it; WorldCongressBetweenTurns.OnHide releases an engine
+    event reference. Both handlers no-op once the context is hidden, so
+    hiding the context from outside leaves that state behind.
+    """
+
+    def test_popup_closes_through_its_own_close_handler(self):
+        assert "LuaEvents.DiplomacyActionView_HideCongress()" in _screen_block(
+            "WorldCongressPopup"
+        )
+
+    def test_between_turns_closes_through_its_own_hide_handler(self):
+        assert (
+            "LuaEvents.WorldCongressPopup_HideWorldCongressBetweenTurns()"
+            in _screen_block("WorldCongressBetweenTurns")
+        )
+
+    def test_intro_is_dequeued_without_reopening_the_popup(self):
+        block = _screen_block("WorldCongressIntro")
+        assert "UIManager:DequeuePopup(c)" in block
+        assert "WorldCongressIntro_ShowWorldCongress" not in block
+
+    def test_own_close_path_runs_before_the_direct_hide(self):
+        for name in WORLD_CONGRESS_CONTEXTS:
+            block = _screen_block(name)
+            assert block.index("pcall(") < block.index("SetHide(true)"), name
+            assert "if not c:IsHidden() then" in block, name
+
+    def test_no_unpaired_input_context_pop(self):
+        """Only WorldCongressPopup pushes an input context, and its own
+        handler pops it. A PopContext here would unbalance the stack for the
+        other two screens."""
+        assert "PopContext" not in congress_screens_close_lua()
+        conn = _ScriptedConn([[]])
+        asyncio.run(game_lifecycle.dismiss_popup(conn))
+        for name in WORLD_CONGRESS_CONTEXTS:
+            start = conn.sent[0].index(f'"/InGame/{name}"')
+            assert "PopContext" not in conn.sent[0][start : start + 200], name
+
+    def test_every_builder_uses_the_shared_close_fragment(self):
+        fragment = congress_screens_close_lua()
+        assert fragment in build_world_congress_dismiss()
+        assert fragment in build_world_congress_dismiss(
+            only_type="ENDTURN_BLOCKING_WORLD_CONGRESS_LOOK"
+        )
+        assert fragment in build_congress_submit()
+
+    def test_submit_closes_screens_before_submitting(self):
+        lua = build_congress_submit()
+        assert lua.index("WorldCongressPopup") < lua.index("WORLD_CONGRESS_SUBMIT_TURN")
+        assert lua.index("WORLD_CONGRESS_SUBMIT_TURN") < lua.index("ACTION_ENDTURN")
+
+    def test_report_mode_names_each_screen(self):
+        lua = congress_screens_close_lua(report=True)
+        for name in WORLD_CONGRESS_CONTEXTS:
+            assert f'print("DISMISSED|{name}")' in lua
+        assert "DISMISSED|" not in congress_screens_close_lua()
 
 
 class TestParseDismiss:

@@ -185,33 +185,56 @@ print("{SENTINEL}")
 
 
 # The World Congress LuaContexts under /InGame, as declared in Gathering
-# Storm's InGame.xml.  Results and proposals are stages of WorldCongressPopup,
+# Storm's InGame.xml, each with the Lua that closes it the way the screen's
+# own script does.  Results and proposals are stages of WorldCongressPopup,
 # not contexts of their own.
-WORLD_CONGRESS_CONTEXTS: tuple[str, ...] = (
-    "WorldCongressPopup",
-    "WorldCongressIntro",
-    "WorldCongressBetweenTurns",
-)
+#
+# Hiding a context from outside skips the cleanup its own handler does, and
+# that handler then no-ops because the context is no longer visible:
+#   WorldCongressPopup         ClosePopup() pairs UIManager:DequeuePopup with
+#                              Input.PopContext() for the InputContext.Popup
+#                              that ShowPopup() pushed.
+#   WorldCongressBetweenTurns  OnHide() releases the engine event reference
+#                              taken on LocalPlayerTurnEnd before dequeuing.
+#   WorldCongressIntro         OnClose() is DequeuePopup plus a LuaEvent that
+#                              opens WorldCongressPopup.  It pushes no input
+#                              context and holds no lock, so dequeue alone.
+_CONGRESS_SCREEN_CLOSE: dict[str, str] = {
+    "WorldCongressPopup": "LuaEvents.DiplomacyActionView_HideCongress()",
+    "WorldCongressIntro": "UIManager:DequeuePopup(c)",
+    "WorldCongressBetweenTurns": (
+        "LuaEvents.WorldCongressPopup_HideWorldCongressBetweenTurns()"
+    ),
+}
+
+WORLD_CONGRESS_CONTEXTS: tuple[str, ...] = tuple(_CONGRESS_SCREEN_CLOSE)
 
 
-def _hide_congress_screens_lua(counter: str = "hidden") -> str:
-    """Lua fragment hiding every World Congress screen, counting into `counter`.
+def congress_screens_close_lua(counter: str = "hidden", report: bool = False) -> str:
+    """Lua fragment closing every visible World Congress screen (InGame context).
 
-    SetHide() alone is not enough: the popup stays queued in UIManager and can
-    re-assert itself on the next UI tick, so dequeue before hiding.
+    Counts the screens closed into the local `counter`.  With `report`, also
+    prints DISMISSED|<context> for each one.
+
+    A screen still showing after its own close path ran is dequeued and
+    hidden directly, so the outcome does not depend on that path.
     """
-    names = ", ".join(f'"{n}"' for n in WORLD_CONGRESS_CONTEXTS)
-    return (
-        f"local {counter} = 0; "
-        f"for _, n in ipairs({{{names}}}) do "
-        f'  local c = ContextPtr:LookUpControl("/InGame/" .. n); '
-        f"  if c and not c:IsHidden() then "
-        f"    pcall(function() UIManager:DequeuePopup(c) end); "
-        f"    c:SetHide(true); "
-        f"    {counter} = {counter} + 1 "
-        f"  end "
-        f"end; "
-    )
+    parts = [f"local {counter} = 0; "]
+    for name, close in _CONGRESS_SCREEN_CLOSE.items():
+        announce = f'print("DISMISSED|{name}"); ' if report else ""
+        parts.append(
+            f'do local c = ContextPtr:LookUpControl("/InGame/{name}"); '
+            "if c and not c:IsHidden() then "
+            f"pcall(function() {close} end); "
+            "if not c:IsHidden() then "
+            "pcall(function() UIManager:DequeuePopup(c) end); "
+            "c:SetHide(true) "
+            "end; "
+            f"{counter} = {counter} + 1; "
+            f"{announce}"
+            "end end; "
+        )
+    return "".join(parts)
 
 
 def build_world_congress_dismiss(only_type: str | None = None) -> str:
@@ -263,7 +286,7 @@ def build_world_congress_dismiss(only_type: str | None = None) -> str:
         "    end) "
         "  end "
         "end; "
-        + _hide_congress_screens_lua()
+        + congress_screens_close_lua()
         + 'print("WC_DISMISSED|" .. dismissed .. "|" .. hidden); '
         f'print("{SENTINEL}")'
     )
@@ -290,7 +313,7 @@ def build_congress_submit() -> str:
     """
     return (
         "local me = Game.GetLocalPlayer(); "
-        + _hide_congress_screens_lua()
+        + congress_screens_close_lua()
         + "UI.RequestPlayerOperation(me, PlayerOperations.WORLD_CONGRESS_SUBMIT_TURN, {}); "
         "UI.RequestAction(ActionTypes.ACTION_ENDTURN); "
         'print("OK:CONGRESS_SUBMITTED"); '

@@ -77,9 +77,6 @@ async def dismiss_popup(conn: GameConnection) -> str:
         "PopupDialog",
         "BoostUnlockedPopup",
         "GreatWorkShowcase",
-        # All congress screens, not just Popup/Intro — any one of them left up
-        # holds the end-turn lock.
-        *lq.WORLD_CONGRESS_CONTEXTS,
     ]
     checks = []
     for name in popup_names:
@@ -92,6 +89,10 @@ async def dismiss_popup(conn: GameConnection) -> str:
             f'  print("DISMISSED|{name}") '
             f"end end"
         )
+    # World Congress screens close through their own handlers rather than the
+    # generic dequeue + PopContext above: only WorldCongressPopup pushes an
+    # input context, and WorldCongressBetweenTurns holds an engine event lock.
+    checks.append("do " + lq.congress_screens_close_lua(report=True) + "end")
     # LeaderScene 3D model: SetHide does NOT clear the C++ 3D viewport.
     # Must fire Events.HideLeaderScreen() to unload the 3D leader model.
     checks.append(

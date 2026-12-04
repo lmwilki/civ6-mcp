@@ -68,6 +68,7 @@ from civ_mcp.lua.congress import (  # noqa: F401
     build_register_wc_voter,
     build_world_congress_dismiss,
     build_world_congress_query,
+    congress_screens_close_lua,
     parse_world_congress_dismiss,
     parse_world_congress_response,
 )
