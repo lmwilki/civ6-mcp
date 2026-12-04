@@ -8,7 +8,7 @@ Connect any MCP-compatible client — Claude Code, Codex, Gemini CLI, or your ow
 
 ## Capabilities
 
-76 tools covering the full gameplay loop:
+77 tools covering the full gameplay loop:
 
 - **Units** — list, move, attack, fortify, found cities, build improvements, promote, upgrade
 - **Cities** — inspect, set production, purchase units/buildings with gold, manage focus

@@ -276,6 +276,8 @@ WC fires synchronously inside `end_turn()` — register votes **before** calling
 4. `end_turn()` — handler fires, votes deploy, turn advances
 5. If `end_turn` still reports **World Congress Session** after voting, a congress screen is holding the turn — call `advance_world_congress()` then `end_turn()` again. Repeatedly calling `end_turn()` alone will loop forever.
 
+`advance_world_congress()` does not skip the vote. While the session is still waiting for your vote on a resolution it refuses and dismisses nothing — vote with steps 1-3 first. If the session is already open when you get to it (`get_world_congress` shows IN SESSION), `queue_wc_votes` casts and submits your votes immediately.
+
 - `hash`: from `get_world_congress`; `option`: 1=A / 2=B; `target`: player_id resolved to list index at runtime; `votes`: max to spend
 - 1 free vote per resolution (costs nothing — worth casting)
 - Extra votes cost 6/18/36/60/90/126... cumulative favor
