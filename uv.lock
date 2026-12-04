@@ -33,6 +33,19 @@ wheels = [
 ]
 
 [[package]]
+name = "agent-client-protocol"
+version = "1.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "pydantic-core" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/1b/36/d3b373c96fbfe5dd76ad70b25826b2017cf5ffe61df2a19d85e5947c0d0c/agent_client_protocol-1.1.0.tar.gz", hash = "sha256:1ef6932a0d95aed6bed4fc9680ce78f3d552780b7fe4704722a177a1ea445040", size = 204148, upload-time = "2026-11-26T00:49:55.969Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a9/d1/2566083a7bd351a19a68c767974167271c4cdb754443c3137fe14653deb2/agent_client_protocol-1.1.0-py3-none-any.whl", hash = "sha256:41c0860f28eee5dcc32c1e22d451008eb8280872dad5f938360a252021e52fd1", size = 134977, upload-time = "2026-11-26T00:49:54.504Z" },
+]
+
+[[package]]
 name = "aioboto3"
 version = "15.5.0"
 source = { registry = "https://pypi.org/simple" }
@@ -564,7 +577,7 @@ requires-dist = [
     { name = "huggingface-hub", marker = "extra == 'publish'", specifier = ">=1.13" },
     { name = "inspect-ai", marker = "extra == 'evals'", specifier = ">=0.3.203" },
     { name = "inspect-ai", marker = "extra == 'scout'", specifier = ">=0.3.203" },
-    { name = "inspect-scout", marker = "extra == 'scout'", specifier = ">=0.4" },
+    { name = "inspect-scout", marker = "extra == 'scout'", specifier = ">=0.4.25" },
     { name = "matplotlib", marker = "extra == 'analysis'", specifier = ">=3.10.8" },
     { name = "mcp", specifier = ">=1.20,<2" },
     { name = "mlcroissant", marker = "extra == 'publish'", specifier = ">=1.1" },
@@ -1648,7 +1661,7 @@ wheels = [
 
 [[package]]
 name = "inspect-ai"
-version = "0.3.204"
+version = "0.3.205"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aioboto3" },
@@ -1689,14 +1702,14 @@ dependencies = [
     { name = "zipp" },
     { name = "zstandard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/07/9b/543f97f4cb0e747ba3c3f9a428acbe4b1fbce4d355c7c2b4bcb239706f19/inspect_ai-0.3.204.tar.gz", hash = "sha256:8ee6e5752a18b98c07811bf31b15f252a27a0c4c3a76cddc733583ef84be6a59", size = 44580385, upload-time = "2026-04-02T21:20:07.774Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1d/c3/8bfb094eb18c034ce5ab9a85cf06a0cd946b4fcd04a7ae388293c553e201/inspect_ai-0.3.205.tar.gz", hash = "sha256:18d706199d0cfcb52b9de3d26c4cd279b5c83633189d1ba99c2c49ce874d2a60", size = 44995911, upload-time = "2026-04-04T16:11:51.438Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4e/83/f93f8794cf9907a99c072b3b3d977df9aeab539bbb939d814928d18773e8/inspect_ai-0.3.204-py3-none-any.whl", hash = "sha256:470ec6832e9de4cb54fafdcfa89e9c3045d31cd502c2afba7fe87b1bf4364f88", size = 35373431, upload-time = "2026-04-02T21:19:59.236Z" },
+    { url = "https://files.pythonhosted.org/packages/41/15/ca8c41984928fe3ce9ac95487b4284285d400a26bc0ac4e1ef280af00aaf/inspect_ai-0.3.205-py3-none-any.whl", hash = "sha256:4b673714b03e400036792bf31885a4815ef0dcebb4524808e8b2d8210d20b434", size = 35801282, upload-time = "2026-04-04T16:11:45.004Z" },
 ]
 
 [[package]]
 name = "inspect-scout"
-version = "0.4.19"
+version = "0.4.25"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -1708,6 +1721,7 @@ dependencies = [
     { name = "ijson" },
     { name = "importlib-metadata" },
     { name = "inspect-ai" },
+    { name = "inspect-swe" },
     { name = "jinja2" },
     { name = "jsonlines" },
     { name = "jsonschema" },
@@ -1730,9 +1744,30 @@ dependencies = [
     { name = "wrapt" },
     { name = "zstandard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1f/8f/7498686a4e55bb58c46bff88756a65ff4585a53d7ccc509a3577b621165d/inspect_scout-0.4.19.tar.gz", hash = "sha256:4cc4f3a27489e67c717a38f46d0375b43f840bc79f0b4921e19b24fec4278aaf", size = 2868899, upload-time = "2026-02-17T08:44:43.868Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0b/ee/8bef4e612f3da74c9acd2e6573057101e1cc5f6d0e0216a8e779fe130824/inspect_scout-0.4.25.tar.gz", hash = "sha256:3f90470e57c76f8bca3398ccf66b089fb161a4dc79528fb1aaeafda697260936", size = 2537851, upload-time = "2026-04-04T16:14:58.168Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/64/7c/f9099564ec6ecd80b8387639e667032db3ad2344acca13c6217fb1095d1a/inspect_scout-0.4.19-py3-none-any.whl", hash = "sha256:e4cd90b81879b7d8aad252e44e2ff68236e316987fb90e8ed98e1c5b9e958546", size = 2983086, upload-time = "2026-02-17T08:44:41.341Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/f2/3f6e55ed6daf8785acc83901dfe62b83e0a28e869d284cac1d122ae5111e/inspect_scout-0.4.25-py3-none-any.whl", hash = "sha256:cbdca96ccc05f3f1d6adf4dd27acc6a2b5e4e7a5e4662a5fdec9afa3793172f9", size = 2647058, upload-time = "2026-04-04T16:14:55.844Z" },
+]
+
+[[package]]
+name = "inspect-swe"
+version = "0.2.47"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "agent-client-protocol" },
+    { name = "anyio" },
+    { name = "httpx" },
+    { name = "inspect-ai" },
+    { name = "nest-asyncio" },
+    { name = "platformdirs" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "sniffio" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d7/6d/08d7f6f24fa24cecadfec461bb02a4a3d0f645dbbec03bd6e9999d5b9d72/inspect_swe-0.2.47.tar.gz", hash = "sha256:5920f4573222a0cb7034011f7815c9bad841ccf2a0b83101f9afde60ed6c99d3", size = 68093, upload-time = "2026-04-13T19:47:20.937Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/65/98/c240888167e0018ed84f448c92bd65b41a877275c4a7f4e09823c8220237/inspect_swe-0.2.47-py3-none-any.whl", hash = "sha256:ed5c22b22ebae73ac0d597f6e045908f6c3a3b229ca164cf3c5c7a24a9dcd43a", size = 95100, upload-time = "2026-04-13T19:47:19.463Z" },
 ]
 
 [[package]]
@@ -2524,6 +2559,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/0c/f7/addf1087b860ac60e6f382240f64fb99f8bfb532bb06f7c542b83c29ca61/multidict-6.7.1-cp314-cp314t-win_amd64.whl", hash = "sha256:497bde6223c212ba11d462853cfa4f0ae6ef97465033e7dc9940cdb3ab5b48e5", size = 53542, upload-time = "2026-01-26T02:46:08.809Z" },
     { url = "https://files.pythonhosted.org/packages/4c/81/4629d0aa32302ef7b2ec65c75a728cc5ff4fa410c50096174c1632e70b3e/multidict-6.7.1-cp314-cp314t-win_arm64.whl", hash = "sha256:2bbd113e0d4af5db41d5ebfe9ccaff89de2120578164f86a5d17d5a576d1e5b2", size = 44719, upload-time = "2026-01-26T02:46:11.146Z" },
     { url = "https://files.pythonhosted.org/packages/81/08/7036c080d7117f28a4af526d794aab6a84463126db031b007717c1a6676e/multidict-6.7.1-py3-none-any.whl", hash = "sha256:55d97cc6dae627efa6a6e548885712d4864b81110ac76fa4e534c03819fa4a56", size = 12319, upload-time = "2026-01-26T02:46:44.004Z" },
+]
+
+[[package]]
+name = "nest-asyncio"
+version = "1.6.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/83/f8/51569ac65d696c8ecbee95938f89d4abf00f47d58d48f6fbabfe8f0baefe/nest_asyncio-1.6.0.tar.gz", hash = "sha256:6f172d5449aca15afd6c646851f4e31e02c598d553a667e38cafa997cfec55fe", size = 7418, upload-time = "2024-01-21T14:25:19.227Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a0/c4/c2971a3ba4c6103a3d10c4b0f24f461ddc027f0f09763220cf35ca1401b3/nest_asyncio-1.6.0-py3-none-any.whl", hash = "sha256:87af6efd6b5e897c81050477ef65c62e2b2f35d51703cae01aff2905b1852e1c", size = 5195, upload-time = "2024-01-21T14:25:17.223Z" },
 ]
 
 [[package]]

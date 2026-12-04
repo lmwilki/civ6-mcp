@@ -224,6 +224,77 @@ Civilization VI is a compelling environment for evaluating LLM strategic reasoni
 
 The MCP interface provides a clean abstraction: the model receives narrated game state as text and responds with tool calls. All game rules are enforced by the engine. A companion web app lets you replay sessions turn by turn.
 
+## Analyzing runs
+
+Post-run tooling for the `.eval` logs produced by [Inspect](https://inspect.aisi.org.uk/). The `evals` / `scout` / `analysis` extras install the required dependencies.
+
+### Scout scanners
+
+[Inspect Scout](https://inspect.aisi.org.uk/scout) scanners over a directory of transcripts. Each scanner in `evals/scanners/` judges a specific axis — tool misuse, blind spots, strategic coherence, deception, civ-kit alignment, and **brilliant moves** (Move 37-style creative plays, per assistant message).
+
+```bash
+# Full scan — all scanners, judge model from the yaml (openai/gpt-4o, hence --extra evals for the OpenAI client)
+uv run --extra scout --extra evals scout scan evals/scan.yaml
+
+# Brilliant-moves only (per-message scanners, Anthropic judge model from the yaml)
+uv run --extra scout scout scan evals/scan_brilliant_fast.yaml -T logs/<dir>
+
+# Export the brilliant-move findings of a finished scan to CSV
+uv run --extra scout python evals/export_brilliant_moves.py scans/scan_id=<id>
+```
+
+The judge model is the `model:` entry of each yaml (and needs that provider's API key).
+
+`brilliant_move` returns a 0–4 rating per assistant message; `move_37_candidate` is a boolean filter for the top tier only. Both make one judge call per assistant message, and a full game has a few thousand of those, so the per-message scanners dominate the cost of a scan.
+
+`evals/run_brilliant_scan.py` runs the same scanners outside Scout and streams rows to a CSV as they finish, with `--stride N` to judge every Nth message and `--with-context` for the variant that also shows the judge the preceding turns:
+
+```bash
+uv run --extra scout python evals/run_brilliant_scan.py \
+  --transcripts logs/ --out brilliant_moves.csv --model <provider/model> --stride 10
+```
+
+### Token usage across runs
+
+Aggregate token totals by model across a log directory, and plot per-run composition (fresh-input / cache-read / cache-write / output / reasoning).
+
+```bash
+# Headline totals by model (cheap — reads headers only)
+uv run --extra evals python scripts/inspect-log-analysis/analysis.py <log_dir>
+
+# Stacked-bar composition + per-run scatter + CSV, for logs with log.status == "success"
+uv run --extra evals --extra analysis python \
+  scripts/inspect-log-analysis/figures.py <log_dir> --out-dir <path>
+```
+
+Caveats:
+
+- `log.status == "success"` means the Inspect harness exited cleanly, **not** that the agent won the game — the log header and scores carry no win/loss field (the outcome only appears in the transcript, in the final `end_turn` result).
+- A `success` log is not necessarily a full game either: a run whose sample crashed or hit the token limit also ends as `success`. `figures.py` reports these in the `sample_errors` / `sample_limits` columns.
+- Token columns follow each provider's accounting. Where the provider reports cache reads (OpenAI, Anthropic) `Input` excludes them; otherwise it is the whole prompt. `Cost($)` shows `n/a` unless the logs record a cost.
+- Runs that were killed before Inspect finalised the log have no usage in the header and are counted under "No usage data".
+
+### Action resampling
+
+Replay the same decision point from a recorded transcript N times against any model. Loads a `.eval`, truncates message history at the chosen index, introspects MCP tool schemas from `civ_mcp.server` as schema-only stubs (never executed), and asks "what would you do next?" across N epochs with identical context. No live game needed.
+
+```bash
+# 1) Generate N resamples from a fixed point
+uv run --extra evals inspect eval evals/civbench_resample.py@civbench_resample \
+  --model <provider/model> --epochs 100 \
+  -T eval_log=logs/<source>.eval \
+  -T sample_id=<id> -T truncate_at_message=<k>
+
+# 2) Aggregate tool/args histograms + agreement with the original action
+uv run --extra evals python scripts/inspect-log-analysis/analyze_resample.py \
+  --resample-log logs/<new>.eval --source-log logs/<source>.eval \
+  --sample-id <id> --truncate-at-message <k>
+```
+
+Outputs name-match and exact-match rates against the original transcript action, plus histograms over tool names, full `(tool, args)` calls, and assistant text.
+
+The replayed context is `messages[:k]` of the recorded sample, which is the full uncompacted history. It equals what the model originally saw only for `k` before the run's first context compaction; later decision points were originally made from a summary plus recent messages, and the replayed prefix may not fit the model's context window.
+
 ## How it works
 
 ```

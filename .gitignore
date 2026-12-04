@@ -40,6 +40,8 @@ docs/paper/
 evals/saves/*.Civ6Save  # benchmark saves are tracked
 evals/.resume_context.md
 eval-logs/
+/scans/
+scripts/inspect-log-analysis/figures/
 .vercel
 scripts/mission_control.sh
 docs/agent-essays/
