@@ -10,26 +10,21 @@ function gitDescribe(): string {
   }
 }
 
+// `next build` writes plain files to out/ for Cloudflare. `next dev` keeps the
+// local-only API routes (route.local.ts) that read ~/.civ6-mcp from disk.
+const isBuild = process.argv.includes("build");
+
 const nextConfig: NextConfig = {
   devIndicators: false,
+  output: isBuild ? "export" : undefined,
+  pageExtensions: isBuild
+    ? ["tsx", "ts", "mdx"]
+    : ["local.ts", "tsx", "ts", "mdx"],
+  images: { unoptimized: true },
   env: {
     NEXT_PUBLIC_GIT_VERSION: gitDescribe(),
   },
-  async headers() {
-    return [
-      {
-        source: "/(.*)",
-        headers: [
-          { key: "X-Frame-Options", value: "DENY" },
-          { key: "X-Content-Type-Options", value: "nosniff" },
-          {
-            key: "Referrer-Policy",
-            value: "strict-origin-when-cross-origin",
-          },
-        ],
-      },
-    ];
-  },
+  // Response headers live in public/_headers.
 };
 
 const withMDX = createMDX();
