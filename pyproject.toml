@@ -1,6 +1,6 @@
 [project]
 name = "civ6-mcp"
-version = "1.1.8"
+version = "1.1.11"
 description = "MCP server for Civilization VI — lets LLM agents read game state and play"
 readme = "README.md"
 license = "MIT"
@@ -57,6 +57,14 @@ launcher = ["civ6-mcp[launcher-macos]"]  # backward compat alias
 analysis = [
     "matplotlib>=3.10.8",
     "pandas>=2.3.3",
+]
+publish = [
+    "fsspec>=2024.6",
+    "adlfs>=2024.7",
+    "pyarrow>=18.0",
+    "huggingface-hub>=1.13",
+    "mlcroissant>=1.1",
+    "httpx>=0.28",
 ]
 
 [project.urls]
