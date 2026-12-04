@@ -4,6 +4,7 @@
 
 The focus shifted from running games to packaging the results. The dataset publisher pipeline exports all telemetry to HuggingFace with Croissant 1.1 metadata for the NeurIPS Evaluations & Datasets track submission. Several reliability features landed in parallel from ongoing eval runs across the fleet.
 
+- **City-state war, peace and levy**: `send_diplomatic_action` now declares surprise war on city-states and takes a new `LEVY_MILITARY` action (suzerain only); `propose_peace` ends a war with a city-state. City-states take plain player operations (`DIPLOMACY_DECLARE_WAR`, `DIPLOMACY_MAKE_PEACE`, `LEVY_MILITARY`) rather than diplomacy sessions, gated by the same checks as the game's City-States screen. `get_city_states` shows war state, levy cost, duration and turns left. Ported from rossklin/civ6-mcp; not yet verified in a live game on this codebase.
 - **HuggingFace dataset publisher**: End-to-end pipeline (`scripts/publish_hf/`) for staging, exporting parquet tables, generating Croissant 1.1 metadata, validating, and uploading to HuggingFace.
 - **NeurIPS anonymization**: RAI metadata fields, identity redaction in parquet exports, anonymous HF account.
 - **Game-over watchdog**: Detect victories even when the LLM stops calling tools — polls game state on a background timer.
