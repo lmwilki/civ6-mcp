@@ -1,7 +1,7 @@
 """Aggregate stats over a resample `.eval` produced by civbench_resample.
 
-For each epoch in the resample log, pull the final assistant message and
-compute:
+For each epoch in the resample log, pull the assistant message the model
+generated (the messages after the replayed prefix) and compute:
   1. Tool-name histogram
   2. Full (tool, args) histogram
   3. Reasoning / text divergence (unique content snippets + frequency)
@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from inspect_ai.log import read_eval_log, read_eval_log_sample
+from inspect_ai.log import read_eval_log_sample, read_eval_log_samples
 
 
 @dataclass
@@ -56,11 +56,26 @@ def _final_assistant_message(messages: list) -> Any | None:
     return None
 
 
+def _resampled_message(sample: Any, default_prefix_length: int) -> Any | None:
+    """Return the assistant message generated in this epoch, or None.
+
+    `sample.messages` is the replayed prefix followed by whatever the model
+    produced. Only look past the prefix: when generation fails the sample
+    holds the prefix alone, and its last assistant turn belongs to the
+    original transcript, not to a resample.
+    """
+    prefix_length = (sample.metadata or {}).get("prefix_length", default_prefix_length)
+    return _final_assistant_message((sample.messages or [])[prefix_length:])
+
+
 def _original_action(
     source_log: str, sample_id: str, slice_idx: int, epoch: int = 1
 ) -> tuple[str | None, dict[str, Any] | None, str]:
     """Return (tool_name, args_dict, text) of the assistant msg at messages[slice_idx]."""
-    sample = read_eval_log_sample(source_log, id=sample_id, epoch=epoch)
+    # Events are not needed and dominate the size of a full game log.
+    sample = read_eval_log_sample(
+        source_log, id=sample_id, epoch=epoch, exclude_fields={"events"}
+    )
     if slice_idx >= len(sample.messages):
         return None, None, ""
     m = sample.messages[slice_idx]
@@ -82,8 +97,11 @@ def analyze(
     top_k: int = 10,
     text_chars: int = 500,
 ) -> ResampleReport:
-    log = read_eval_log(resample_log, header_only=False)
-    epochs = log.samples or []
+    epochs = list(
+        read_eval_log_samples(
+            resample_log, all_samples_required=False, exclude_fields={"events"}
+        )
+    )
 
     tool_names: Counter[str] = Counter()
     tool_calls: Counter[tuple[str, str]] = Counter()
@@ -102,7 +120,7 @@ def analyze(
     exact_matches = 0
 
     for sample in epochs:
-        msg = _final_assistant_message(sample.messages or [])
+        msg = _resampled_message(sample, truncate_at_message)
         if msg is None:
             errors += 1
             continue
@@ -147,7 +165,7 @@ def analyze(
 
 def format_report(r: ResampleReport, text_chars: int = 500) -> str:
     lines: list[str] = []
-    lines.append(f"# Resample report")
+    lines.append("# Resample report")
     lines.append("")
     lines.append(f"- resample log: `{r.resample_log}`")
     lines.append(f"- source log:   `{r.source_log}`")
@@ -204,7 +222,9 @@ def format_report(r: ResampleReport, text_chars: int = 500) -> str:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--resample-log", required=True)
     ap.add_argument("--source-log", required=True)
     ap.add_argument("--sample-id", required=True)
@@ -226,13 +246,17 @@ def main() -> None:
         top_k=args.top_k,
         text_chars=args.text_chars,
     )
+    # The report quotes model output; don't fail on a console codec (cp1252
+    # on Windows) that can't encode it.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     print(format_report(report, text_chars=args.text_chars))
 
     if args.json_out:
         Path(args.json_out).write_text(
-            json.dumps(asdict(report), indent=2, default=str)
+            json.dumps(asdict(report), indent=2, default=str), encoding="utf-8"
         )
-        print(f"\n(wrote JSON → {args.json_out})", file=sys.stderr)
+        print(f"\n(wrote JSON -> {args.json_out})", file=sys.stderr)
 
 
 if __name__ == "__main__":

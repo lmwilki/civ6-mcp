@@ -10,6 +10,15 @@ in-process from `civ_mcp.server`, and the resulting stub tools raise if
 invoked. We use `generate(tool_calls='none')` so the model emits one
 tool_call (or text) per epoch and we stop.
 
+Caveats:
+  - The CivBench agent runs with context compaction. A sample's `messages`
+    are the full uncompacted history, so `messages[:k]` matches what the
+    model originally saw only when `k` is before the run's first compaction.
+    Beyond that the original model saw a summary plus recent messages, and
+    the replayed prefix can be larger than the model's context window.
+  - Tool schemas come from the current `civ_mcp.server`, not from the
+    recorded run, so they differ if the tools changed since the log was made.
+
 Usage:
     uv run --extra evals inspect eval evals/civbench_resample.py@civbench_resample \\
         --model openai/azure/gpt-5.2 \\
@@ -41,8 +50,7 @@ from inspect_ai import Task, task
 from inspect_ai.dataset import Sample
 from inspect_ai.log import read_eval_log_sample
 from inspect_ai.solver import chain, generate, use_tools
-from inspect_ai.tool import ToolDef
-from inspect_ai.tool._tool_params import ToolParam, ToolParams
+from inspect_ai.tool import ToolDef, ToolParams
 
 
 def _make_named_stub(tool_name: str):
@@ -61,28 +69,20 @@ def _make_named_stub(tool_name: str):
 
 
 def _mcp_tool_to_tooldef(mcp_tool) -> ToolDef:
-    """Convert an MCP Tool (from FastMCP.list_tools()) to an inspect ToolDef."""
-    schema = mcp_tool.inputSchema or {}
-    props = schema.get("properties", {}) or {}
-    required = schema.get("required", []) or []
+    """Convert an MCP Tool (from FastMCP.list_tools()) to an inspect ToolDef.
 
-    tparam_props: dict[str, ToolParam] = {}
-    for name, prop in props.items():
-        tparam_props[name] = ToolParam(
-            type=prop.get("type"),
-            # Inspect validates that every parameter has a non-empty
-            # description; fall back to the param name when the MCP schema
-            # omits one.
-            description=prop.get("description") or name,
-            default=prop.get("default"),
-            enum=prop.get("enum"),
-            items=prop.get("items"),
-        )
+    Mirrors Inspect's own MCP conversion (validate the whole input schema)
+    so the model sees the same parameter schemas as in the recorded run.
+    Reading only each property's top-level `type` drops the type of
+    optional parameters, which MCP expresses as `anyOf: [T, null]`.
+    """
+    tparams = ToolParams.model_validate(mcp_tool.inputSchema or {})
+    for name, param in tparams.properties.items():
+        # Inspect validates that every parameter has a non-empty
+        # description; fall back to the param name when the MCP schema
+        # omits one.
+        param.description = param.description or name
 
-    tparams = ToolParams(
-        properties=tparam_props,
-        required=list(required),
-    )
     return ToolDef(
         tool=_make_named_stub(mcp_tool.name),
         name=mcp_tool.name,
@@ -103,7 +103,11 @@ def _load_prefix(
     eval_log: str, sample_id: str, truncate_at_message: int, epoch: int = 1
 ) -> list:
     """Load messages from a source .eval, truncated at `truncate_at_message`."""
-    source = read_eval_log_sample(eval_log, id=sample_id, epoch=epoch)
+    # Events are not needed and dominate the size of a full game log
+    # (several GB of memory once deserialised).
+    source = read_eval_log_sample(
+        eval_log, id=sample_id, epoch=epoch, exclude_fields={"events"}
+    )
     messages = list(source.messages)
     if truncate_at_message < 1 or truncate_at_message > len(messages):
         raise ValueError(
