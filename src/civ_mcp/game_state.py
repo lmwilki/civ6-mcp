@@ -1622,6 +1622,10 @@ class GameState:
             if visible:
                 parts = []
                 for s in visible:
+                    if s.cap <= 0:
+                        # No stockpile economy before Gathering Storm
+                        parts.append(f"{s.name} {s.amount}")
+                        continue
                     net = s.per_turn - s.demand + s.imported
                     parts.append(f"{s.name} {s.amount}/{s.cap} ({net:+d}/t)")
                 lines.append(f"Resources: {', '.join(parts)}")
@@ -1731,6 +1735,8 @@ def _action_result(lines: list[str]) -> str:
     for line in lines:
         if line.startswith("OK:"):
             return line[3:]
+        if line.startswith(lq.UNSUPPORTED_PREFIX):
+            return f"Error: {line[len(lq.UNSUPPORTED_PREFIX) :]}"
         if line.startswith("ERR:"):
             return f"Error: {line[4:]}"
     # No OK/ERR found — return all lines for debugging

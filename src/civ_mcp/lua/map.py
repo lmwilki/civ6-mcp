@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from civ_mcp.lua._helpers import (
+    _LUA_COMPAT,
     _LUA_RES_VISIBLE,
     SENTINEL,
     _bail,
@@ -485,7 +486,9 @@ def build_empire_resources_query() -> str:
     NEARBY lines for unclaimed resources within 5 tiles of cities.
     Runs in InGame context for GetResourceStockpileCap/GetResourceAccumulationPerTurn.
     """
-    return """
+    return (
+        _LUA_COMPAT
+        + """
 local me = Game.GetLocalPlayer()
 local vis = PlayersVisibility[me]
 local pRes = Players[me]:GetResources()
@@ -496,10 +499,10 @@ for row in GameInfo.Resources() do
         local cls = classMap[row.ResourceClassType]
         if cls == "strategic" then
             local amt = pRes:GetResourceAmount(row.Index)
-            local cap = pRes:GetResourceStockpileCap(row.Index)
-            local accum = pRes:GetResourceAccumulationPerTurn(row.Index)
-            local demand = pRes:GetUnitResourceDemandPerTurn(row.Index)
-            local imported = pRes:GetResourceImportPerTurn(row.Index)
+            local cap = civmcpCall(0, pRes, "GetResourceStockpileCap", row.Index)
+            local accum = civmcpCall(0, pRes, "GetResourceAccumulationPerTurn", row.Index)
+            local demand = civmcpCall(0, pRes, "GetUnitResourceDemandPerTurn", row.Index)
+            local imported = civmcpCall(0, pRes, "GetResourceImportPerTurn", row.Index)
             local rName = row.ResourceType:gsub("RESOURCE_", "")
             print("STOCKPILE|" .. rName .. "|" .. amt .. "|" .. cap .. "|" .. accum .. "|" .. demand .. "|" .. imported)
         elseif cls == "luxury" then
@@ -561,6 +564,7 @@ for _, city in ipairs(myCities) do
 end
 print("{SENTINEL}")
 """.replace("{SENTINEL}", SENTINEL)
+    )
 
 
 def build_district_advisor_query(city_id: int, district_type: str) -> str:
@@ -976,22 +980,25 @@ def build_stockpile_query() -> str:
 
     Only emits STOCKPILE lines — no tile scanning. Used for turn snapshots.
     """
-    return """
+    return (
+        _LUA_COMPAT
+        + """
 local me = Game.GetLocalPlayer()
 local pRes = Players[me]:GetResources()
 for row in GameInfo.Resources() do
     if row.ResourceClassType == "RESOURCECLASS_STRATEGIC" and pRes:IsResourceVisible(row.Index) then
         local amt = pRes:GetResourceAmount(row.Index)
-        local cap = pRes:GetResourceStockpileCap(row.Index)
-        local accum = pRes:GetResourceAccumulationPerTurn(row.Index)
-        local demand = pRes:GetUnitResourceDemandPerTurn(row.Index)
-        local imported = pRes:GetResourceImportPerTurn(row.Index)
+        local cap = civmcpCall(0, pRes, "GetResourceStockpileCap", row.Index)
+        local accum = civmcpCall(0, pRes, "GetResourceAccumulationPerTurn", row.Index)
+        local demand = civmcpCall(0, pRes, "GetUnitResourceDemandPerTurn", row.Index)
+        local imported = civmcpCall(0, pRes, "GetResourceImportPerTurn", row.Index)
         local rName = row.ResourceType:gsub("RESOURCE_", "")
         print("STOCKPILE|" .. rName .. "|" .. amt .. "|" .. cap .. "|" .. accum .. "|" .. demand .. "|" .. imported)
     end
 end
 print("{SENTINEL}")
 """.replace("{SENTINEL}", SENTINEL)
+    )
 
 
 def parse_stockpile_response(lines: list[str]) -> list[ResourceStockpile]:

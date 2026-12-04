@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from civ_mcp.lua._helpers import SENTINEL, _int
+from civ_mcp.lua._helpers import _LUA_COMPAT, SENTINEL, _int
 from civ_mcp.lua.models import (
     AgentExtras,
     CityRow,
@@ -638,6 +638,7 @@ def build_rival_snapshot_query() -> str:
     resources: comma-separated RESOURCE:amount pairs for non-zero stockpiles, e.g. IRON:5,HORSES:2
     """
     return (
+        _LUA_COMPAT + " "
         "local me = Game.GetLocalPlayer() "
         "local pDiplo = Players[me]:GetDiplomacy() "
         "for i = 0, 62 do "
@@ -655,8 +656,8 @@ def build_rival_snapshot_query() -> str:
         "    local mil = st:GetMilitaryStrength() "
         "    local techs = st:GetNumTechsResearched() "
         "    local civics = st:GetNumCivicsCompleted() "
-        "    local sciVP = st:GetScienceVictoryPoints() "
-        "    local diploVP = st:GetDiplomaticVictoryPoints() "
+        '    local sciVP = civmcpCall(0, st, "GetScienceVictoryPoints") '
+        '    local diploVP = civmcpCall(0, st, "GetDiplomaticVictoryPoints") '
         "    local faith = 0 "
         "    pcall(function() faith = p:GetReligion():GetFaithBalance() end) "
         '    local resStr = "" '
@@ -756,9 +757,18 @@ def build_diary_full_query() -> str:
     """
     return (
         # --- Setup ---
+        _LUA_COMPAT + " "
         "local me = Game.GetLocalPlayer() "
-        "local eraManager = Game.GetEras() "
-        "local eraIdx = eraManager:GetCurrentEra() "
+        # The era manager is Rise and Fall+; the base game only has a
+        # per-player era. Later eraManager uses are pcall-wrapped.
+        "local eraManager = nil "
+        "local eraIdx = -1 "
+        'if civmcpHas(Game, "GetEras") then '
+        "  eraManager = Game.GetEras() "
+        "  eraIdx = eraManager:GetCurrentEra() "
+        "else "
+        '  eraIdx = civmcpCall(-1, Players[me], "GetEra") '
+        "end "
         "local eraEntry = GameInfo.Eras[eraIdx] "
         'local eraType = eraEntry and eraEntry.EraType or "UNKNOWN" '
         # Pre-compute territory, improvement, and exploration counts per player
@@ -831,8 +841,8 @@ def build_diary_full_query() -> str:
         "  local mil = st:GetMilitaryStrength() "
         "  local techsN = st:GetNumTechsResearched() "
         "  local civicsN = st:GetNumCivicsCompleted() "
-        "  local sciVP = st:GetScienceVictoryPoints() "
-        "  local diploVP = st:GetDiplomaticVictoryPoints() "
+        '  local sciVP = civmcpCall(0, st, "GetScienceVictoryPoints") '
+        '  local diploVP = civmcpCall(0, st, "GetDiplomaticVictoryPoints") '
         "  local tourism = st:GetTourism() "
         "  local relCities = st:GetNumCitiesFollowingReligion() "
         "  local stay = 0 "
@@ -908,8 +918,8 @@ def build_diary_full_query() -> str:
         # Territory + improvements from pre-computed map scan
         "  local territory = ownerTerritory[i] or 0 "
         "  local improvementCount = ownerImprove[i] or 0 "
-        # Favor per turn (agent only — complex computation)
-        "  if i == me then "
+        # Favor per turn (agent only — complex computation; Gathering Storm only)
+        '  if i == me and civmcpHas(p, "GetFavor") then '
         "    local pDiplo = p:GetDiplomacy() "
         # Government tier (Tier is a string like "GOVERNMENT_TIER_1")
         "    if govIdx >= 0 then "
@@ -1193,8 +1203,8 @@ def build_diary_full_query() -> str:
         "end "
         'print("ACS|" .. suzCount .. "|" .. envoysAvail .. "|" .. envoyStr) '
         # Governors
-        "local pGovs = Players[me]:GetGovernors() "
-        "if pGovs then "
+        'local pGovs = civmcpCall(nil, Players[me], "GetGovernors") '
+        'if pGovs and civmcpHas(GameInfo, "Governors") then '
         "  for gRow in GameInfo.Governors() do "
         "    local ok, hasGov = pcall(function() "
         "      return pGovs:HasGovernor(gRow.Hash) end) "
