@@ -34,11 +34,10 @@ from civ_mcp.lua.notifications import BLOCKING_TOOL_MAP, parse_local_turn_state
 class _ScriptedConn:
     """Replays queued InGame replies, then empty ones; records Lua sent."""
 
-    lua_states: dict[int, str] = {}
-
     def __init__(self, replies: list[list[str]]):
         self._replies = list(replies)
         self.sent: list[str] = []
+        self.lua_states: dict[int, str] = {}
 
     async def execute_write(self, lua: str) -> list[str]:
         self.sent.append(lua)
@@ -201,15 +200,15 @@ class TestBlockerHint:
 
 def _decide(**overrides) -> tuple[bool, str]:
     """should_resend_end_turn for a request sent on turn 100 at t=1000."""
-    args = dict(
-        pending=True,
-        pending_from=100,
-        pending_at=1000.0,
-        current_turn=100,
-        local_turn_active=True,
-        now=1000.0 + STALE_PENDING_SECS + 1,
-    )
-    args.update(overrides)
+    args = {
+        "pending": True,
+        "pending_from": 100,
+        "pending_at": 1000.0,
+        "current_turn": 100,
+        "local_turn_active": True,
+        "now": 1000.0 + STALE_PENDING_SECS + 1,
+        **overrides,
+    }
     return should_resend_end_turn(**args)
 
 
