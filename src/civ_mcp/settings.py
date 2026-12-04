@@ -17,3 +17,17 @@ def env_flag(name: str, environ: Mapping[str, str] | None = None) -> bool:
     """True when ``name`` is set to anything other than ''/0/false/no/off."""
     env = os.environ if environ is None else environ
     return env.get(name, "").strip().lower() not in _FALSE_VALUES
+
+
+AUTO_RECOVER_ENV = "CIV_MCP_AUTO_RECOVER"
+
+
+def auto_recover_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether the server may kill and relaunch the game without being asked.
+
+    Covers the two automatic recovery paths: repeated connection failures in
+    any tool, and an AI-turn hang in end_turn. Off by default — both force-
+    kill the game process and load a save over whatever was on screen. The
+    explicit kill_game / restart_and_load tools are not affected.
+    """
+    return env_flag(AUTO_RECOVER_ENV, environ)

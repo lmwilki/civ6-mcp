@@ -358,6 +358,10 @@ def _civ_mcp_server(
         env["CIV_MCP_METADATA"] = json.dumps(metadata)
     # Disable run_lua in eval — agents must use built-in tools only
     env["CIV_MCP_DISABLE_LUA"] = "1"
+    # Unattended runs: let the server kill + relaunch + reload the game by
+    # itself after a crash (5 failed tool calls) or an AI-turn hang. This is
+    # off by default for interactive use.
+    env["CIV_MCP_AUTO_RECOVER"] = "1"
     # Linux only (no effect elsewhere): keep loading saves through OCR menu
     # navigation. The Lua load was seen to report success without loading
     # on the Linux fleet (81f5a4e); drop this once it has been re-tested.
