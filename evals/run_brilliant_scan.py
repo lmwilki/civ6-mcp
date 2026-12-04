@@ -145,15 +145,17 @@ async def _process_eval_file(
                 msg_id = getattr(msg, "id", "") or ""
                 for name, fn in scanners.items():
                     if name == "brilliant_move_with_context":
-                        window, _ = _window_messages(
-                            all_messages, i, CONTEXT_WINDOW
-                        )
+                        window, _ = _window_messages(all_messages, i, CONTEXT_WINDOW)
                         scan_input = window
                     else:
                         scan_input = msg
                     tasks.append(
                         _run_one(
-                            name, fn, scan_input, writer, writer_lock,
+                            name,
+                            fn,
+                            scan_input,
+                            writer,
+                            writer_lock,
                             eval_file=eval_path.name,
                             transcript_id=transcript_id,
                             model=model,
@@ -195,7 +197,9 @@ async def main():
     if not eval_files:
         sys.exit(f"No .eval files in {args.transcripts}")
 
-    print(f"Scanning {len(eval_files)} eval files with concurrency={args.concurrency} stride={args.stride}")
+    print(
+        f"Scanning {len(eval_files)} eval files with concurrency={args.concurrency} stride={args.stride}"
+    )
 
     scanners = scan_fns(include_context=args.with_context)
     sem = asyncio.Semaphore(args.concurrency)
@@ -228,7 +232,9 @@ async def main():
             )
             fh.flush()
             dt = time.time() - t0
-            print(f"  {ef.name}: {n} scans in {dt:.1f}s  (running total: {fw.rows} rows)")
+            print(
+                f"  {ef.name}: {n} scans in {dt:.1f}s  (running total: {fw.rows} rows)"
+            )
 
     print(f"DONE. Wrote {fw.rows} rows to {args.out}")
 

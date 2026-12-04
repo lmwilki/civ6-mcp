@@ -53,9 +53,7 @@ def _make_named_stub(tool_name: str):
     a single stub across all tools would collapse them to one entry."""
 
     async def _stub(**kwargs):
-        raise RuntimeError(
-            f"tool {tool_name!r} must not be executed in resample mode"
-        )
+        raise RuntimeError(f"tool {tool_name!r} must not be executed in resample mode")
 
     _stub.__name__ = tool_name
     _stub.__qualname__ = tool_name

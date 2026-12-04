@@ -109,7 +109,7 @@ def fig_composition(df: pd.DataFrame, out: Path) -> None:
     fig, (ax_abs, ax_pct) = plt.subplots(1, 2, figsize=(13, 5.5))
 
     for axis, frame, ylabel, fmt in [
-        (ax_abs, agg, "tokens (summed across runs)", lambda v, _: f"{v/1e9:.1f}B"),
+        (ax_abs, agg, "tokens (summed across runs)", lambda v, _: f"{v / 1e9:.1f}B"),
         (ax_pct, pct, "share of total tokens (%)", lambda v, _: f"{v:.0f}"),
     ]:
         bottom = [0.0] * len(labels)

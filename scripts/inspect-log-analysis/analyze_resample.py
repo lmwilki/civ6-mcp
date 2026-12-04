@@ -56,7 +56,9 @@ def _final_assistant_message(messages: list) -> Any | None:
     return None
 
 
-def _original_action(source_log: str, sample_id: str, slice_idx: int, epoch: int = 1) -> tuple[str | None, dict[str, Any] | None, str]:
+def _original_action(
+    source_log: str, sample_id: str, slice_idx: int, epoch: int = 1
+) -> tuple[str | None, dict[str, Any] | None, str]:
     """Return (tool_name, args_dict, text) of the assistant msg at messages[slice_idx]."""
     sample = read_eval_log_sample(source_log, id=sample_id, epoch=epoch)
     if slice_idx >= len(sample.messages):
@@ -130,7 +132,9 @@ def analyze(
         truncate_at_message=truncate_at_message,
         n_epochs=n,
         tool_name_hist=tool_names.most_common(top_k),
-        tool_call_hist=[(name, args, c) for (name, args), c in tool_calls.most_common(top_k)],
+        tool_call_hist=[
+            (name, args, c) for (name, args), c in tool_calls.most_common(top_k)
+        ],
         text_hist=texts.most_common(top_k),
         original_tool=original_tool,
         original_args=original_args,
@@ -149,7 +153,9 @@ def format_report(r: ResampleReport, text_chars: int = 500) -> str:
     lines.append(f"- source log:   `{r.source_log}`")
     lines.append(f"- sample id:    `{r.sample_id}`")
     lines.append(f"- truncate at:  message {r.truncate_at_message}")
-    lines.append(f"- epochs:       {r.n_epochs}  (errors: {r.errors}, no tool call: {r.no_tool_call_rate:.0%})")
+    lines.append(
+        f"- epochs:       {r.n_epochs}  (errors: {r.errors}, no tool call: {r.no_tool_call_rate:.0%})"
+    )
     lines.append("")
 
     lines.append("## Tool name distribution")
@@ -176,7 +182,9 @@ def format_report(r: ResampleReport, text_chars: int = 500) -> str:
             f"_(source message at index {r.truncate_at_message} is not an assistant tool_call — skipping)_"
         )
     else:
-        lines.append(f"- original: `{r.original_tool}({json.dumps(r.original_args, sort_keys=True)})`")
+        lines.append(
+            f"- original: `{r.original_tool}({json.dumps(r.original_args, sort_keys=True)})`"
+        )
         lines.append(f"- name match rate:  {r.name_match_rate:.1%}")
         lines.append(f"- exact match rate: {r.exact_match_rate:.1%}")
     lines.append("")
@@ -204,7 +212,9 @@ def main() -> None:
     ap.add_argument("--source-epoch", type=int, default=1)
     ap.add_argument("--top-k", type=int, default=10)
     ap.add_argument("--text-chars", type=int, default=500)
-    ap.add_argument("--json", dest="json_out", default=None, help="Dump report JSON to this path")
+    ap.add_argument(
+        "--json", dest="json_out", default=None, help="Dump report JSON to this path"
+    )
     args = ap.parse_args()
 
     report = analyze(
@@ -219,7 +229,9 @@ def main() -> None:
     print(format_report(report, text_chars=args.text_chars))
 
     if args.json_out:
-        Path(args.json_out).write_text(json.dumps(asdict(report), indent=2, default=str))
+        Path(args.json_out).write_text(
+            json.dumps(asdict(report), indent=2, default=str)
+        )
         print(f"\n(wrote JSON → {args.json_out})", file=sys.stderr)
 
 

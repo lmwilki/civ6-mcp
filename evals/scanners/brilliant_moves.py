@@ -373,9 +373,7 @@ def brilliant_move_with_context() -> Scanner[list[ChatMessage]]:
                 result.explanation = summary
 
         if focus.id:
-            result.references = [
-                Reference(type="message", id=focus.id, cite="FOCUS")
-            ]
+            result.references = [Reference(type="message", id=focus.id, cite="FOCUS")]
 
         return result
 

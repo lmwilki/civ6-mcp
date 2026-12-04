@@ -59,7 +59,9 @@ def export(scan_dir: str, out_path: str | None = None) -> str:
         frames.append(out)
 
     if not frames:
-        raise SystemExit(f"No brilliant_move or move_37_candidate results in {scan_dir}")
+        raise SystemExit(
+            f"No brilliant_move or move_37_candidate results in {scan_dir}"
+        )
 
     combined = pd.concat(frames, ignore_index=True)
     # sort highest-rated first, then by transcript
