@@ -55,12 +55,14 @@ Enable the FireTuner debug interface and configure recommended settings:
 <details>
 <summary><strong>Windows: additional setup</strong></summary>
 
-**Install the Civ 6 SDK** — the tuner server is part of the SDK, not the base game:
+**The Civ 6 SDK is optional.** Earlier versions of this guide said the tuner server ships with the SDK rather than the base game. A user has since reported a working connection on Windows/Steam build 1.0.12.68 with only the Tuner setting enabled and no SDK installed ([#20](https://github.com/lmwilki/civ6-mcp/issues/20)), so enabling the setting and restarting the game should be enough. This has not been checked on older builds — if the connection is refused with the setting enabled, installing the SDK is worth trying.
+
+The SDK is only needed if you want Firaxis's own `FireTuner.exe` GUI. To install it:
 1. In Steam, go to Library → filter by Tools
 2. Find and install "Sid Meier's Civilization VI SDK"
 
 **Important notes:**
-- Close `FireTuner.exe` (the SDK's GUI tool) before running civ6-mcp — the game only allows **one** tuner connection at a time
+- If you do install the SDK, keep `FireTuner.exe` (its GUI tool) closed while running civ6-mcp — the game only allows **one** tuner connection at a time
 - Do **not** run from WSL — the network bridging between WSL2 and Windows is unreliable and the tuner server locks up after failed connections
 - If the connection fails, **restart the game** — the tuner often hangs after a bad handshake and won't recover until the process is recycled
 </details>
@@ -105,7 +107,7 @@ With Civ 6 running and a game loaded:
 uv run python scripts/test_connection.py
 ```
 
-You should see a successful handshake and a list of Lua states (GameCore_Tuner, InGame, etc.).
+You should see a successful handshake, a list of Lua states (GameCore_Tuner, InGame, etc.), and the current turn number. If the script says no game is loaded, the connection works but the game is at the main menu — load a game and run it again.
 
 ### 4. Configure your MCP client
 
@@ -239,6 +241,16 @@ Civilization VI        <- Game is the TCP server
 The server maintains a persistent TCP connection to Civ 6 via the FireTuner debug protocol. It generates Lua code, executes it inside the game's two Lua VMs (GameCore for reading state, InGame for issuing commands), parses the output, and returns narrated text to the LLM.
 
 The repo includes an [AGENTS.md](AGENTS.md) playbook (symlinked as `CLAUDE.md` for Claude Code) with detailed instructions for agents: turn loop, combat, diplomacy, common pitfalls. See the [devlog](docs/devlog/) for the full development story, including reverse-engineering the FireTuner protocol and the many API quirks discovered along the way.
+
+## Development
+
+`uv sync` installs the dependency versions pinned in `uv.lock`, including the test tools. The unit tests do not need a running game:
+
+```bash
+uv run pytest
+```
+
+The scripts under `scripts/` named `test_*.py` are manual smoke tests that talk to a live game; pytest does not collect them.
 
 ## Requirements
 
