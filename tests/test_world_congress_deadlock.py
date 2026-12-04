@@ -13,10 +13,16 @@ Two failure modes are covered:
    refuses to send ACTION_ENDTURN and polls a request the game never
    received. The marker may be overridden only when the game is demonstrably
    waiting for the local player; its age alone is not enough.
+
+A third section covers the guard on `advance_world_congress`: it clears the
+session blocker, so it must not do that while the game is still waiting on
+the local player's vote, and must still do it when that cannot be told.
 """
 
 import asyncio
 from unittest.mock import MagicMock
+
+import pytest
 
 from civ_mcp import end_turn, game_lifecycle
 from civ_mcp.end_turn import STALE_PENDING_SECS, should_resend_end_turn
@@ -24,24 +30,34 @@ from civ_mcp.game_state import GameState
 from civ_mcp.lua.congress import (
     WORLD_CONGRESS_CONTEXTS,
     build_congress_submit,
+    build_congress_vote_owed_query,
+    build_congress_votes_handled_query,
+    build_register_wc_voter,
     build_world_congress_dismiss,
     congress_screens_close_lua,
+    parse_congress_vote_owed,
     parse_world_congress_dismiss,
 )
 from civ_mcp.lua.notifications import BLOCKING_TOOL_MAP, parse_local_turn_state
 
 
 class _ScriptedConn:
-    """Replays queued InGame replies, then empty ones; records Lua sent."""
+    """Replays queued InGame replies, then empty ones; records Lua sent.
 
-    def __init__(self, replies: list[list[str]]):
+    A queued exception is raised in place of a reply.
+    """
+
+    def __init__(self, replies: list[list[str] | Exception]):
         self._replies = list(replies)
         self.sent: list[str] = []
         self.lua_states: dict[int, str] = {}
 
     async def execute_write(self, lua: str) -> list[str]:
         self.sent.append(lua)
-        return self._replies.pop(0) if self._replies else []
+        reply = self._replies.pop(0) if self._replies else []
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
 
 
 def _screen_block(name: str) -> str:
@@ -191,6 +207,232 @@ class TestBlockerHint:
         hint = BLOCKING_TOOL_MAP["ENDTURN_BLOCKING_WORLD_CONGRESS_SESSION"]
         assert "queue_wc_votes" in hint
         assert "advance_world_congress" in hint
+
+
+# ---------------------------------------------------------------------------
+# advance_world_congress must not skip a vote the game is waiting for
+# ---------------------------------------------------------------------------
+
+_SUBMIT = "PlayerOperations.WORLD_CONGRESS_SUBMIT_TURN"
+_MARK_SUBMITTED = "__civmcp_wc_submitted_turn = Game.GetCurrentGameTurn()"
+_STATE_CHANGING = (
+    "NotificationManager.Dismiss",
+    "RequestPlayerOperation",
+    "RequestAction",
+    "SetHide",
+    "DequeuePopup",
+    "LuaEvents",
+    "Events.",
+)
+
+
+def _advance(replies: list[list[str] | Exception]) -> tuple[str, _ScriptedConn]:
+    conn = _ScriptedConn(replies)
+    return asyncio.run(game_lifecycle.advance_world_congress(conn)), conn
+
+
+class TestAdvanceRefusesWhileVoteOwed:
+    def test_vote_owed_is_refused_and_nothing_is_dismissed(self):
+        result, conn = _advance([["WC_VOTE|OWED|2"], ["WC_DISMISSED|1|1"]])
+        assert result.startswith("Cannot advance World Congress")
+        assert "2 resolution(s)" in result
+        assert "Nothing was dismissed" in result
+        assert conn.sent == [build_congress_vote_owed_query()]
+
+    def test_refusal_names_the_tools_that_cast_the_vote(self):
+        result, _ = _advance([["WC_VOTE|OWED|1"]])
+        assert result.index("get_world_congress()") < result.index("queue_wc_votes(")
+        assert result.index("queue_wc_votes(") < result.index("end_turn()")
+
+    def test_probe_changes_no_game_state(self):
+        """The refusal path sends this and nothing else."""
+        probe = build_congress_vote_owed_query()
+        for fragment in _STATE_CHANGING:
+            assert fragment not in probe, fragment
+        assert "__civmcp_wc_submitted_turn ==" in probe
+        assert _MARK_SUBMITTED not in probe
+
+    @pytest.mark.parametrize(
+        "detail",
+        ["votes submitted", "no resolutions", "turn not active", "not in session"],
+    )
+    def test_no_vote_owed_proceeds(self, detail):
+        result, conn = _advance([[f"WC_VOTE|CLEAR|{detail}"], ["WC_DISMISSED|1|2"]])
+        assert result.startswith("World Congress advanced")
+        assert conn.sent == [
+            build_congress_vote_owed_query(),
+            build_world_congress_dismiss(),
+        ]
+
+    @pytest.mark.parametrize(
+        "probe_reply",
+        [
+            ["WC_VOTE|UNKNOWN|probe failed"],
+            ["WC_VOTE|UNKNOWN|vote cast failed"],
+            [],
+            ["ERR:something went wrong"],
+            ["WC_VOTE"],
+            ["WC_VOTE|OWED"],
+            ["WC_VOTE|OWED|"],
+            ["WC_VOTE|OWED|0"],
+            ["WC_VOTE|OWED|two"],
+            ["WC_VOTE|MAYBE|2"],
+            RuntimeError("timeout"),
+        ],
+    )
+    def test_unreadable_state_proceeds(self, probe_reply):
+        """Refusing on an unreadable state would wedge the turn for good:
+        the session blocker is never auto-resolved anywhere else."""
+        result, conn = _advance([probe_reply, ["WC_DISMISSED|1|0"]])
+        assert result.startswith("World Congress advanced")
+        assert conn.sent[1] == build_world_congress_dismiss()
+
+    def test_dismissal_query_is_unchanged_by_the_guard(self):
+        """end_turn sends the same dismissal for the blockers it resolves
+        itself, and must not start refusing."""
+        assert "WC_VOTE" not in build_world_congress_dismiss()
+        assert "WC_VOTE" not in build_world_congress_dismiss(
+            only_type="ENDTURN_BLOCKING_WORLD_CONGRESS_LOOK"
+        )
+
+
+class TestVoteOwedProbe:
+    """The probe reads what WorldCongressPopup.lua itself goes by."""
+
+    def test_refuses_only_in_the_regular_sessions_voting_stage(self):
+        """CheckShouldOpen() opens the vote on TURNSEG_WORLDCONGRESS_1. A
+        special session (stage 2) carries only discussion proposals, which
+        no tool can vote on, so a refusal there could never be satisfied."""
+        probe = build_congress_vote_owed_query()
+        assert 'DB.MakeHash("TURNSEG_WORLDCONGRESS_1")' in probe
+        assert "TURNSEG_WORLDCONGRESS_2" not in probe
+
+    def test_requires_the_game_to_be_waiting_on_the_local_player(self):
+        probe = build_congress_vote_owed_query()
+        assert "wc:IsInSession()" in probe
+        assert "Players[me]:IsTurnActive()" in probe
+        assert "EndTurnBlockingTypes.ENDTURN_BLOCKING_WORLD_CONGRESS_SESSION" in probe
+        assert "IsDismissed()" in probe
+
+    def test_counts_resolutions_the_way_the_popup_does(self):
+        """PopulateResolutions() skips the non-numeric "Stage" key; with no
+        resolution left the popup submits by itself."""
+        probe = build_congress_vote_owed_query()
+        assert "wc:GetResolutions(me)" in probe
+        assert 'type(i) == "number"' in probe
+
+    def test_every_check_precedes_the_owed_verdict(self):
+        probe = build_congress_vote_owed_query()
+        owed = probe.index('"OWED|"')
+        for check in (
+            "TURNSEG_WORLDCONGRESS_1",
+            "IsInSession()",
+            "IsTurnActive()",
+            "__civmcp_wc_submitted_turn ==",
+            "__civmcp_wc_cast_failed_turn ==",
+            "GetEndTurnBlocking()",
+            "GetResolutions(me)",
+        ):
+            assert probe.index(check) < owed, check
+
+    def test_a_failing_api_call_reports_unknown(self):
+        probe = build_congress_vote_owed_query()
+        assert "pcall(probe)" in probe
+        assert '"UNKNOWN|probe failed"' in probe
+
+
+class TestParseVoteOwed:
+    def test_owed(self):
+        assert parse_congress_vote_owed(["WC_VOTE|OWED|3"]) == ("OWED", "3")
+
+    def test_clear(self):
+        assert parse_congress_vote_owed(["noise", "WC_VOTE|CLEAR|no resolutions"]) == (
+            "CLEAR",
+            "no resolutions",
+        )
+
+    def test_unknown(self):
+        assert parse_congress_vote_owed(["WC_VOTE|UNKNOWN|probe failed"]) == (
+            "UNKNOWN",
+            "probe failed",
+        )
+
+    @pytest.mark.parametrize(
+        "lines",
+        [[], ["WC_VOTE"], ["WC_VOTE|OWED"], ["WC_VOTE|OWED|0"], ["WC_VOTE|OWED|-1"]],
+    )
+    def test_anything_else_is_unknown_never_owed(self, lines):
+        assert parse_congress_vote_owed(lines)[0] == "UNKNOWN"
+
+
+class TestSubmittedVotesAreRemembered:
+    """The game's own "already submitted" flag is file-local to
+    WorldCongressPopup.lua and only its Accept button sets it, so a submit
+    sent from here is recorded here."""
+
+    def test_vote_handler_marks_every_submit(self):
+        lua = build_register_wc_voter([{"hash": 1, "option": 1, "target": 0}])
+        assert lua.count(_SUBMIT) == 2
+        for chunk in lua.split(_SUBMIT)[1:]:
+            assert chunk.split("\n")[1].strip() == _MARK_SUBMITTED
+
+    def test_submit_query_marks_the_submit(self):
+        lua = build_congress_submit()
+        assert lua.index(_SUBMIT) < lua.index(_MARK_SUBMITTED)
+        assert lua.index(_MARK_SUBMITTED) < lua.index("ACTION_ENDTURN")
+
+    def test_end_turn_gate_accepts_submitted_votes(self):
+        """A session voted on directly leaves no handler registered; without
+        this the gate would ask for votes that are already in."""
+        lua = build_congress_votes_handled_query()
+        assert "__civmcp_wc_handler" in lua
+        assert "__civmcp_wc_submitted_turn == Game.GetCurrentGameTurn()" in lua
+        assert '"HANDLER_SET"' in lua and '"NO_HANDLER"' in lua
+
+
+class TestQueueVotesDuringSession:
+    """Events.WorldCongressStage1 has already fired once the session is in
+    its voting stage. A handler registered then would never run, the vote
+    would stay owed, and the refusal above could not be cleared."""
+
+    def _tail(self) -> str:
+        lua = build_register_wc_voter([{"hash": 1, "option": 1, "target": 0}])
+        return lua[lua.index("local voting, submitted") :]
+
+    def test_detects_the_voting_stage(self):
+        tail = self._tail()
+        assert 'DB.MakeHash("TURNSEG_WORLDCONGRESS_1")' in tail
+        assert "wc:IsInSession()" in tail
+        assert "IsTurnActive()" in tail
+
+    def test_casts_immediately_instead_of_registering(self):
+        tail = self._tail()
+        cast = tail.index("pcall(handler)")
+        register = tail.index("Events.WorldCongressStage1.Add(handler)")
+        assert tail.index("elseif voting then") < cast < tail.index("\nelse\n")
+        assert tail.index("\nelse\n") < register
+        assert tail.count("Events.WorldCongressStage1.Add(handler)") == 1
+        assert "OK:WC_VOTES_CAST" in tail
+
+    def test_does_not_vote_twice_in_one_session(self):
+        tail = self._tail()
+        again = tail.index("if voting and submitted then")
+        assert (
+            again
+            < tail.index("ERR:WC_ALREADY_SUBMITTED")
+            < tail.index("elseif voting then")
+        )
+
+    def test_failed_cast_leaves_the_state_unknown(self):
+        """A vote the tools could not cast must not turn into a refusal that
+        can never be cleared."""
+        tail = self._tail()
+        failed = tail.index("__civmcp_wc_cast_failed_turn = Game.GetCurrentGameTurn()")
+        assert tail.index("pcall(handler)") < failed < tail.index("ERR:WC_VOTE_FAILED")
+        assert '"UNKNOWN|vote cast failed"' in build_congress_vote_owed_query()
+
+    def test_registers_as_before_outside_a_session(self):
+        assert 'print("OK:WC_VOTER_REGISTERED")' in self._tail()
 
 
 # ---------------------------------------------------------------------------

@@ -15,8 +15,8 @@ async def advance_world_congress(conn: GameConnection) -> str:
 
     end_turn deliberately refuses to auto-resolve
     ENDTURN_BLOCKING_WORLD_CONGRESS_SESSION so the agent votes first
-    (get_world_congress + queue_wc_votes).  Once votes are registered the
-    session still blocks: this is the "continue congress" button —
+    (get_world_congress + queue_wc_votes).  Once votes are submitted the
+    session can still block: this is the "continue congress" button —
     LOOKED_AT_AVAILABLE + dismiss every WORLD_CONGRESS end-turn blocker +
     hide every congress screen.
 
@@ -26,7 +26,30 @@ async def advance_world_congress(conn: GameConnection) -> str:
 
     Call this after queue_wc_votes when end_turn reports
     "Blocker: World Congress Session".
+
+    A human cannot leave the session without voting, so nothing is dismissed
+    while the game is still waiting on the local player's vote.  Only that
+    positive report refuses: a state that cannot be read falls through to the
+    dismissal, since refusing on it would bring back the wedge this exists
+    to clear.
     """
+    try:
+        state, detail = lq.parse_congress_vote_owed(
+            await conn.execute_write(lq.build_congress_vote_owed_query())
+        )
+    except Exception as e:
+        state, detail = "UNKNOWN", str(e)
+    if state == "OWED":
+        return (
+            f"Cannot advance World Congress: the session is waiting for your "
+            f"vote on {detail} resolution(s) and no votes have been submitted. "
+            "Nothing was dismissed. Call get_world_congress() to review them, "
+            "then queue_wc_votes(...) to cast and submit your votes, "
+            "then end_turn()."
+        )
+    if state == "UNKNOWN":
+        log.info("World Congress vote state unreadable (%s) — advancing", detail)
+
     try:
         lines = await conn.execute_write(lq.build_world_congress_dismiss())
     except Exception as e:

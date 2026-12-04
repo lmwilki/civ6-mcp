@@ -697,8 +697,7 @@ async def execute_end_turn(gs: GameState) -> str:
                 log.info("WC fires this turn with 0 resolutions — auto-proceeding")
             else:
                 handler_lines = await gs.conn.execute_write(
-                    f'print(__civmcp_wc_handler and "HANDLER_SET" or "NO_HANDLER"); '
-                    f'print("{lq.SENTINEL}")'
+                    lq.build_congress_votes_handled_query()
                 )
                 handler_set = any("HANDLER_SET" in l for l in handler_lines)
                 if not handler_set:
