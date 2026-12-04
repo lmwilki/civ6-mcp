@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from civ_mcp.lua._helpers import (
-    SENTINEL,
     _LUA_XP_THRESHOLD,
+    SENTINEL,
     _bail,
     _bail_lua,
     _int,
     _lua_get_city,
     _lua_get_unit,
     _lua_get_unit_gamecore,
+    _require_feature,
+    lua_ident,
+    lua_int,
+    raise_if_unsupported,
 )
 from civ_mcp.lua.models import (
     AppointedGovernor,
@@ -98,12 +102,14 @@ def build_set_policies(assignments: dict[int, str]) -> str:
     clear_entries = []  # clearList entries — only slots we're touching
 
     for slot_idx, policy_type in assignments.items():
+        slot_idx = lua_int(slot_idx, "slot index")
         # Always clear the slot we're about to reassign (or explicitly clearing)
         clear_entries.append(f"table.insert(clearList, {slot_idx})")
 
         if policy_type.upper() == "NONE":
             # Explicit clear — add to clearList but skip addList/pre-checks
             continue
+        lua_ident(policy_type, "policy")
 
         pre_checks.append(
             f'local pe_{slot_idx} = GameInfo.Policies["{policy_type}"]; '
@@ -154,7 +160,9 @@ print("{SENTINEL}")
 
 def build_governors_query() -> str:
     """Read governor status, appointed governors, and available types (InGame context)."""
-    return """
+    return (
+        _require_feature("governors")
+        + """
 local me = Game.GetLocalPlayer()
 local pGovs = Players[me]:GetGovernors()
 local pts = pGovs:GetGovernorPoints()
@@ -216,11 +224,14 @@ for gov in GameInfo.Governors() do
 end
 print("{SENTINEL}")
 """.replace("{SENTINEL}", SENTINEL)
+    )
 
 
 def build_appoint_governor(governor_type: str) -> str:
     """Appoint a new governor (InGame context)."""
+    lua_ident(governor_type, "governor_type")
     return f"""
+{_require_feature("governors")}
 local me = Game.GetLocalPlayer()
 local pGovs = Players[me]:GetGovernors()
 if not pGovs:CanAppoint() then {_bail("ERR:CANNOT_APPOINT|No governor points available")} end
@@ -244,7 +255,9 @@ print("{SENTINEL}")
 
 def build_assign_governor(governor_type: str, city_id: int) -> str:
     """Assign a governor to a city (InGame context)."""
+    lua_ident(governor_type, "governor_type")
     return f"""
+{_require_feature("governors")}
 {_lua_get_city(city_id)}
 local gov = GameInfo.Governors["{governor_type}"]
 if gov == nil then {_bail(f"ERR:GOVERNOR_NOT_FOUND|{governor_type}")} end
@@ -266,7 +279,10 @@ def build_promote_governor(governor_type: str, promotion_type: str) -> str:
     Both governor and promotion use .Index (NOT .Hash).
     Source: GovernorDetailsPanel.lua — SetVoid1(m_GovernorIndex), SetVoid2(kPromotion.Index)
     """
+    lua_ident(governor_type, "governor_type")
+    lua_ident(promotion_type, "promotion_type")
     return f"""
+{_require_feature("governors")}
 local me = Game.GetLocalPlayer()
 local pGovs = Players[me]:GetGovernors()
 local gov = GameInfo.Governors["{governor_type}"]
@@ -369,6 +385,7 @@ def build_promote_unit(unit_index: int, promotion_type: str) -> str:
     Uses GameCore SetPromotion because InGame RequestCommand(PROMOTE)
     silently fails (persistent bug across Games 1, 4, and 5).
     """
+    lua_ident(promotion_type, "promotion_type")
     return f"""
 {_lua_get_unit_gamecore(unit_index)}
 local x, y = unit:GetX(), unit:GetY()
@@ -547,7 +564,9 @@ print("{SENTINEL}")
 
 def build_dedications_query() -> str:
     """Read current era age, available dedications, and active ones."""
-    return """
+    return (
+        _require_feature("dedications")
+        + """
 local me = Game.GetLocalPlayer()
 local pEras = Game.GetEras()
 local age = "Normal"
@@ -583,11 +602,13 @@ if choices then
 end
 print("{SENTINEL}")
 """.replace("{SENTINEL}", SENTINEL)
+    )
 
 
 def build_choose_dedication(dedication_index: int) -> str:
     """Select a dedication/commemoration by its index."""
     return f"""
+{_require_feature("dedications")}
 local me = Game.GetLocalPlayer()
 local pEras = Game.GetEras()
 local allowed = pEras:GetPlayerNumAllowedCommemorations(me)
@@ -637,6 +658,7 @@ print("{SENTINEL}")
 
 def build_change_government(gov_type: str) -> str:
     """Switch government type (InGame context)."""
+    lua_ident(gov_type, "government_type")
     return f"""
 local me = Game.GetLocalPlayer()
 local pCulture = Players[me]:GetCulture()
@@ -699,6 +721,7 @@ def parse_policies_response(lines: list[str]) -> GovernmentStatus:
 
 def parse_governors_response(lines: list[str]) -> GovernorStatus:
     """Parse STATUS|, APPOINTED|, GOV_PROMO|, AVAILABLE| lines from build_governors_query."""
+    raise_if_unsupported(lines)
     pts_avail = 0
     pts_spent = 0
     can_appoint = False
@@ -851,6 +874,7 @@ def parse_city_states_response(lines: list[str]) -> EnvoyStatus:
 
 def parse_dedications_response(lines: list[str]) -> DedicationStatus:
     """Parse STATUS|, ACTIVE|, and CHOICE| lines from build_dedications_query."""
+    raise_if_unsupported(lines)
     age_type = "Normal"
     era = 0
     era_score = 0

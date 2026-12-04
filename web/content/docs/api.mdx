@@ -3,9 +3,20 @@ title: Web API
 description: REST endpoints for the game state dashboard
 ---
 
-The MCP server runs an embedded FastAPI server on port **8000** that exposes read-only game state for the web dashboard. It shares the same `GameConnection` as the MCP tools — no separate process needed.
+The MCP server can run an embedded FastAPI server on **127.0.0.1:8000** that exposes read-only game state for the web dashboard. It shares the same `GameConnection` as the MCP tools — no separate process needed.
 
-When the MCP server is running, interactive API docs (Swagger UI) are available at [http://localhost:8000/docs](http://localhost:8000/docs).
+The endpoints are unauthenticated, so the API is off by default and listens on loopback only when you turn it on. Configure it with environment variables on the MCP server process:
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `CIV_MCP_ENABLE_WEB` | unset | Set to `1` to start the API. Unset, the MCP server opens no listener. |
+| `CIV_MCP_WEB_HOST` | `127.0.0.1` | Bind address when the API is enabled. Set `0.0.0.0` to reach the API from another machine — only on a network you trust. |
+| `CIV_MCP_WEB_PORT` | `8000` | Port when the API is enabled. |
+| `CIV_MCP_DISABLE_WEB` | unset | Set to `1` to keep the API off even when `CIV_MCP_ENABLE_WEB` is set. |
+
+The MCP server logs `Web API listening on http://127.0.0.1:8000` at startup when the API is on, and `Web API disabled, set CIV_MCP_ENABLE_WEB=1 to enable` when it is not.
+
+When the MCP server is running with `CIV_MCP_ENABLE_WEB=1`, interactive API docs (Swagger UI) are available at [http://localhost:8000/docs](http://localhost:8000/docs).
 
 ---
 

@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from civ_mcp.lua._helpers import SENTINEL, _bail, _bail_lua, _int, _lua_get_unit
+from civ_mcp.lua._helpers import (
+    SENTINEL,
+    _bail,
+    _bail_lua,
+    _int,
+    _lua_get_unit,
+    lua_ident,
+    lua_str,
+)
 from civ_mcp.lua.models import SpyInfo
 
 # Spy operation hashes — GameInfo.UnitOperations() returns 0 rows so we hardcode these.
@@ -184,14 +192,15 @@ def build_spy_mission(
     sentinel = SENTINEL
     if op_hash is None:
         valid = ", ".join(k for k in _SPY_OP_HASHES if k != "TRAVEL")
-        # Escape the mission_type for Lua string embedding
-        safe_mission = mission_type.replace('"', '\\"')
-        return " ".join(
-            [
-                f'print("ERR:UNKNOWN_MISSION|Unknown mission type {safe_mission}. Valid missions: {valid}")',
-                f'print("{sentinel}")',
-            ]
+        # Echo the unrecognised mission back as a properly serialised literal
+        msg = (
+            f"ERR:UNKNOWN_MISSION|Unknown mission type {mission_type}. "
+            f"Valid missions: {valid}"
         )
+        return " ".join([f"print({lua_str(msg)})", f'print("{sentinel}")'])
+    # Known mission (case-insensitive match above) — still require a plain
+    # identifier before it is interpolated into the literals below.
+    lua_ident(mission_type, "mission")
     err_lua = (
         f'"ERR:CANNOT_MISSION|{mission_type} not available at (" .. '
         f"{target_x} .. ',' .. {target_y} .. "

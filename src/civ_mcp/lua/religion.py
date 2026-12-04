@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from civ_mcp.lua._helpers import SENTINEL, _bail, _bail_lua, _lua_get_unit
+from civ_mcp.lua._helpers import SENTINEL, _bail, _bail_lua, _lua_get_unit, lua_ident
 from civ_mcp.lua.models import (
     BeliefInfo,
     CityReligionInfo,
@@ -54,6 +54,7 @@ print("{SENTINEL}")
 
 def build_choose_pantheon(belief_type: str) -> str:
     """Found a pantheon with the specified belief (InGame context)."""
+    lua_ident(belief_type, "belief_type")
     return f"""
 local me = Game.GetLocalPlayer()
 local pReligion = Players[me]:GetReligion()
@@ -186,6 +187,9 @@ def build_found_religion(
 
     Requires Great Prophet already activated on Holy Site (UNITOPERATION_FOUND_RELIGION).
     """
+    lua_ident(religion_type, "religion_type")
+    lua_ident(follower_belief, "follower_belief")
+    lua_ident(founder_belief, "founder_belief")
     return f"""
 local me = Game.GetLocalPlayer()
 local pRel = Players[me]:GetReligion()
