@@ -6,8 +6,8 @@ import { RecentGames } from "@/components/recent-games";
 import { CivIcon } from "@/components/civ-icon";
 import { CIV6_COLORS } from "@/lib/civ-colors";
 import { LeaderboardPreview } from "@/components/model-leaderboard";
+import { HomeHero } from "@/components/home-hero";
 import {
-  Github,
   Swords,
   Building2,
   Handshake,
@@ -64,10 +64,12 @@ export default function LandingPage() {
   return (
     <PageShell active="home">
       <main className="flex-1">
+        <HomeHero />
+
         <div className="mx-auto grid max-w-5xl gap-10 px-4 py-6 sm:px-6 sm:py-10 lg:gap-0 lg:grid-cols-[1fr_1px_340px]">
           {/* Left column — civ6-mcp project */}
           <div className="lg:pr-12">
-            {/* Hero */}
+            {/* The project */}
             <section>
               <h2 className="font-display text-3xl font-bold tracking-[0.08em] uppercase text-marble-800">
                 civ6-mcp
@@ -78,17 +80,6 @@ export default function LandingPage() {
                 manages cities, conducts diplomacy, and plays complete games
                 &mdash; all through the engine&apos;s own rules.
               </p>
-              <div className="mt-5">
-                <a
-                  href="https://github.com/lmwilki/civ6-mcp"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-sm border border-marble-400 bg-marble-100 px-4 py-2 text-sm font-medium text-marble-700 transition-colors hover:border-marble-500 hover:bg-marble-200"
-                >
-                  <Github className="h-4 w-4" />
-                  GitHub
-                </a>
-              </div>
             </section>
 
             {/* Divider */}
