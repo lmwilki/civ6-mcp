@@ -14,8 +14,10 @@ Two failure modes are covered:
    received -- a permanent hang with no recovery path.
 """
 
+import asyncio
 from unittest.mock import MagicMock
 
+from civ_mcp import end_turn
 from civ_mcp.end_turn import STALE_PENDING_SECS, should_resend_end_turn
 from civ_mcp.game_state import GameState
 from civ_mcp.lua.congress import (
@@ -24,7 +26,7 @@ from civ_mcp.lua.congress import (
     build_world_congress_dismiss,
     parse_world_congress_dismiss,
 )
-from civ_mcp.lua.notifications import BLOCKING_TOOL_MAP
+from civ_mcp.lua.notifications import BLOCKING_TOOL_MAP, parse_local_turn_state
 
 
 # ---------------------------------------------------------------------------
@@ -115,55 +117,173 @@ class TestBlockerHint:
 # ---------------------------------------------------------------------------
 
 
+def _decide(**overrides) -> tuple[bool, str]:
+    """should_resend_end_turn for a request sent on turn 100 at t=1000."""
+    args = dict(
+        pending=True,
+        pending_from=100,
+        pending_at=1000.0,
+        current_turn=100,
+        local_turn_active=True,
+        now=1000.0 + STALE_PENDING_SECS + 1,
+    )
+    args.update(overrides)
+    return should_resend_end_turn(**args)
+
+
 class TestShouldResendEndTurn:
     def test_sends_when_nothing_pending(self):
-        resend, _ = should_resend_end_turn(
-            pending=False, pending_from=None, pending_at=0.0, turn_before=100, now=50.0
-        )
+        resend, _ = _decide(pending=False, pending_from=None, pending_at=0.0)
         assert resend is True
 
     def test_suppresses_genuine_in_flight_request(self):
         """Double-sending ACTION_ENDTURN makes turns skip (412 -> 415)."""
-        resend, reason = should_resend_end_turn(
-            pending=True, pending_from=100, pending_at=100.0, turn_before=100, now=102.0
-        )
+        resend, reason = _decide(now=1002.0)
         assert resend is False
         assert "flight" in reason.lower()
 
-    def test_resends_when_pending_flag_is_stale(self):
-        """The aborted-call case: flag stuck True, turn never moved."""
-        resend, reason = should_resend_end_turn(
-            pending=True,
-            pending_from=100,
-            pending_at=100.0,
-            turn_before=100,
-            now=100.0 + STALE_PENDING_SECS + 1,
-        )
+    def test_fresh_request_is_not_resent_while_turn_still_reads_active(self):
+        """ACTION_ENDTURN is asynchronous: just after the send the local
+        player's turn can still read as active."""
+        resend, _ = _decide(local_turn_active=True, now=1000.5)
+        assert resend is False
+
+    def test_resends_when_stale_and_game_is_waiting_for_the_player(self):
+        """The aborted-call case: marker stuck, turn never moved, and the
+        game is sitting on the local player's turn."""
+        resend, reason = _decide()
         assert resend is True
         assert "stale" in reason.lower()
 
-    def test_resends_when_turn_already_advanced_past_baseline(self):
-        """The previous request completed; this is a fresh turn."""
-        resend, reason = should_resend_end_turn(
-            pending=True, pending_from=100, pending_at=100.0, turn_before=101, now=101.0
-        )
-        assert resend is True
-        assert "completed" in reason.lower()
+    def test_stale_marker_is_not_resent_while_ai_is_still_processing(self):
+        """Age alone is not evidence the request was lost: late-game AI turns
+        run for minutes with the turn number unchanged."""
+        for elapsed in (STALE_PENDING_SECS + 1, 90.0, 300.0, 550.0):
+            resend, reason = _decide(local_turn_active=False, now=1000.0 + elapsed)
+            assert resend is False, f"re-sent after {elapsed}s of AI processing"
+            assert "not active" in reason
 
-    def test_stale_threshold_is_generous_enough_to_keep_double_send_guard(self):
-        """The double-send hazard only exists for a few seconds after the
-        original request, so the threshold must be well above that."""
-        assert STALE_PENDING_SECS >= 15.0
+    def test_mid_turn_diplomacy_reentry_does_not_resend(self):
+        """end_turn returns "Turn paused" no earlier than 45s after the send
+        and leaves the marker set on purpose. The follow-up call must poll
+        the original request, not send a second one."""
+        resend, _ = _decide(local_turn_active=False, now=1000.0 + 45.0 + 30.0)
+        assert resend is False
+
+    def test_unknown_turn_state_does_not_resend(self):
+        """A failed probe means the game is busy or unreachable."""
+        resend, reason = _decide(local_turn_active=None)
+        assert resend is False
+        assert "unknown" in reason
+
+    def test_does_not_resend_once_turn_has_advanced(self):
+        """The request completed. Sending another would end the new turn
+        before the agent has played it -- the turn-skip the marker prevents.
+        The caller reports the advance instead."""
+        for active in (True, False, None):
+            resend, reason = _decide(current_turn=101, local_turn_active=active)
+            assert resend is False
+            assert "completed" in reason.lower()
+
+    def test_advanced_turn_is_not_resent_however_old_the_marker(self):
+        resend, _ = _decide(current_turn=103, now=1000.0 + 3600.0)
+        assert resend is False
 
     def test_unknown_baseline_does_not_wedge_forever(self):
-        resend, _ = should_resend_end_turn(
-            pending=True,
-            pending_from=None,
-            pending_at=0.0,
-            turn_before=None,
-            now=STALE_PENDING_SECS + 1,
-        )
+        resend, _ = _decide(pending_from=None, pending_at=0.0, current_turn=None)
         assert resend is True
+
+    def test_turn_behind_baseline_recovers_when_game_is_waiting(self):
+        """An earlier save was loaded under a stale marker."""
+        resend, _ = _decide(current_turn=97)
+        assert resend is True
+
+
+class TestParseLocalTurnState:
+    def test_active(self):
+        assert parse_local_turn_state(["TURN_STATE|137|1"]) == (137, True)
+
+    def test_not_active(self):
+        assert parse_local_turn_state(["TURN_STATE|137|0"]) == (137, False)
+
+    def test_unknown_activity(self):
+        assert parse_local_turn_state(["TURN_STATE|137|?"]) == (137, None)
+
+    def test_missing_line(self):
+        assert parse_local_turn_state(["ERR:something"]) == (None, None)
+
+    def test_malformed_line(self):
+        assert parse_local_turn_state(["TURN_STATE|nil|1"]) == (None, True)
+        assert parse_local_turn_state(["TURN_STATE|137"]) == (None, None)
+
+
+class _TurnStateConn:
+    """Answers the local-turn-state query; records every Lua chunk sent."""
+
+    def __init__(self, reply: list[str] | Exception):
+        self.reply = reply
+        self.sent: list[str] = []
+
+    async def execute_write(self, lua: str) -> list[str]:
+        self.sent.append(lua)
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+class TestResolveEndTurnSend:
+    """The guard as wired into end_turn: probe the game, then decide."""
+
+    NOW = 5000.0
+
+    def _run(self, monkeypatch, reply, *, age: float | None, turn_before=100):
+        monkeypatch.setattr(end_turn.time, "monotonic", lambda: self.NOW)
+        conn = _TurnStateConn(reply)
+        gs = GameState(conn)
+        if age is not None:
+            gs.mark_pending_end_turn(100, self.NOW - age)
+        result = asyncio.run(end_turn._resolve_end_turn_send(gs, turn_before))
+        return result, gs, conn
+
+    def test_no_marker_sends_without_probing(self, monkeypatch):
+        result, _, conn = self._run(monkeypatch, ["TURN_STATE|100|1"], age=None)
+        assert result == (True, 100)
+        assert conn.sent == []
+
+    def test_ai_still_processing_keeps_marker_and_polls(self, monkeypatch):
+        result, gs, _ = self._run(monkeypatch, ["TURN_STATE|100|0"], age=180.0)
+        assert result == (False, 100)
+        assert gs._pending_end_turn is True
+        assert gs._pending_end_turn_at == self.NOW - 180.0
+
+    def test_stale_and_waiting_clears_marker_and_sends(self, monkeypatch):
+        result, gs, _ = self._run(monkeypatch, ["TURN_STATE|100|1"], age=180.0)
+        assert result == (True, 100)
+        assert gs._pending_end_turn is False
+
+    def test_advanced_turn_polls_from_the_original_baseline(self, monkeypatch):
+        """turn_before here is the cached snapshot's turn; the game's own
+        turn number decides."""
+        result, gs, _ = self._run(monkeypatch, ["TURN_STATE|101|1"], age=180.0)
+        assert result == (False, 100)
+        assert gs._pending_end_turn is True
+
+    def test_failed_probe_does_not_send(self, monkeypatch):
+        result, gs, _ = self._run(monkeypatch, RuntimeError("timeout"), age=180.0)
+        assert result == (False, 100)
+        assert gs._pending_end_turn is True
+
+    def test_resend_uses_the_live_turn_as_baseline(self, monkeypatch):
+        result, _, _ = self._run(
+            monkeypatch, ["TURN_STATE|97|1"], age=180.0, turn_before=100
+        )
+        assert result == (True, 97)
+
+    def test_probe_asks_the_game_for_turn_activity(self, monkeypatch):
+        _, _, conn = self._run(monkeypatch, ["TURN_STATE|100|0"], age=180.0)
+        assert len(conn.sent) == 1
+        assert "IsTurnActive" in conn.sent[0]
+        assert "ACTION_ENDTURN" not in conn.sent[0]
 
 
 # ---------------------------------------------------------------------------

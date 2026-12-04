@@ -18,10 +18,11 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-# How long an unacknowledged ACTION_ENDTURN stays trusted. The double-send
-# hazard (which makes turns skip, e.g. 412 -> 415) only exists for a few
-# seconds after the original request, so a generous threshold keeps that
-# protection intact while still escaping a permanently latched flag.
+# How long a just-sent ACTION_ENDTURN is trusted without asking the game.
+# The request is asynchronous: for a moment after it is sent the local
+# player's turn still reads as active.  Age alone never justifies a resend --
+# late-game AI turns run for minutes -- so past this threshold the resend is
+# still gated on the game actually waiting for the local player.
 STALE_PENDING_SECS = 20.0
 
 
@@ -30,49 +31,113 @@ def should_resend_end_turn(
     pending: bool,
     pending_from: int | None,
     pending_at: float,
-    turn_before: int | None,
+    current_turn: int | None,
+    local_turn_active: bool | None,
     now: float,
     stale_secs: float = STALE_PENDING_SECS,
 ) -> tuple[bool, str]:
     """Decide whether to send ACTION_ENDTURN, given the in-flight marker.
 
-    The guard exists to stop duplicate ACTION_ENDTURN requests. But the flag
-    is only cleared when the turn actually advances, so an aborted call — a
-    killed background task, a client timeout, a dropped connection — used to
-    latch it True forever: every later end_turn silently refused to send the
-    action and polled a request the game never received. That is a permanent
-    hang with no recovery path short of restarting the server.
+    The marker stops duplicate ACTION_ENDTURN requests, which make turns skip
+    (e.g. 412 -> 415).  It is deliberately left set when end_turn returns
+    mid-turn ("Turn paused" for an AI proposal): the game resumes the original
+    request on its own, so the follow-up call must only poll.  That follow-up
+    arrives at least 45s after the send, and the AI may still be processing or
+    the next turn may already have begun.
 
-    Two escapes:
-      1. The turn already moved past the pending baseline, so that request
-         completed and this is a fresh turn.
-      2. The flag is older than ``stale_secs`` and the turn has not moved,
-         so the request was lost.
+    The marker is also left set when a call is aborted (killed task, client
+    timeout, dropped connection).  If the game never acted on the request,
+    every later call would poll for an advance that cannot happen.
 
-    Returns (resend, reason) — reason is for logging.
+    Args:
+        pending_from: Turn the in-flight request was sent on.
+        pending_at: Monotonic time it was sent.
+        current_turn: Game turn read from the game now -- not a cached
+            snapshot, which predates the request.
+        local_turn_active: Whether the local player's turn is active now.
+            None means unknown and is treated as not active.
+
+    A marked request is re-sent only when all of these hold:
+      - the game is still on the turn it was sent from (once the turn has
+        moved the request completed, and a second one would end a turn the
+        agent has not played),
+      - the marker is older than ``stale_secs``,
+      - the local player's turn is active, i.e. the game is waiting for input
+        rather than processing the request.
+
+    Returns (resend, reason) -- reason is for logging.
     """
     if not pending:
         return True, "no request in flight"
     if (
         pending_from is not None
-        and turn_before is not None
-        and turn_before > pending_from
+        and current_turn is not None
+        and current_turn > pending_from
     ):
-        return True, (
-            f"pending request from turn {pending_from} already completed "
-            f"(now turn {turn_before}) — sending fresh request"
+        return False, (
+            f"request from turn {pending_from} already completed "
+            f"(now turn {current_turn}) — reporting the advance, not re-sending"
         )
     elapsed = now - pending_at
-    if elapsed > stale_secs:
-        return True, (
-            f"pending request from turn {pending_from} is stale "
-            f"({elapsed:.0f}s, turn still {turn_before}) — previous call was "
-            "likely aborted; re-sending"
+    if elapsed <= stale_secs:
+        return False, (
+            f"previous request still in flight (from turn {pending_from}, "
+            f"{elapsed:.1f}s ago) — not re-sending"
         )
-    return False, (
-        f"previous request still in flight (from turn {pending_from}, "
-        f"{elapsed:.1f}s ago) — not re-sending"
+    if local_turn_active is not True:
+        state = "not active" if local_turn_active is False else "unknown"
+        return False, (
+            f"request from turn {pending_from} is {elapsed:.0f}s old but the "
+            f"local player's turn is {state} — still being processed; "
+            "not re-sending"
+        )
+    return True, (
+        f"request from turn {pending_from} is stale ({elapsed:.0f}s) and the "
+        f"game is waiting for the local player on turn {current_turn} — "
+        "previous call was likely aborted; re-sending"
     )
+
+
+async def _get_local_turn_state(gs: GameState) -> tuple[int | None, bool | None]:
+    """Read (game turn, local player's turn is active); None for unknowns."""
+    try:
+        lines = await gs.conn.execute_write(lq.build_local_turn_state_query())
+        return lq.parse_local_turn_state(lines)
+    except Exception:
+        log.debug("Local turn state query failed", exc_info=True)
+        return None, None
+
+
+async def _resolve_end_turn_send(
+    gs: GameState, turn_before: int | None
+) -> tuple[bool, int | None]:
+    """Apply the in-flight guard just before ACTION_ENDTURN would be sent.
+
+    Returns (send, baseline) where baseline is the turn to measure
+    advancement from.  Clears the marker when a re-send is due; the caller
+    marks it again once the request has gone out.
+    """
+    if not gs._pending_end_turn:
+        return True, turn_before
+
+    current_turn, local_turn_active = await _get_local_turn_state(gs)
+    resend, reason = should_resend_end_turn(
+        pending=True,
+        pending_from=gs._pending_end_turn_from,
+        pending_at=gs._pending_end_turn_at,
+        current_turn=current_turn,
+        local_turn_active=local_turn_active,
+        now=time.monotonic(),
+    )
+    log.info("ACTION_ENDTURN in-flight guard: %s", reason)
+    if resend:
+        gs.clear_pending_end_turn()
+        return True, current_turn if current_turn is not None else turn_before
+    # Keep the original turn as the baseline: the game may already have
+    # advanced past it (e.g. it auto-continued after mid-turn diplomacy).
+    if gs._pending_end_turn_from is not None:
+        return False, gs._pending_end_turn_from
+    return False, turn_before
 
 
 async def _check_mid_turn_diplomacy(
@@ -1160,38 +1225,8 @@ async def execute_end_turn(gs: GameState) -> str:
     # After mid-turn diplomacy/deals, the game auto-continues AI processing
     # with the original request, so we only need to poll for advancement.
     lua = lq.build_end_turn()
-    # The in-flight guard prevents double-sending ACTION_ENDTURN in quick
-    # succession (which makes turns skip, e.g. 412 -> 415).  But the flag is
-    # only cleared when the turn actually advances, so an aborted call — a
-    # killed background task, a client timeout, a dropped connection — leaves
-    # it stuck True forever and every later end_turn silently refuses to send
-    # the action, polling a request the game never received.
-    #
-    # Two escapes:
-    #   1. The turn already moved past the pending baseline -> that request
-    #      completed; this is a fresh turn and must be sent normally.
-    #   2. The flag is older than STALE_PENDING_SECS and the turn has not
-    #      moved -> the request was lost.  Re-send.  The double-send hazard
-    #      only exists within a few seconds of the original, so a generous
-    #      threshold keeps the original protection intact.
-    resend, reason = should_resend_end_turn(
-        pending=gs._pending_end_turn,
-        pending_from=gs._pending_end_turn_from,
-        pending_at=gs._pending_end_turn_at,
-        turn_before=turn_before,
-        now=time.monotonic(),
-    )
-    if gs._pending_end_turn:
-        log.info("ACTION_ENDTURN in-flight guard: %s", reason)
-        if resend:
-            gs.clear_pending_end_turn()
-        else:
-            # Use the original turn number as baseline for advancement
-            # detection: turn_before may already be advanced if the game
-            # auto-continued after mid-turn diplomacy.
-            if gs._pending_end_turn_from is not None:
-                turn_before = gs._pending_end_turn_from
-    if resend:
+    send, turn_before = await _resolve_end_turn_send(gs, turn_before)
+    if send:
         await gs.conn.execute_write(lua)
         gs.mark_pending_end_turn(turn_before, time.monotonic())
 

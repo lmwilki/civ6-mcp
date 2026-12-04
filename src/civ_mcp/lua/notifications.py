@@ -51,6 +51,46 @@ print("{SENTINEL}")
 """.replace("{SENTINEL}", SENTINEL)
 
 
+def build_local_turn_state_query() -> str:
+    """Report the game turn and whether the local player's turn is active (InGame context).
+
+    ActionPanel.lua makes the same IsTurnActive() check before it lets the
+    End Turn button act; a raw UI.RequestAction(ACTION_ENDTURN) skips it.
+
+    Prints: TURN_STATE|<game turn>|<1 active, 0 not active, ? unknown>
+    """
+    return """
+local me = Game.GetLocalPlayer()
+local active = "?"
+local p = me and me >= 0 and Players[me] or nil
+if p then
+    local ok, res = pcall(function() return p:IsTurnActive() end)
+    if ok then active = res and "1" or "0" end
+end
+print("TURN_STATE|" .. tostring(Game.GetCurrentGameTurn()) .. "|" .. active)
+print("{SENTINEL}")
+""".replace("{SENTINEL}", SENTINEL)
+
+
+def parse_local_turn_state(lines: list[str]) -> tuple[int | None, bool | None]:
+    """Parse build_local_turn_state_query output -> (turn, local_turn_active).
+
+    Either value is None when the game did not report it.
+    """
+    for line in lines:
+        if line.startswith("TURN_STATE|"):
+            parts = line.split("|")
+            if len(parts) < 3:
+                return None, None
+            try:
+                turn: int | None = int(parts[1])
+            except ValueError:
+                turn = None
+            active = {"1": True, "0": False}.get(parts[2])
+            return turn, active
+    return None, None
+
+
 def build_notifications_query() -> str:
     """Query NotificationManager for active notifications (InGame context)."""
     return """
