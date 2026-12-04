@@ -32,6 +32,7 @@ class GameConnection:
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._lock = asyncio.Lock()
+        self.app_identity: str | None = None  # APP: reply from the last handshake
         self.lua_states: dict[int, str] = {}  # index -> name
         self.gamecore_index: int | None = None
         self.ingame_index: int | None = None
@@ -55,25 +56,17 @@ class GameConnection:
         app_identity, raw_states = await tuner_client.handshake(
             self._reader, self._writer
         )
+        self.app_identity = app_identity
         log.info("Connected: %s", app_identity)
 
-        # Parse state list: alternating [index_number, state_name] pairs
-        self.lua_states = {}
-        self.gamecore_index = None
-        self.ingame_index = None
-        i = 0
-        while i + 1 < len(raw_states):
-            try:
-                idx = int(raw_states[i])
-                name = raw_states[i + 1]
-                self.lua_states[idx] = name
-                if name == "GameCore_Tuner" and self.gamecore_index is None:
-                    self.gamecore_index = idx
-                if name == "InGame" and self.ingame_index is None:
-                    self.ingame_index = idx
-                i += 2
-            except ValueError:
-                i += 1
+        # The state list is alternating [index_number, state_name] pairs
+        self.lua_states = tuner_client.pair_lua_states(raw_states)
+        self.gamecore_index = tuner_client.find_lua_state(
+            self.lua_states, tuner_client.GAMECORE_STATE
+        )
+        self.ingame_index = tuner_client.find_lua_state(
+            self.lua_states, tuner_client.INGAME_STATE
+        )
 
         log.info(
             "Discovered %d Lua states (GameCore=%s, InGame=%s)",

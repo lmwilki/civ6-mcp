@@ -5,6 +5,8 @@ Tests the autosave cleanup logic and GameState hang guard field.
 
 import os
 
+import pytest
+
 from civ_mcp.game_lifecycle import cleanup_old_autosaves
 
 
@@ -14,6 +16,14 @@ from civ_mcp.game_lifecycle import cleanup_old_autosaves
 
 
 class TestCleanupAutosaves:
+    """Rotation across every 0_MCP_* save in the directory — the behaviour
+    with CIV_MCP_PRUNE_OLD_SAVES=1. The default (own saves only) is covered
+    in test_save_cleanup.py."""
+
+    @pytest.fixture(autouse=True)
+    def _prune_all(self, monkeypatch):
+        monkeypatch.setenv("CIV_MCP_PRUNE_OLD_SAVES", "1")
+
     def test_keeps_n_most_recent(self, tmp_path, monkeypatch):
         """With 12 saves and keep=8, the 4 oldest are deleted."""
         monkeypatch.setattr("civ_mcp.game_launcher.SINGLE_SAVE_DIR", str(tmp_path))

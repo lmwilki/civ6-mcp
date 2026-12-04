@@ -108,6 +108,43 @@ async def handshake(
     return app_identity, lua_states
 
 
+# Lua states that only exist while a game is in progress (not at the main menu).
+GAMECORE_STATE = "GameCore_Tuner"  # game-core context: read game state
+INGAME_STATE = "InGame"  # UI context: issue commands
+
+
+def pair_lua_states(tokens: list[str]) -> dict[int, str]:
+    """Pair the raw LSQ tokens returned by handshake() into {index: name}.
+
+    The LSQ reply is a flat list of alternating [index, name] tokens, so it
+    holds twice as many entries as there are Lua states. The index is the
+    number to use in ``CMD:<index>:<lua>``. A token that is not a number
+    where an index is expected is skipped, to resynchronise.
+    """
+    states: dict[int, str] = {}
+    i = 0
+    while i + 1 < len(tokens):
+        try:
+            idx = int(tokens[i])
+        except ValueError:
+            i += 1
+            continue
+        states[idx] = tokens[i + 1]
+        i += 2
+    return states
+
+
+def find_lua_state(states: dict[int, str], name: str) -> int | None:
+    """Return the index of the first state called ``name``, or None.
+
+    State names are not unique (e.g. SaveGameMenu is listed more than once).
+    """
+    for idx, state_name in states.items():
+        if state_name == name:
+            return idx
+    return None
+
+
 async def execute_lua(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,

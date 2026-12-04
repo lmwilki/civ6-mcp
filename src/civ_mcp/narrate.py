@@ -655,6 +655,11 @@ def narrate_empire_resources(
     if visible_strats:
         lines.append("\nStrategic Stockpiles:")
         for s in visible_strats:
+            if s.cap <= 0:
+                # No stockpile economy before Gathering Storm: the amount is
+                # simply the number of copies owned.
+                lines.append(f"  {s.name}: {s.amount}")
+                continue
             net = s.per_turn - s.demand
             net_str = f"+{net}" if net >= 0 else str(net)
             parts = [f"  {s.name}: {s.amount}/{s.cap} ({net_str}/turn)"]
