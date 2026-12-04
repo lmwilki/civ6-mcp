@@ -2045,8 +2045,7 @@ async def end_turn(
                             )
 
                     # Step 3: Reset state flags
-                    gs._pending_end_turn = False
-                    gs._pending_end_turn_from = None
+                    gs.clear_pending_end_turn()
                     gs._end_turn_blocked = False
 
                     # Step 4: Extra wait to give AI more processing time
@@ -2126,11 +2125,9 @@ async def end_turn(
         # Safety net: if WC blocker fires repeatedly on the same turn,
         # auto-submit to break infinite loops (agent used wrong voting tool)
         if "World Congress fires" in result:
-            wc_turn = getattr(gs, "_wc_blocker_turn", -1)
-            wc_count = getattr(gs, "_wc_blocker_count", 0)
             current = _diary_turn or 0
-            if wc_turn == current:
-                gs._wc_blocker_count = wc_count + 1
+            if gs._wc_blocker_turn == current:
+                gs._wc_blocker_count += 1
                 if gs._wc_blocker_count >= 3:
                     log.warning(
                         "WC blocker repeated %d times on T%d — auto-submitting",
