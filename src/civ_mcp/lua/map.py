@@ -10,6 +10,7 @@ from civ_mcp.lua._helpers import (
     _int,
     _lua_get_city,
     _lua_get_unit,
+    lua_ident,
 )
 from civ_mcp.lua.models import (
     DistrictPlacement,
@@ -569,6 +570,7 @@ def build_district_advisor_query(city_id: int, district_type: str) -> str:
     Uses hardcoded adjacency formulas for common districts rather than
     parsing 157 Adjacency_YieldChanges rows in Lua.
     """
+    lua_ident(district_type, "district_type")
     return f"""
 {_lua_get_city(city_id)}
 local pTech = Players[Game.GetLocalPlayer()]:GetTechs()
@@ -695,6 +697,7 @@ def build_wonder_advisor_query(city_id: int, wonder_name: str) -> str:
     used by the game UI — so all terrain/river/coast/feature constraints are enforced
     automatically. Ranks tiles by how much productive value is lost (lower = better choice).
     """
+    lua_ident(wonder_name, "wonder_name")
     return f"""
 {_lua_get_city(city_id)}
 local brow = GameInfo.Buildings["{wonder_name}"]

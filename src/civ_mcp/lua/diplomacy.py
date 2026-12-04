@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from civ_mcp.lua._helpers import SENTINEL, _bail, _bail_lua, _lua_close_diplo_session
+from civ_mcp.lua._helpers import (
+    SENTINEL,
+    _bail,
+    _bail_lua,
+    _lua_close_diplo_session,
+    lua_ident,
+    lua_int,
+)
 from civ_mcp.lua.models import (
     AgendaInfo,
     CivInfo,
@@ -277,6 +284,7 @@ def build_diplomacy_respond(other_player_id: int, response: str) -> str:
     Caller must check session state in a SEPARATE call to allow the engine
     time to process the response (same-frame checks see stale state).
     """
+    lua_ident(response, "response")
     return f"""
 local me = Game.GetLocalPlayer()
 local sid = DiplomacyManager.FindOpenSessionID(me, {other_player_id})
@@ -331,6 +339,7 @@ def build_send_diplo_action(other_player_id: int, action_name: str) -> str:
     Flow: RequestSession -> 2x AddResponse(POSITIVE) -> CloseSession
     No AddStatement needed (that crashes on mismatched session types).
     """
+    lua_ident(action_name, "action")
     # Map action_name to the correct RequestSession string
     # Game source: DiplomacyActionView.lua line 472 uses "DECLARE_FRIEND"
     session_string_map = {
@@ -719,9 +728,9 @@ def _lua_deal_item(from_var: str, item: dict) -> str:
     from_var: Lua variable name for the player ID (e.g. "me" or "target").
     item: dict with keys type, amount, and optionally name, duration.
     """
-    t = item["type"].upper()
-    amount = item.get("amount", 0)
-    duration = item.get("duration", 0)
+    t = lua_ident(str(item["type"]).upper(), "trade item type")
+    amount = lua_int(item.get("amount", 0), "amount")
+    duration = lua_int(item.get("duration", 0), "duration")
 
     if t == "GOLD":
         return (
@@ -729,9 +738,9 @@ def _lua_deal_item(from_var: str, item: dict) -> str:
             f"if gi then gi:SetAmount({amount}) gi:SetDuration({duration}) end end"
         )
     elif t == "RESOURCE":
-        res_name = item["name"]
-        res_amount = item.get("amount", 1)
-        res_duration = item.get("duration", 30)
+        res_name = lua_ident(item["name"], "resource name")
+        res_amount = lua_int(item.get("amount", 1), "amount")
+        res_duration = lua_int(item.get("duration", 30), "duration")
         return (
             f'do local res = GameInfo.Resources["{res_name}"] '
             f"if res then local ri = deal:AddItemOfType(DealItemTypes.RESOURCES, {from_var}) "
@@ -744,13 +753,14 @@ def _lua_deal_item(from_var: str, item: dict) -> str:
             f"if fi then fi:SetAmount({amount}) end end"
         )
     elif t == "AGREEMENT":
-        subtype = item["subtype"]  # "OPEN_BORDERS", "JOINT_WAR", "ALLIANCE"
+        # "OPEN_BORDERS", "JOINT_WAR", "ALLIANCE"
+        subtype = lua_ident(item["subtype"], "agreement subtype")
         return (
             f"do local ai = deal:AddItemOfType(DealItemTypes.AGREEMENTS, {from_var}) "
             f"if ai then ai:SetSubType(DealAgreementTypes.{subtype}) end end"
         )
     elif t == "CITY":
-        city_id = item["city_id"]
+        city_id = lua_int(item["city_id"], "city_id")
         return (
             f"do local ci = deal:AddItemOfType(DealItemTypes.CITIES, {from_var}) "
             f"if ci then ci:SetValueType({city_id}) end end"
@@ -970,6 +980,7 @@ def build_form_alliance(other_player_id: int, alliance_type: str) -> str:
 
     alliance_type: MILITARY, RESEARCH, CULTURAL, ECONOMIC, RELIGIOUS
     """
+    lua_ident(alliance_type, "alliance_type")
     alliance_key = f"ALLIANCE_{alliance_type.upper()}"
     return f"""
 local me = Game.GetLocalPlayer()

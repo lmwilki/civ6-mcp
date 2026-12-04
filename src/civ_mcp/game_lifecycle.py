@@ -278,13 +278,13 @@ async def save_game(conn: GameConnection, name: str) -> str:
     """Create a named save. Used for MCP per-turn autosaves."""
     lines = await conn.execute_write(
         f"local gf = {{}}; "
-        f'gf.Name = "{name}"; '
+        f"gf.Name = {lq.lua_str(name)}; "
         f"gf.Location = SaveLocations.LOCAL_STORAGE; "
         f"gf.Type = SaveTypes.SINGLE_PLAYER; "
         f"gf.IsAutosave = false; "
         f"gf.IsQuicksave = false; "
         f"Network.SaveGame(gf); "
-        f'print("OK|{name}"); '
+        f"print({lq.lua_str('OK|' + name)}); "
         f'print("{lq.SENTINEL}")'
     )
     if any("OK|" in l for l in lines):
@@ -421,7 +421,7 @@ async def load_save(conn: GameConnection, save_index: int) -> str:
         f'  print("ERR:NO_SAVE_LIST"); print("{lq.SENTINEL}"); return '
         f"end; "
         f"local fl = ExposedMembers.MCPSaveList; "
-        f"local idx = {save_index}; "
+        f"local idx = {lq.lua_int(save_index, 'save_index')}; "
         f"if idx < 1 or idx > #fl then "
         f'  print("ERR:INDEX_OUT_OF_RANGE|" .. #fl); print("{lq.SENTINEL}"); return '
         f"end; "
@@ -468,7 +468,7 @@ async def load_game_save(conn: GameConnection, save_name: str) -> str:
                 f"  UI.CloseFileListQuery(qid); "
                 f"  LuaEvents.FileListQueryResults.Remove(OnResults); "
                 f"  for i, s in ipairs(fileList) do "
-                f'    if s.Name == "{save_name}" then '
+                f"    if s.Name == {lq.lua_str(save_name)} then "
                 f'      ExposedMembers.MCPLoadResult = "FOUND"; '
                 f"      ExposedMembers.MCPLoadDone = true; "
                 f"      Network.LeaveGame(); "

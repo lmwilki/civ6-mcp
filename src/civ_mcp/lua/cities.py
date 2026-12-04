@@ -9,6 +9,7 @@ from civ_mcp.lua._helpers import (
     _bail,
     _bail_lua,
     _lua_get_city,
+    lua_ident,
 )
 from civ_mcp.lua.models import CityInfo, ProductionOption
 
@@ -414,6 +415,7 @@ def build_produce_item(
     Uses .Hash for item refs and VALUE_REPLACE_AT position 0 to replace current production.
     For districts, pass target_x/target_y to specify placement tile.
     """
+    lua_ident(item_name, "item_name")
     itype = item_type.upper()
     table_name = _ITEM_TABLE_MAP.get(itype, "Units")
     param_key = _ITEM_PARAM_MAP.get(itype, "PARAM_UNIT_TYPE")
@@ -529,6 +531,7 @@ def build_verify_production(city_id: int, item_name: str) -> str:
     Uses CurrentlyBuilding() (GameCore) instead of GetCurrentProductionTypeHash()
     which is InGame-only and returns nil in GameCore context.
     """
+    lua_ident(item_name, "item_name")
     return f"""
 local me = Game.GetLocalPlayer()
 local pCity = Players[me]:GetCities():FindID({city_id} % 65536)
@@ -548,6 +551,8 @@ def build_purchase_item(
     city_id: int, item_type: str, item_name: str, yield_type: str = "YIELD_GOLD"
 ) -> str:
     """Purchase a unit or building with gold/faith via CityManager.RequestCommand (InGame context)."""
+    lua_ident(item_name, "item_name")
+    lua_ident(yield_type, "yield_type")
     itype = item_type.upper()
     table_name = _ITEM_TABLE_MAP.get(itype)
     param_key = _ITEM_PARAM_MAP.get(itype)
@@ -669,6 +674,7 @@ print("{SENTINEL}")
     yield_name = yield_type.upper()
     if not yield_name.startswith("YIELD_"):
         yield_name = f"YIELD_{yield_name}"
+    lua_ident(yield_name, "focus")
     return f"""
 {_lua_get_city(city_id)}
 local yRow = GameInfo.Yields["{yield_name}"]

@@ -699,6 +699,7 @@ class GameState:
         return lq.parse_city_production_response(lines)
 
     async def set_research(self, tech_name: str) -> str:
+        lq.lua_ident(tech_name, "tech_or_civic")  # also interpolated below
         lua = lq.build_set_research(tech_name)
         lines = await self.conn.execute_write(lua)
         result = _action_result(lines)
@@ -725,6 +726,7 @@ class GameState:
         return result
 
     async def set_civic(self, civic_name: str) -> str:
+        lq.lua_ident(civic_name, "tech_or_civic")  # also interpolated below
         lua = lq.build_set_civic(civic_name)
         lines = await self.conn.execute_write(lua)
         result = _action_result(lines)
@@ -995,6 +997,9 @@ class GameState:
         return _action_result(lines)
 
     async def promote_governor(self, governor_type: str, promotion_type: str) -> str:
+        # Both are also interpolated into the verification Lua below
+        lq.lua_ident(governor_type, "governor_type")
+        lq.lua_ident(promotion_type, "promotion_type")
         lua = lq.build_promote_governor(governor_type, promotion_type)
         lines = await self.conn.execute_write(lua)
         result = _action_result(lines)

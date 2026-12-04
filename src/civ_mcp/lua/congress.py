@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from civ_mcp.lua._helpers import SENTINEL, _bail
+from civ_mcp.lua._helpers import SENTINEL, _bail, lua_int
 from civ_mcp.lua.models import CongressProposal, CongressResolution, WorldCongressStatus
 
 
@@ -223,11 +223,17 @@ def build_register_wc_voter(votes: list[dict] | None = None) -> str:
     # Build the Lua table literal for agent vote preferences
     if votes:
         entries = []
+        if not isinstance(votes, list):
+            raise ValueError("votes must be a JSON list of objects")
         for v in votes:
-            h = v.get("hash", v.get("resolution_hash", 0))
-            o = v.get("option", 1)
-            t = v.get("target", v.get("target_index", 0))
-            n = v.get("votes", v.get("num_votes", 5))
+            if not isinstance(v, dict):
+                raise ValueError(f"Invalid vote entry {v!r}: expected an object")
+            # These come from agent-supplied JSON, so the tool schema has not
+            # checked their types — coerce before they reach Lua.
+            h = lua_int(v.get("hash", v.get("resolution_hash", 0)), "hash")
+            o = lua_int(v.get("option", 1), "option")
+            t = lua_int(v.get("target", v.get("target_index", 0)), "target")
+            n = lua_int(v.get("votes", v.get("num_votes", 5)), "votes")
             entries.append(f'["{h}"] = {{o={o}, t={t}, v={n}}}')
         prefs_lua = "{" + ", ".join(entries) + "}"
     else:
