@@ -198,7 +198,6 @@ export const useDiarySummary = CONVEX_MODE
 function useDiaryTurnFs(
   filename: string | null,
   turn: number | undefined,
-  _agentModelOverride: string | null,
 ): TurnData | null {
   const getSnapshot = useCallback(
     () => (filename ? diaryCache.get(filename) ?? null : null),

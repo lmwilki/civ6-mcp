@@ -694,7 +694,7 @@ function MapRenderer({ gameId, mapData, spatialMap, spatialTurns }: {
       cleanupRectListeners?.();
     };
   }, [
-    worldW, worldH, VIEWPORT_H, hexSize, terrain, gridW, gridH,
+    tileW, worldW, worldH, VIEWPORT_H, hexSize, terrain, gridW, gridH,
     playerColors, getOwnersAtTurn, getCitiesAtTurn, players, cityNames, cityHistory,
     attentionData,
   ]);
