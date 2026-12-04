@@ -411,7 +411,7 @@ class TestStructuredArguments:
 
 
 # ---------------------------------------------------------------------------
-# Save names (free text → serialised, never rejected)
+# Save names (free text → serialised when placed in Lua)
 # ---------------------------------------------------------------------------
 
 
@@ -432,14 +432,14 @@ class _RecordingConn:
 
 
 def _load_lua(save_name: str, monkeypatch) -> str:
+    """The Lua that the load tier generates for ``save_name``."""
+
     async def no_sleep(_):
         return None
 
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
-    # The Lua tier is what is under test; keep it on regardless of host OS.
-    monkeypatch.setattr("sys.platform", "win32")
     conn = _RecordingConn()
-    asyncio.run(game_lifecycle.load_game_save(conn, save_name))
+    assert asyncio.run(game_lifecycle._request_lua_load(conn, save_name)) == "FOUND"
     return conn.sent[0]
 
 
@@ -473,6 +473,27 @@ class TestSaveNames:
             lua_skeleton(disabled)[0]
             == (lua_skeleton(_load_lua("AutoSave_0001", monkeypatch))[0])
         )
+
+    @pytest.mark.parametrize("payload", HOSTILE)
+    def test_tool_entry_point_rejects_or_serialises(self, payload, monkeypatch):
+        """load_game_save() refuses names that are paths before any Lua is
+        sent; every other name reaches the game as string literals only."""
+
+        async def no_sleep(_):
+            return None
+
+        monkeypatch.setattr(asyncio, "sleep", no_sleep)
+        monkeypatch.setattr("sys.platform", "win32")
+        conn = _RecordingConn()
+        result = asyncio.run(game_lifecycle.load_game_save(conn, payload))
+        if result.startswith("Error:"):
+            assert conn.sent == []
+            assert any(c in payload for c in "/\\\x00")
+        else:
+            assert (
+                lua_skeleton(conn.sent[0])[0]
+                == (lua_skeleton(_load_lua("AutoSave_0001", monkeypatch))[0])
+            )
 
     @pytest.mark.parametrize("payload", HOSTILE)
     def test_save_game_serialises_the_name(self, payload):

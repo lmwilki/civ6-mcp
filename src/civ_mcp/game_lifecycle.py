@@ -639,9 +639,11 @@ async def load_game_save(conn: GameConnection, save_name: str) -> str:
     afterwards it falls back to tier 2, and CIV_MCP_LINUX_SKIP_LUA_LOAD=1
     (set by the benchmark harness) skips it as before.
     """
-    from .game_launcher import SAVE_EXT, bare_save_name
+    from .game_launcher import SAVE_EXT, bare_save_name, save_name_error
 
     save_name = bare_save_name(save_name)
+    if error := save_name_error(save_name):
+        return error
     on_linux = sys.platform == "linux"
 
     if lua_load_enabled():

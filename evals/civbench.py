@@ -84,7 +84,12 @@ REASONING_DIR = Path.home() / ".civ6-mcp"
 
 
 def _reasoning_path(run_id: str) -> Path:
-    return REASONING_DIR / f"reasoning_{run_id}.jsonl"
+    # Same normalisation the MCP server applies to CIV_MCP_RUN_ID, so this
+    # file sits next to that run's diary/log files. Generated run IDs are
+    # unchanged by it.
+    from civ_mcp.run_id import safe_filename_part
+
+    return REASONING_DIR / f"reasoning_{safe_filename_part(run_id)}.jsonl"
 
 
 # ---------------------------------------------------------------------------

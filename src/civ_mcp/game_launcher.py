@@ -108,6 +108,26 @@ def bare_save_name(name: str) -> str:
     return name
 
 
+def save_name_error(name: str) -> str | None:
+    """Why ``name`` cannot be used as a save name, or None if it can.
+
+    Save names are joined onto the save directories to look for the file,
+    so they must be a file name and nothing else: no directory separators,
+    no drive, not ``.`` or ``..``.
+    """
+    if (
+        not name
+        or name in (".", "..")
+        or any(c in name for c in "/\\\x00")
+        or os.path.splitdrive(name)[0]
+    ):
+        return (
+            f"Error: {name!r} is not a valid save name — give the save's "
+            f"name as shown by list_saves, not a path."
+        )
+    return None
+
+
 # How long to wait after kill for Steam to deregister the game
 _KILL_SETTLE_SECONDS = 10
 # How long to wait for game process to appear after launch
@@ -2333,6 +2353,8 @@ async def load_save_from_menu(save_name: str | None = None) -> str:
         if save_name is None:
             return "No autosaves found in save directory."
     save_name = bare_save_name(save_name)
+    if error := save_name_error(save_name):
+        return error
 
     # The Load Game screen shows regular saves by default.
     # "Autosaves" is a checkbox filter — only check it for autosaves.
@@ -2363,6 +2385,11 @@ async def restart_and_load(save_name: str | None = None) -> str:
     This is the recommended tool for recovering from game hangs.
     Takes 60-120 seconds total.
     """
+    # A name that can never match a save: say so before killing anything.
+    if save_name is not None:
+        if error := save_name_error(bare_save_name(save_name)):
+            return error
+
     results = []
 
     # Dismiss crash dialogs before kill — they block the process from exiting

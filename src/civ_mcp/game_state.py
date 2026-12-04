@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from civ_mcp import lua as lq
 from civ_mcp.connection import GameConnection
+from civ_mcp.run_id import safe_filename_part
 from civ_mcp.narrate import (
     narrate_combat_estimate,
     narrate_move_discoveries,
@@ -80,7 +81,8 @@ class GameState:
         for line in lines:
             if line.startswith("GAMESEED|"):
                 parts = line.split("|")
-                civ = parts[1].replace("CIVILIZATION_", "").lower()
+                # civ ends up in diary/log file names — keep it a plain name
+                civ = safe_filename_part(parts[1].replace("CIVILIZATION_", "").lower())
                 seed = int(parts[2])
                 new_id = (civ, seed)
                 if self._game_identity is not None and new_id != self._game_identity:
