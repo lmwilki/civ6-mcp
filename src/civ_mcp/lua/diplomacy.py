@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from civ_mcp.lua._helpers import (
+    _LUA_COMPAT,
     SENTINEL,
     _bail,
     _bail_lua,
     _lua_close_diplo_session,
+    _require_feature,
     lua_ident,
     lua_int,
+    raise_if_unsupported,
 )
 from civ_mcp.lua.models import (
     AgendaInfo,
@@ -27,7 +30,9 @@ from civ_mcp.lua.models import (
 
 def build_diplomacy_query() -> str:
     """Rich diplomacy query — runs in InGame context for GetDiplomaticAI access."""
-    return """
+    return (
+        _LUA_COMPAT
+        + """
 local me = Game.GetLocalPlayer()
 local pDiplo = Players[me]:GetDiplomacy()
 local pVis = PlayersVisibility[me]
@@ -44,7 +49,7 @@ for i = 0, 62 do
             local ai = Players[i]:GetDiplomaticAI()
             local stateIdx = ai:GetDiplomaticStateIndex(me)
             local stateName = states[stateIdx + 1] or tostring(stateIdx)
-            local grievances = pDiplo:GetGrievancesAgainst(i)
+            local grievances = civmcpCall(0, pDiplo, "GetGrievancesAgainst", i)
             local vis = pDiplo:GetVisibilityOn(i)
             local hasDel = pDiplo:HasDelegationAt(i) and "1" or "0"
             local hasEmb = pDiplo:HasEmbassyAt(i) and "1" or "0"
@@ -62,7 +67,7 @@ for i = 0, 62 do
                     local ecName = Locale.Lookup(ec:GetName())
                     local ecPop = ec:GetPopulation()
                     local ecLoy, ecLoyPT = 100, 0
-                    local ecCult = ec:GetCulturalIdentity()
+                    local ecCult = civmcpCall(nil, ec, "GetCulturalIdentity")
                     if ecCult then ecLoy = ecCult:GetLoyalty(); ecLoyPT = ecCult:GetLoyaltyPerTurn() end
                     local ecWalls, ecDef = 0, 0
                     pcall(function()
@@ -156,6 +161,7 @@ for i = 0, 62 do
 end
 print("{SENTINEL}")
 """.replace("{SENTINEL}", SENTINEL)
+    )
 
 
 def build_diplomacy_session_query() -> str:
@@ -769,6 +775,19 @@ def _lua_deal_item(from_var: str, item: dict) -> str:
         return f"-- unsupported deal item type: {t}"
 
 
+def _lua_require_deal_items(*item_lists: list[dict]) -> str:
+    """Lua guard for deal item types that do not exist in every ruleset.
+
+    Diplomatic Favor is Gathering Storm only: DealItemTypes.FAVOR is nil
+    elsewhere, and a nil type must not reach deal:AddItemOfType. Emitted
+    before the deal is touched; empty when no such item is in the deal.
+    """
+    for items in item_lists:
+        if any(item["type"].upper() == "FAVOR" for item in items):
+            return _require_feature("favor_trading")
+    return ""
+
+
 def build_propose_trade(
     other_player_id: int,
     offer_items: list[dict],
@@ -784,6 +803,7 @@ def build_propose_trade(
     request_lua = " ".join(_lua_deal_item("target", item) for item in request_items)
 
     return f"""
+{_lua_require_deal_items(offer_items, request_items)}
 local me = Game.GetLocalPlayer()
 local target = {other_player_id}
 local pDiplo = Players[me]:GetDiplomacy()
@@ -867,6 +887,7 @@ def build_test_trade(
     request_lua = " ".join(_lua_deal_item("target", item) for item in request_items)
 
     return f"""
+{_lua_require_deal_items(offer_items, request_items)}
 local me = Game.GetLocalPlayer()
 local target = {other_player_id}
 local pDiplo = Players[me]:GetDiplomacy()
@@ -937,6 +958,7 @@ print("{SENTINEL}")
 
 def parse_test_trade_response(lines: list[str]) -> TestTradeResult:
     """Parse the test trade response."""
+    raise_if_unsupported(lines)
     result = TestTradeResult(
         other_player_id=0,
         other_civ_name="",
@@ -983,6 +1005,7 @@ def build_form_alliance(other_player_id: int, alliance_type: str) -> str:
     lua_ident(alliance_type, "alliance_type")
     alliance_key = f"ALLIANCE_{alliance_type.upper()}"
     return f"""
+{_require_feature("alliance_types")}
 local me = Game.GetLocalPlayer()
 local target = {other_player_id}
 local allianceRow = GameInfo.Alliances["{alliance_key}"]

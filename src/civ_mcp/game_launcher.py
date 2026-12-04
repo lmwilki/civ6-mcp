@@ -492,9 +492,11 @@ def _find_game_exe_win32() -> str | None:
     if not os.path.exists(vdf_path):
         return None
 
-    # Parse VDF to find library paths containing app 289070
+    # Parse VDF to find library paths containing app 289070.
+    # Steam writes it as UTF-8; the locale default mangles (or fails on)
+    # library paths with non-ASCII characters.
     try:
-        with open(vdf_path, "r") as f:
+        with open(vdf_path, "r", encoding="utf-8", errors="replace") as f:
             content = f.read()
     except OSError:
         return None

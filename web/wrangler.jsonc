@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "civ6-mcp-web",
+  "compatibility_date": "2026-10-24",
+  // The site exported by `next build`. No Worker script: every request is a
+  // static-asset request, which Cloudflare does not bill or rate-limit.
+  "assets": {
+    "directory": "out",
+    "not_found_handling": "404-page"
+  },
+  // lwilko.com is a Cloudflare zone, so the Worker owns this hostname's DNS record.
+  "routes": [{ "pattern": "civ6-mcp.lwilko.com", "custom_domain": true }]
+}

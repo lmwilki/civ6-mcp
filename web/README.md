@@ -29,8 +29,22 @@ To learn more about Next.js, take a look at the following resources:
 
 You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
-## Deploy on Vercel
+## Deploy
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+The site is a static export served by Cloudflare Workers static assets at
+https://civ6-mcp.lwilko.com. There is no server: pages are plain files in
+`out/`, and game data is read in the browser from Convex.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+NEXT_PUBLIC_CONVEX_URL=... NEXT_PUBLIC_BLOB_BASE_URL=... bun run deploy
+```
+
+`bun run deploy` runs `next build` and then `wrangler deploy` (see
+`wrangler.jsonc`). Things to know:
+
+- The build asks Convex for the list of games and writes one page per game.
+  A game that first appears after a build has no page until the next deploy.
+- `next dev` keeps the two disk-reading API routes (`route.local.ts`) for
+  watching a local game; they are left out of the export.
+- Response headers are in `public/_headers`.
+- Convex functions are deployed separately: `bunx convex deploy`.

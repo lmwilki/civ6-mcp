@@ -139,6 +139,96 @@ def _bail_lua(lua_expr: str) -> str:
     return f'print({lua_expr}); print("{SENTINEL}"); return'
 
 
+# ---------------------------------------------------------------------------
+# Ruleset compatibility
+#
+# Rise and Fall and Gathering Storm each add Lua APIs, GameInfo tables and
+# enum members that are simply nil under an earlier ruleset (base-game
+# "Standard Rules", or Rise and Fall without Gathering Storm). Calling one
+# raises "function expected instead of nil" and aborts the whole chunk, so
+# builders must feature-detect instead of assuming Gathering Storm.
+#
+# The game's own UI uses the same idiom (Base/Assets/UI/PortraitSupport.lua:
+# ``if Game.GetEras ~= nil then``).
+# ---------------------------------------------------------------------------
+
+# Lua prelude, safe to prepend to any chunk (single line, no comments).
+#   civmcpHas(obj, name)                -> true when obj[name] is not nil
+#   civmcpCall(default, obj, name, ...) -> obj:name(...), or default when the
+#                                          method is missing or returns nil
+# Errors raised by a method that does exist still propagate, as before.
+_LUA_COMPAT = (
+    "local function civmcpHas(obj, name) "
+    "if obj == nil then return false end "
+    "local ok, v = pcall(function() return obj[name] end) "
+    "return ok and v ~= nil end "
+    "local function civmcpCall(default, obj, name, ...) "
+    "if not civmcpHas(obj, name) then return default end "
+    "local v = obj[name](obj, ...) "
+    "if v == nil then return default end "
+    "return v end"
+)
+
+UNSUPPORTED_PREFIX = "ERR:UNSUPPORTED|"
+
+# Whole systems that do not exist in every ruleset, keyed by short name:
+# (Lua expression that is truthy when the system exists, message for the agent).
+# Each probe tests the symbols the gated builders go on to use, in the InGame
+# context those builders run in.
+_RULESET_FEATURES: dict[str, tuple[str, str]] = {
+    "governors": (
+        'civmcpHas(Players[Game.GetLocalPlayer()], "GetGovernors") '
+        'and civmcpHas(GameInfo, "Governors")',
+        "Governors are not available in this ruleset "
+        "(requires Rise and Fall or Gathering Storm)",
+    ),
+    "dedications": (
+        'civmcpHas(Game, "GetEras") and civmcpHas(GameInfo, "CommemorationTypes")',
+        "Era score, ages and dedications are not available in this ruleset "
+        "(requires Rise and Fall or Gathering Storm)",
+    ),
+    "world_congress": (
+        'civmcpHas(Game, "GetWorldCongress")',
+        "The World Congress is not available in this ruleset "
+        "(requires Gathering Storm)",
+    ),
+    "alliance_types": (
+        'civmcpHas(GameInfo, "Alliances")',
+        "Alliance types are not available in this ruleset "
+        "(requires Rise and Fall or Gathering Storm)",
+    ),
+    "favor_trading": (
+        'civmcpHas(DealItemTypes, "FAVOR")',
+        "Diplomatic Favor is not available in this ruleset (requires Gathering Storm)",
+    ),
+}
+
+
+def _require_feature(feature: str) -> str:
+    """Lua guard: bail with ``ERR:UNSUPPORTED|<reason>`` when a system is absent.
+
+    Put it first in a builder's Lua body, before anything that can fail or
+    change game state. It includes ``_LUA_COMPAT``, so ``civmcpHas`` and
+    ``civmcpCall`` are available to the rest of the chunk.
+    """
+    probe, reason = _RULESET_FEATURES[feature]
+    return (
+        f"{_LUA_COMPAT} if not ({probe}) then {_bail(UNSUPPORTED_PREFIX + reason)} end"
+    )
+
+
+def raise_if_unsupported(lines: list[str]) -> None:
+    """Raise ValueError when a read query bailed via ``_require_feature``.
+
+    Action results already surface the line through ``_action_result``; read
+    parsers call this so the tool returns the reason instead of an empty
+    status. Other ``ERR:`` lines are left for the parser to handle.
+    """
+    for line in lines:
+        if line.startswith(UNSUPPORTED_PREFIX):
+            raise ValueError(line[len(UNSUPPORTED_PREFIX) :])
+
+
 def _lua_close_diplo_session() -> str:
     """Lua snippet: close any open diplomacy session with ``target``, restore UI.
 

@@ -1,0 +1,192 @@
+{
+ "overview": [
+  "42|0|Rome|Trajan|500.0|30.0|25.5|18.5|12.5|Pottery|Craftsmanship|2|1|100|45|5|10|35.5|5.5",
+  "RANK|1|Egypt|110",
+  "RANK|3|Greece|130",
+  "EXPLORE|8|8",
+  "REL|1|Egypt|Catholicism",
+  "RELSLOTS|1|2",
+  "ERA|Medieval Era|12|10|20",
+  "MAXTURNS|500",
+  "DIFFICULTY|Unknown",
+  "UNITBREAKDOWN|Warrior:1|1",
+  "SPEED|GAMESPEED_STANDARD|Standard|100"
+ ],
+ "rival_snapshot": [
+  "RIVAL|1|Egypt|110|1|5|25.5|18.5|30.0|151|8|5|12.5|2|6|IRON:2,HORSES:3",
+  "RIVAL|3|Greece|130|1|6|25.5|18.5|30.0|153|8|5|12.5|2|6|IRON:2,HORSES:3"
+ ],
+ "diary_full": [
+  "PLAYER|0|Rome|Trajan|100|2|10|25.5|18.5|500.0|30.0|12.5|2.5|45|5|150|8|5|2|0|0|1|1|GOVERNMENT_CHIEFDOM|4|12|1|2|6|ERA_MEDIEVAL|12|GOLDEN|TECH_POTTERY|CIVIC_CRAFTSMANSHIP|NONE|NONE|100",
+  "PTECHS|0|TECH_MINING",
+  "PCIVICS|0|CIVIC_CODE_OF_LAWS,CIVIC_DIPLOMATIC_SERVICE",
+  "PPOLICIES|0|POLICY_DISCIPLINE",
+  "PBELIEFS|0|",
+  "PLUXURIES|0|WINE:4",
+  "PSTOCKPILES|0|IRON:2,HORSES:3",
+  "PUNITS|0|1|1|0|0|WARRIOR:1",
+  "PCITY|0|65536|Roma|7|2.5|3.5|4.5|5.5|6.5|7.5|6.0|3|2|CITY_CENTER,CAMPUS|UNIT_WARRIOR|77.5|-3.5",
+  "PCITY|0|65537|Ostia|3|2.5|3.5|4.5|5.5|6.5|7.5|6.0|3|2|CITY_CENTER,CAMPUS|UNIT_WARRIOR|100.0|-3.5",
+  "PLAYER|1|Egypt|Cleopatra|110|1|5|25.5|18.5|501.0|30.0|12.5|2.5|45|0|151|8|5|1|0|0|0|0|GOVERNMENT_CHIEFDOM|4|12|1|2|6|ERA_MEDIEVAL|12|GOLDEN|TECH_POTTERY|CIVIC_CRAFTSMANSHIP|NONE|RELIGION_CATHOLICISM|100",
+  "PTECHS|1|TECH_MINING",
+  "PCIVICS|1|CIVIC_CODE_OF_LAWS,CIVIC_DIPLOMATIC_SERVICE",
+  "PPOLICIES|1|POLICY_DISCIPLINE",
+  "PBELIEFS|1|BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE,BELIEF_GOD_OF_THE_FORGE",
+  "PLUXURIES|1|WINE:4",
+  "PSTOCKPILES|1|IRON:2,HORSES:3",
+  "PUNITS|1|1|1|0|0|WARRIOR:1",
+  "PCITY|1|131072|Thebes|5|2.5|3.5|4.5|5.5|6.5|7.5|6.0|3|2|CITY_CENTER,CAMPUS|UNIT_WARRIOR|62.0|-3.5",
+  "PLAYER|3|Greece|Pericles|130|1|6|25.5|18.5|503.0|30.0|12.5|2.5|45|0|153|8|5|1|0|0|0|0|GOVERNMENT_CHIEFDOM|4|12|1|2|6|ERA_MEDIEVAL|12|GOLDEN|TECH_POTTERY|CIVIC_CRAFTSMANSHIP|NONE|NONE|100",
+  "PTECHS|3|TECH_MINING",
+  "PCIVICS|3|CIVIC_CODE_OF_LAWS,CIVIC_DIPLOMATIC_SERVICE",
+  "PPOLICIES|3|POLICY_DISCIPLINE",
+  "PBELIEFS|3|",
+  "PLUXURIES|3|WINE:4",
+  "PSTOCKPILES|3|IRON:2,HORSES:3",
+  "PUNITS|3|1|1|0|0|WARRIOR:1",
+  "PCITY|3|262144|Athens|6|2.5|3.5|4.5|5.5|6.5|7.5|6.0|3|2|CITY_CENTER,CAMPUS|UNIT_WARRIOR|88.0|-3.5",
+  "ADIPLO|Egypt|0|ALLIANCE_RESEARCH|2|14",
+  "ADIPLO|Greece|1|none|0|14",
+  "ACS|1|1|Geneva*:3",
+  "AGOV|THE_EDUCATOR|Roma|true|EDUCATOR_LIBRARIAN",
+  "ATRADE|2|0|0|0",
+  "AGPPTS|Great Scientist:9"
+ ],
+ "tech_civics": [
+  "CURRENT|Pottery|3|Craftsmanship|6",
+  "TECH|Pottery|TECH_POTTERY|25|40|3|UNBOOSTED||Campus||ERA_ANCIENT",
+  "TECH|Bronze Working|TECH_BRONZE_WORKING|25|40|3|UNBOOSTED|Kill 3 Barbarians|Reveals Iron|TECH_MINING|ERA_ANCIENT",
+  "COMPLETED|1|2",
+  "CIVIC|Craftsmanship|CIVIC_CRAFTSMANSHIP|40|50|3|UNBOOSTED|Improve 3 tiles|CIVIC_CODE_OF_LAWS|ERA_ANCIENT",
+  "LOCKED_CIVIC|State Workforce|CIVIC_STATE_WORKFORCE|Craftsmanship|ERA_ANCIENT|UNBOOSTED|",
+  "LOCKED_CIVIC|Nationalism|CIVIC_NATIONALISM|State Workforce|ERA_INDUSTRIAL|UNBOOSTED|"
+ ],
+ "cities": [
+  "65536|Roma|10,10|7|2.5|3.5|4.5|5.5|6.5|7.5|6.0|3|5|UNIT_WARRIOR|4|18|180/200|180/200|||DISTRICT_CAMPUS@11,10|77.5|100.0|-3.5|7|1.5|10.0|24||",
+  "CITYBLDG|65536|MONUMENT",
+  "65537|Ostia|14,10|3|2.5|3.5|4.5|5.5|6.5|7.5|6.0|3|5|UNIT_WARRIOR|4|18|180/200|180/200|||DISTRICT_CAMPUS@15,10|100.0|100.0|-3.5|7|1.5|10.0|24||",
+  "CITYBLDG|65537|MONUMENT",
+  "DIST|Roma|Ostia|4"
+ ],
+ "city_capture_keep": [
+  "OK:KEEP|Ostia (pop 3, id:65537, rebelled)"
+ ],
+ "city_capture_reject": [
+  "OK:REJECT|Ostia (pop 3, id:65537, rebelled)"
+ ],
+ "diplomacy": [
+  "CIV|1|Egypt|Cleopatra|1|0|ALLIED|14|1|1|0|1|0",
+  "MILITARY|1|151|150",
+  "ECITY|1|Thebes|20,12|5|62|-3.5|200|25",
+  "CIVCITIES|1|1",
+  "MOD|1|5|First impression",
+  "ALLIANCE|1|RESEARCH|2",
+  "ACTIONS|1|DENOUNCE,DECLARE_WAR",
+  "AGENDA|1|HISTORICAL|Queen of the Nile|Likes strong militaries",
+  "CIV|3|Greece|Pericles|1|0|DECLARED_FRIEND|14|1|1|0|1|0",
+  "MILITARY|3|153|150",
+  "ECITY|3|Athens|30,8|6|88|-3.5|200|25",
+  "CIVCITIES|3|1",
+  "MOD|3|5|First impression",
+  "ACTIONS|3|DENOUNCE,DECLARE_WAR",
+  "AGENDA|3|HIDDEN|???|Requires Secret diplomatic visibility (spy or alliance)"
+ ],
+ "form_alliance": [
+  "OK:FAILED|Alliance proposal sent but status unclear (state=1)"
+ ],
+ "propose_trade_gold": [
+  "OK:PROPOSED|Trade proposed with Egypt"
+ ],
+ "propose_trade_favor": [
+  "OK:PROPOSED|Trade proposed with Egypt"
+ ],
+ "test_trade_favor": [
+  "CIV|1|Egypt",
+  "PROPOSED_ITEMS",
+  "ITEM|US|GOLD|5|0||",
+  "ITEM|US|FAVOR|5|0||",
+  "AI_COUNTER",
+  "ITEM|US|GOLD|5|0||",
+  "ITEM|US|FAVOR|5|0||"
+ ],
+ "governors": [
+  "STATUS|3|2|1",
+  "APPOINTED|GOVERNOR_THE_EDUCATOR|Pingala|The Educator|65536|Roma|1|0",
+  "GOV_PROMO|GOVERNOR_THE_EDUCATOR|GOVERNOR_PROMOTION_EDUCATOR_RESEARCHER|Researcher|+1 science per citizen|1|0",
+  "AVAILABLE|GOVERNOR_THE_DEFENDER|Victor|The Castellan|Defends the city",
+  "GOV_PROMO|GOVERNOR_THE_DEFENDER|GOVERNOR_PROMOTION_REDOUBT|Redoubt|+5 city strength|0|1"
+ ],
+ "appoint_governor": [
+  "OK:APPOINT_REQUESTED|Victor \u2014 verify with get_governors()"
+ ],
+ "assign_governor": [
+  "OK:ASSIGNED|Pingala to Ostia"
+ ],
+ "promote_governor": [
+  "OK:PROMOTED|Pingala with Researcher"
+ ],
+ "dedications": [
+  "STATUS|Golden|2|12|10|20|1",
+  "ACTIVE|COMMEMORATION_SCIENTIFIC",
+  "CHOICE|0|COMMEMORATION_SCIENTIFIC|Free Inquiry (normal)|Free Inquiry (golden)|Free Inquiry (dark)",
+  "CHOICE|1|COMMEMORATION_CULTURAL|Pen, Brush, and Voice (normal)|Pen, Brush, and Voice (golden)|Pen, Brush, and Voice (dark)"
+ ],
+ "choose_dedication": [
+  "OK:DEDICATION_CHOSEN|COMMEMORATION_CULTURAL"
+ ],
+ "world_congress": [
+  "WC_STATUS|true|0|45|3|0,10,30,60",
+  "WC_RES|1066|WC_RES_LUXURY|Luxury Policy|TARGET_RESOURCE|Duplicates grant amenities|The resource grants no amenities|0|-1||0:Wine~1:Silk",
+  "WC_PROP|1|Egypt|0|Rome|2|Aid request"
+ ],
+ "congress_vote": [
+  "OK:VOTED|res:1001|option:1|target:0|votes:2"
+ ],
+ "congress_submit": [
+  "OK:CONGRESS_SUBMITTED"
+ ],
+ "register_wc_voter": [
+  "OK:WC_VOTER_REGISTERED"
+ ],
+ "empire_resources": [
+  "STOCKPILE|IRON|2|50|4|1|2",
+  "STOCKPILE|HORSES|3|50|4|1|2",
+  "LUXURY_OWNED|WINE|4",
+  "OWNED|IRON|strategic|1|0,0"
+ ],
+ "stockpile": [
+  "STOCKPILE|IRON|2|50|4|1|2",
+  "STOCKPILE|HORSES|3|50|4|1|2"
+ ],
+ "victory_progress": [
+  "PLAYER|0|Rome|100|2|4|6|4|150|8|5|1|12|false|2|25.5|18.5|30.0",
+  "SPACE|Rome|0|2/4",
+  "SPACEPROJ|PROJECT_LAUNCH_EARTH_SATELLITE|Launch Earth Satellite|completed|0|0|0|TECH_ROCKETRY|false|",
+  "SPACEPROJ|PROJECT_LAUNCH_MOON_LANDING|Launch Moon Landing|completed|0|0|0|TECH_SATELLITES|false|",
+  "CAPITAL|Rome|true",
+  "RELMAJ|Rome|none",
+  "PLAYER|1|Egypt|110|2|4|6|4|151|8|5|1|12|true|1|25.5|18.5|30.0",
+  "SPACE|Egypt|0|2/4",
+  "CULTURE|Egypt|3|12|true",
+  "CAPITAL|Egypt|true",
+  "RELMAJ|Egypt|none",
+  "RELFOUNDED|Egypt|Catholicism",
+  "PLAYER|3|Greece|130|2|4|6|4|153|8|5|1|12|false|1|25.5|18.5|30.0",
+  "SPACE|Greece|0|2/4",
+  "CULTURE|Greece|3|12|true",
+  "CAPITAL|Greece|true",
+  "RELMAJ|Greece|none",
+  "DEMO|Population|1|10.0|10.0|7.0|5.0",
+  "DEMO|Soldiers|3|150.0|153.0|151.3|150.0",
+  "DEMO|CropYield|1|5.0|5.0|3.3|2.5",
+  "DEMO|GNP|1|30.0|30.0|30.0|30.0",
+  "DEMO|Land|1|2.0|2.0|1.3|1.0",
+  "DEMO|Goods|1|7.0|7.0|4.7|3.5",
+  "RELSLOTS|1|2",
+  "VENABLED|VICTORY_TECHNOLOGY",
+  "VENABLED|VICTORY_CULTURE",
+  "VENABLED|VICTORY_RELIGIOUS",
+  "VENABLED|VICTORY_DIPLOMATIC",
+  "VENABLED|VICTORY_CONQUEST"
+ ]
+}
