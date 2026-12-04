@@ -76,7 +76,9 @@ export function GameDiaryView({ filename }: GameDiaryViewProps) {
   if (currentTurnRaw && currentTurnRaw !== lastCurrent) setLastCurrent(currentTurnRaw);
   if (prevTurnRaw && prevTurnRaw !== lastPrev) setLastPrev(prevTurnRaw);
   const currentTurn = currentTurnRaw ?? lastCurrent;
-  const prevTurn = prevTurnRaw ?? lastPrev;
+  // The first turn has no previous turn: show no deltas instead of ones
+  // against whichever turn was held from earlier navigation.
+  const prevTurn = prevTurnNum === undefined ? null : (prevTurnRaw ?? lastPrev);
 
   const hasTurns = navTurns.length > 1;
   const isLastTurn = index === maxIdx;
