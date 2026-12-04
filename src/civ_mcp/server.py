@@ -42,7 +42,7 @@ from civ_mcp.telemetry import (
     LocalSink,
     TelemetryEmitter,
 )
-from civ_mcp.web_api import create_app
+from civ_mcp.web_api import create_app, web_api_settings
 
 log = logging.getLogger(__name__)
 
@@ -284,6 +284,23 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
         log.debug("Auto-boot: save verification failed", exc_info=True)
 
 
+def _web_server(gs: GameState) -> uvicorn.Server | None:
+    """Build (but do not start) the dashboard API server, or None if disabled.
+
+    The API is unauthenticated, so it binds to loopback by default. Set
+    CIV_MCP_WEB_HOST=0.0.0.0 to expose it to other machines on purpose.
+    """
+    web = web_api_settings()
+    if not web.enabled:
+        log.info("Web API disabled (CIV_MCP_DISABLE_WEB)")
+        return None
+    uvi_config = uvicorn.Config(
+        create_app(gs), host=web.host, port=web.port, log_level="info"
+    )
+    log.info("Web API starting on http://%s:%d", web.host, web.port)
+    return uvicorn.Server(uvi_config)
+
+
 @asynccontextmanager
 async def lifespan(server: FastMCP) -> AsyncIterator[AppContext]:
     conn = GameConnection()
@@ -330,12 +347,12 @@ async def lifespan(server: FastMCP) -> AsyncIterator[AppContext]:
     popup_watcher.start()
     watchdog.start()
 
-    # Start the web dashboard API as a background task (port 8000)
-    web_app = create_app(gs)
-    uvi_config = uvicorn.Config(web_app, host="0.0.0.0", port=8000, log_level="info")
-    uvi_server = uvicorn.Server(uvi_config)
-    api_task = asyncio.create_task(uvi_server.serve())
-    log.info("Web API starting on http://0.0.0.0:8000")
+    # Start the web dashboard API as a background task (loopback:8000 unless
+    # overridden; CIV_MCP_DISABLE_WEB skips it)
+    uvi_server = _web_server(gs)
+    api_task = None
+    if uvi_server is not None:
+        api_task = asyncio.create_task(uvi_server.serve())
 
     try:
         yield AppContext(
@@ -352,8 +369,9 @@ async def lifespan(server: FastMCP) -> AsyncIterator[AppContext]:
         await watchdog.stop()
         await camera.stop()
         await popup_watcher.stop()
-        uvi_server.should_exit = True
-        await api_task
+        if uvi_server is not None and api_task is not None:
+            uvi_server.should_exit = True
+            await api_task
         await conn.disconnect()
 
 

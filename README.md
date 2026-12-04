@@ -191,6 +191,19 @@ cities, and play through the turn.
 
 The agent will orient with `get_game_overview`, scan the map for threats, move units, set production and research, handle diplomacy, and end the turn.
 
+### 6. Configuration
+
+The server is configured through environment variables set in your MCP client's server entry. Anything that opens a network listener beyond your own machine, kills the game process, or deletes files is off unless you ask for it.
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `CIV_MCP_WEB_HOST` | `127.0.0.1` | Bind address for the embedded read-only dashboard API. The routes are unauthenticated — only set `0.0.0.0` on a network you trust. |
+| `CIV_MCP_WEB_PORT` | `8000` | Port for the dashboard API. |
+| `CIV_MCP_DISABLE_WEB` | unset | Set to `1` to not start the dashboard API at all. |
+| `CIV_MCP_DISABLE_LUA` | unset | Set to remove the `run_lua` tool. |
+
+Boolean switches treat `0`, `false`, `no`, `off` and empty as unset (except `CIV_MCP_DISABLE_LUA`, where any non-empty value counts).
+
 ## As a benchmark
 
 Civilization VI is a compelling environment for evaluating LLM strategic reasoning. Games run 300+ turns with compounding decisions, incomplete information, and multiple competing objectives — a significant step up from single-turn or short-horizon tasks.

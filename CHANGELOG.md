@@ -4,6 +4,7 @@
 
 The focus shifted from running games to packaging the results. The dataset publisher pipeline exports all telemetry to HuggingFace with Croissant 1.1 metadata for the NeurIPS Evaluations & Datasets track submission. Several reliability features landed in parallel from ongoing eval runs across the fleet.
 
+- **Dashboard API binds to loopback** (#24): The embedded read-only HTTP API now listens on `127.0.0.1:8000` instead of `0.0.0.0:8000`. `CIV_MCP_WEB_HOST` / `CIV_MCP_WEB_PORT` override the bind address and port; `CIV_MCP_DISABLE_WEB=1` skips the listener. Set `CIV_MCP_WEB_HOST=0.0.0.0` if you read the API from another machine.
 - **HuggingFace dataset publisher**: End-to-end pipeline (`scripts/publish_hf/`) for staging, exporting parquet tables, generating Croissant 1.1 metadata, validating, and uploading to HuggingFace.
 - **NeurIPS anonymization**: RAI metadata fields, identity redaction in parquet exports, anonymous HF account.
 - **Game-over watchdog**: Detect victories even when the LLM stops calling tools — polls game state on a background timer.
