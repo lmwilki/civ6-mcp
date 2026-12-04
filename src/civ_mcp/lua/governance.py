@@ -552,7 +552,8 @@ local function run()
         end
         if not pDiplo:CanMakePeaceWith(target) then
             local why = "Possible reasons: war was declared too recently, or you are at war with its suzerain."
-            local forever = GlobalParameters.DIPLOMACY_WAR_LAST_FOREVER
+            local forever = nil
+            pcall(function() forever = GlobalParameters.DIPLOMACY_WAR_LAST_FOREVER end)
             local suz = csInfluence:GetSuzerain()
             if forever == 1 or forever == true then
                 why = "Wars cannot be ended in this game."
