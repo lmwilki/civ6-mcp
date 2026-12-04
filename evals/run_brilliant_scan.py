@@ -2,12 +2,18 @@
 and stream results to a CSV as they complete.
 
 Bypasses scout's supervisor (which crashes mid-scan on long Civ transcripts,
-losing all in-memory results). Each row is written to disk immediately, so
-a crash only loses the row currently in flight.
+losing all in-memory results). Rows are flushed to disk every 10 results, so
+a crash loses at most the last few rows.
+
+The judge model comes from `--model` (or the `INSPECT_EVAL_MODEL` environment
+variable). Every judged assistant turn costs one LLM call per scanner, so use
+`--stride` and `--limit` to bound the cost on long games.
 
 Usage:
-    python evals/run_brilliant_scan.py --transcripts /tmp/scout_sweet --out /tmp/brilliant_moves.csv
-    python evals/run_brilliant_scan.py --transcripts /path/to/evals --limit 2 --concurrency 8
+    uv run --extra scout python evals/run_brilliant_scan.py \\
+        --transcripts logs/ --out brilliant_moves.csv --model <provider/model>
+    uv run --extra scout python evals/run_brilliant_scan.py \\
+        --transcripts logs/ --out brilliant_moves.csv --limit 2 --stride 10
 """
 
 from __future__ import annotations
@@ -27,10 +33,10 @@ from inspect_ai.model import ChatMessageAssistant
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from evals.scanners.brilliant_moves import (  # noqa: E402
     CONTEXT_WINDOW,
-    _window_messages,
     brilliant_move,
     brilliant_move_with_context,
     move_37_candidate,
+    window_messages,
 )
 
 FIELDS = [
@@ -133,7 +139,12 @@ async def _process_eval_file(
     task_id = getattr(log.eval, "task_id", None) or log.eval.task
 
     count = 0
-    for sample in read_eval_log_samples(str(eval_path)):
+    # all_samples_required=False: crashed or unfinished logs still hold usable
+    # samples (and logs with none simply yield nothing). Events are not needed
+    # and dominate the size of a long game, so skip deserialising them.
+    for sample in read_eval_log_samples(
+        str(eval_path), all_samples_required=False, exclude_fields={"events"}
+    ):
         transcript_id = sample.id or "?"
         all_messages = list(sample.messages)
         assistant_idx = 0
@@ -145,7 +156,7 @@ async def _process_eval_file(
                 msg_id = getattr(msg, "id", "") or ""
                 for name, fn in scanners.items():
                     if name == "brilliant_move_with_context":
-                        window, _ = _window_messages(all_messages, i, CONTEXT_WINDOW)
+                        window, _ = window_messages(all_messages, i, CONTEXT_WINDOW)
                         scan_input = window
                     else:
                         scan_input = msg
@@ -189,7 +200,20 @@ async def main():
         action="store_true",
         help="Also run the 5-turn context variant (extra LLM call per judged turn)",
     )
+    ap.add_argument(
+        "--model",
+        default=None,
+        help="Judge model, e.g. anthropic/<model> (default: $INSPECT_EVAL_MODEL)",
+    )
     args = ap.parse_args()
+
+    # The scanners resolve their judge through Inspect's default model, which
+    # outside of `scout scan` means this environment variable. Without it
+    # every row would be written as an error, so fail before reading any logs.
+    if args.model:
+        os.environ["INSPECT_EVAL_MODEL"] = args.model
+    if not os.environ.get("INSPECT_EVAL_MODEL"):
+        sys.exit("No judge model: pass --model or set INSPECT_EVAL_MODEL")
 
     eval_files = sorted(Path(args.transcripts).glob("*.eval"))
     if args.limit:
@@ -206,7 +230,8 @@ async def main():
     writer_lock = asyncio.Lock()
 
     os.makedirs(Path(args.out).parent or ".", exist_ok=True)
-    with open(args.out, "w", newline="") as fh:
+    # utf-8: judge output and game text contain characters outside cp1252
+    with open(args.out, "w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=FIELDS)
         writer.writeheader()
         fh.flush()
