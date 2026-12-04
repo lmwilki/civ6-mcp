@@ -87,6 +87,7 @@ build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = [
+    "lupa>=2.0",
     "matplotlib>=3.10.8",
     "pytest>=8.0",
 ]
