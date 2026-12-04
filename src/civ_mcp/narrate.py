@@ -1204,11 +1204,39 @@ def narrate_city_states(status: lq.EnvoyStatus) -> str:
                 if cs.can_send_envoy and status.tokens_available > 0
                 else ""
             )
+            # War / peace / levy — what the game's City-States screen shows on
+            # its Declare War / Make Peace and Levy Military buttons.
+            war = ""
+            if cs.at_war:
+                war = (
+                    " [AT WAR — can make peace]"
+                    if cs.can_make_peace
+                    else " [AT WAR — peace not yet possible]"
+                )
+            elif not cs.can_declare_war:
+                war = " [war cannot be declared now]"
+            levy = ""
+            if cs.levy_turns_left >= 0:
+                levy = f" [military levied, {cs.levy_turns_left} turns left]"
+            elif cs.can_levy:
+                turns = (
+                    f" for {cs.levy_turn_limit} turns"
+                    if cs.levy_turn_limit >= 0
+                    else ""
+                )
+                levy = f" [can levy military: {cs.levy_cost} gold{turns}]"
             lines.append(
-                f"  {cs.name} ({cs.city_state_type}) — {cs.envoys_sent} envoys{suz}{can} [player {cs.player_id}]"
+                f"  {cs.name} ({cs.city_state_type}) — {cs.envoys_sent} envoys{suz}{can}{war}{levy} [player {cs.player_id}]"
             )
     if status.tokens_available > 0:
         lines.append("\nUse send_envoy(player_id) to send an envoy.")
+    if any(cs.can_levy for cs in status.city_states):
+        lines.append(
+            'Use send_diplomatic_action(player_id, "LEVY_MILITARY") to take'
+            " control of a city-state's military units for the listed turns."
+        )
+    if any(cs.at_war and cs.can_make_peace for cs in status.city_states):
+        lines.append("Use propose_peace(player_id) to make peace with a city-state.")
     return "\n".join(lines)
 
 
