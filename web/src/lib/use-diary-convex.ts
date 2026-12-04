@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Doc } from "../../convex/_generated/dataModel";
@@ -20,13 +20,15 @@ import { slugFromFilename, groupTurnData } from "./diary-types";
  *  to avoid re-rendering downstream components when only ephemeral fields
  *  like `lastUpdated` change from live game heartbeats. */
 export function useDiaryListConvex(): DiaryFile[] {
-  const games = useQuery(api.diary.listGames, {}) ?? [];
-  const prevRef = useRef<DiaryFile[]>([]);
-  const prevFingerprintRef = useRef("");
+  const games = useQuery(api.diary.listGames, {});
+  const [stable, setStable] = useState<{
+    fingerprint: string;
+    list: DiaryFile[];
+  }>({ fingerprint: "", list: [] });
 
   const mapped = useMemo(
     () =>
-      games.map((g) => ({
+      (games ?? []).map((g) => ({
         filename: g.filename,
         label: g.label,
         count: g.count,
@@ -58,12 +60,15 @@ export function useDiaryListConvex(): DiaryFile[] {
       .join("|");
   }, [mapped]);
 
-  if (fingerprint !== prevFingerprintRef.current) {
-    prevFingerprintRef.current = fingerprint;
-    prevRef.current = mapped;
+  // Hold the last list in state and swap it only when the fingerprint moves.
+  // Updating state during render makes React re-render straight away with the
+  // new list, so callers never see a list that is out of step with it.
+  if (fingerprint !== stable.fingerprint) {
+    setStable({ fingerprint, list: mapped });
+    return mapped;
   }
 
-  return prevRef.current;
+  return stable.list;
 }
 
 /** Strip Convex system fields from a document */

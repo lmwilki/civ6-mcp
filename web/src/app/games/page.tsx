@@ -27,7 +27,6 @@ import {
   useGameFilters,
   SORT_OPTIONS,
   STATUS_OPTIONS,
-  type Filters,
   type SortKey,
   type SortDir,
 } from "@/lib/use-game-filters";

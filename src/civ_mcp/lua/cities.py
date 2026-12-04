@@ -5,16 +5,21 @@ from __future__ import annotations
 from civ_mcp.lua._helpers import (
     _ITEM_PARAM_MAP,
     _ITEM_TABLE_MAP,
+    _LUA_COMPAT,
     SENTINEL,
+    UNSUPPORTED_PREFIX,
     _bail,
     _bail_lua,
     _lua_get_city,
+    lua_ident,
 )
 from civ_mcp.lua.models import CityInfo, ProductionOption
 
 
 def build_cities_query() -> str:
-    return """
+    return (
+        _LUA_COMPAT
+        + """
 local me = Game.GetLocalPlayer()
 local hashName = {}
 for u in GameInfo.Units() do hashName[u.Hash] = u.UnitType end
@@ -128,7 +133,7 @@ for i, c in Players[me]:GetCities():Members() do
     end end
     table.insert(cityCoords, {name=nm, x=c:GetX(), y=c:GetY()})
     local loy, loyMax, loyPT, loyFlip = 100, 100, 0, 0
-    local cult = c:GetCulturalIdentity()
+    local cult = civmcpCall(nil, c, "GetCulturalIdentity")
     if cult then
         loy = cult:GetLoyalty()
         loyMax = cult:GetMaxLoyalty()
@@ -166,6 +171,7 @@ for i = 1, #cityCoords do for j = i + 1, #cityCoords do
 end end
 print("{SENTINEL}")
 """.replace("{SENTINEL}", SENTINEL)
+    )
 
 
 def build_city_attack(city_id: int, target_x: int, target_y: int) -> str:
@@ -257,9 +263,11 @@ def build_resolve_city_capture(action: str) -> str:
         return _bail(f"ERR:INVALID_ACTION|Valid actions: {valid}")
 
     return f"""
+{_LUA_COMPAT}
+if {directive} == nil then {_bail(UNSUPPORTED_PREFIX + f"City capture option '{action}' is not available in this ruleset")} end
 local me = Game.GetLocalPlayer()
 local player = Players[me]
-local city = player:GetCities():GetNextRebelledCity()
+local city = civmcpCall(nil, player:GetCities(), "GetNextRebelledCity")
 local source = "rebelled"
 if city == nil then
     city = player:GetCities():GetNextCapturedCity()
@@ -414,6 +422,7 @@ def build_produce_item(
     Uses .Hash for item refs and VALUE_REPLACE_AT position 0 to replace current production.
     For districts, pass target_x/target_y to specify placement tile.
     """
+    lua_ident(item_name, "item_name")
     itype = item_type.upper()
     table_name = _ITEM_TABLE_MAP.get(itype, "Units")
     param_key = _ITEM_PARAM_MAP.get(itype, "PARAM_UNIT_TYPE")
@@ -529,6 +538,7 @@ def build_verify_production(city_id: int, item_name: str) -> str:
     Uses CurrentlyBuilding() (GameCore) instead of GetCurrentProductionTypeHash()
     which is InGame-only and returns nil in GameCore context.
     """
+    lua_ident(item_name, "item_name")
     return f"""
 local me = Game.GetLocalPlayer()
 local pCity = Players[me]:GetCities():FindID({city_id} % 65536)
@@ -548,6 +558,8 @@ def build_purchase_item(
     city_id: int, item_type: str, item_name: str, yield_type: str = "YIELD_GOLD"
 ) -> str:
     """Purchase a unit or building with gold/faith via CityManager.RequestCommand (InGame context)."""
+    lua_ident(item_name, "item_name")
+    lua_ident(yield_type, "yield_type")
     itype = item_type.upper()
     table_name = _ITEM_TABLE_MAP.get(itype)
     param_key = _ITEM_PARAM_MAP.get(itype)
@@ -669,6 +681,7 @@ print("{SENTINEL}")
     yield_name = yield_type.upper()
     if not yield_name.startswith("YIELD_"):
         yield_name = f"YIELD_{yield_name}"
+    lua_ident(yield_name, "focus")
     return f"""
 {_lua_get_city(city_id)}
 local yRow = GameInfo.Yields["{yield_name}"]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from civ_mcp.lua._helpers import SENTINEL, _bail
+from civ_mcp.lua._helpers import _LUA_COMPAT, SENTINEL, _bail, lua_ident
 from civ_mcp.lua.models import (
     CivicOption,
     LockedCivic,
@@ -13,7 +13,9 @@ from civ_mcp.lua.models import (
 
 
 def build_tech_civics_query() -> str:
-    return """
+    return (
+        _LUA_COMPAT
+        + """
 local id = Game.GetLocalPlayer()
 local te = Players[id]:GetTechs()
 local cu = Players[id]:GetCulture()
@@ -90,7 +92,13 @@ for civic in GameInfo.Civics() do
     if cu:HasCivic(civic.Index) then completedCivics = completedCivics + 1 end
 end
 print("COMPLETED|" .. completedTechs .. "|" .. completedCivics)
-local curEra = Game.GetEras():GetCurrentEra()
+-- The era manager is Rise and Fall+; the base game only has a per-player era.
+local curEra = 0
+if civmcpHas(Game, "GetEras") then
+    curEra = Game.GetEras():GetCurrentEra()
+else
+    curEra = civmcpCall(0, Players[id], "GetEra")
+end
 local prereqs = {}
 for row in GameInfo.CivicPrereqs() do
     if not prereqs[row.Civic] then prereqs[row.Civic] = {} end
@@ -178,6 +186,7 @@ for tech in GameInfo.Technologies() do
 end
 print("{SENTINEL}")
 """.replace("{SENTINEL}", SENTINEL)
+    )
 
 
 def _build_set_ingame(
@@ -190,6 +199,7 @@ def _build_set_ingame(
     ok_prefix: str,
 ) -> str:
     """Shared builder for set_research / set_civic via InGame UI."""
+    lua_ident(name, "tech_or_civic")
     err_label = "TECH" if "Tech" in gi_table else "CIVIC"
     has_method = "HasTech" if "Tech" in gi_table else "HasCivic"
     player_method = "GetTechs" if "Tech" in gi_table else "GetCulture"
@@ -258,6 +268,7 @@ def _build_set_gamecore(
     ok_prefix: str,
 ) -> str:
     """Shared builder for set_research / set_civic via GameCore fallback."""
+    lua_ident(name, "tech_or_civic")
     err_label = "TECH" if "Tech" in gi_table else "CIVIC"
     verify = ""
     if getter:

@@ -42,7 +42,13 @@ from civ_mcp.telemetry import (
     LocalSink,
     TelemetryEmitter,
 )
-from civ_mcp.web_api import create_app
+from civ_mcp.settings import AUTO_RECOVER_ENV, auto_recover_enabled, env_flag
+from civ_mcp.web_api import (
+    DISABLE_WEB_ENV,
+    ENABLE_WEB_ENV,
+    create_app,
+    web_api_settings,
+)
 
 log = logging.getLogger(__name__)
 
@@ -64,24 +70,23 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
     Called during lifespan when CIV_MCP_SAVE_FILE is set (eval mode).
     Blocks until the game is loaded and ready for play.
     """
-    import glob
-
-    from civ_mcp.game_lifecycle import load_game_save
+    from civ_mcp.game_lifecycle import clear_mcp_autosaves, load_game_save
 
     # 0. Clear stale MCP autosaves. These are the saves that the main
     # menu's "Continue Game" button would load. If a previous run
     # crashed at T197, "Continue Game" resumes T197 instead of loading
     # the scenario save. Clearing them makes "Continue Game" harmless
     # (it would load the scenario save or nothing).
-    # This does NOT break --resume-save which loads by name via Lua.
-    stale = glob.glob(os.path.join(game_launcher.SINGLE_SAVE_DIR, "0_MCP_*.Civ6Save"))
-    if stale:
-        for f in stale:
-            try:
-                os.remove(f)
-            except OSError:
-                pass
-        log.info("Auto-boot: cleared %d stale MCP autosave(s)", len(stale))
+    # This deletes every 0_MCP_* save, including other runs', so it only
+    # happens with CIV_MCP_PRUNE_OLD_SAVES=1 (set by the benchmark harness).
+    cleared = clear_mcp_autosaves()
+    if cleared is None:
+        log.info(
+            "Auto-boot: leaving existing MCP autosaves in place "
+            "(CIV_MCP_PRUNE_OLD_SAVES is not set)"
+        )
+    elif cleared:
+        log.info("Auto-boot: cleared %d stale MCP autosave(s)", cleared)
 
     # 1. Launch game (or reuse if already running).
     # The eval runner's ensure_game_ready() typically launches the game
@@ -153,7 +158,11 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
                 heartbeat.write("error")
                 return
 
-    # 3. Load save (Lua on Windows/macOS, OCR menu nav on Linux)
+    # 3. Load save. From the main menu (the usual case here) this is OCR
+    # menu navigation on every platform — there is no InGame Lua state to
+    # run Network.LoadGame in. If a game is already in progress it is a Lua
+    # load, except on Linux with CIV_MCP_LINUX_SKIP_LUA_LOAD set (the
+    # benchmark harness sets it), where it is kill + relaunch + OCR.
     log.info("Auto-boot: loading save '%s'...", save_name)
     result = await load_game_save(conn, save_name)
     log.info("Auto-boot: load result: %s", result)
@@ -204,7 +213,8 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
 
     # 5. Verify correct save loaded. If the wrong save loaded (e.g.
     # main-menu "Continue Game" loaded a stale autosave instead of the
-    # scenario save), reload the correct one via Lua — no OCR needed.
+    # scenario save), reload the correct one with load_game_save (Lua
+    # where enabled — see step 3 — otherwise kill + relaunch + OCR).
     try:
         verify = await conn.execute_read(
             "local t = Game.GetCurrentGameTurn(); "
@@ -284,6 +294,28 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
         log.debug("Auto-boot: save verification failed", exc_info=True)
 
 
+def _web_server(gs: GameState) -> uvicorn.Server | None:
+    """Build (but do not start) the dashboard API server, or None if disabled.
+
+    The API is unauthenticated, so it only starts when CIV_MCP_ENABLE_WEB is
+    set, and then binds to loopback. Set CIV_MCP_WEB_HOST=0.0.0.0 as well to
+    expose it to other machines on purpose. CIV_MCP_DISABLE_WEB keeps it off
+    even when it is enabled.
+    """
+    web = web_api_settings()
+    if not web.enabled:
+        if env_flag(DISABLE_WEB_ENV):
+            log.info("Web API disabled (%s is set)", DISABLE_WEB_ENV)
+        else:
+            log.info("Web API disabled, set %s=1 to enable", ENABLE_WEB_ENV)
+        return None
+    uvi_config = uvicorn.Config(
+        create_app(gs), host=web.host, port=web.port, log_level="info"
+    )
+    log.info("Web API listening on http://%s:%d", web.host, web.port)
+    return uvicorn.Server(uvi_config)
+
+
 @asynccontextmanager
 async def lifespan(server: FastMCP) -> AsyncIterator[AppContext]:
     conn = GameConnection()
@@ -330,12 +362,12 @@ async def lifespan(server: FastMCP) -> AsyncIterator[AppContext]:
     popup_watcher.start()
     watchdog.start()
 
-    # Start the web dashboard API as a background task (port 8000)
-    web_app = create_app(gs)
-    uvi_config = uvicorn.Config(web_app, host="0.0.0.0", port=8000, log_level="info")
-    uvi_server = uvicorn.Server(uvi_config)
-    api_task = asyncio.create_task(uvi_server.serve())
-    log.info("Web API starting on http://0.0.0.0:8000")
+    # Start the web dashboard API as a background task, only when
+    # CIV_MCP_ENABLE_WEB is set (loopback:8000 unless overridden)
+    uvi_server = _web_server(gs)
+    api_task = None
+    if uvi_server is not None:
+        api_task = asyncio.create_task(uvi_server.serve())
 
     try:
         yield AppContext(
@@ -352,8 +384,9 @@ async def lifespan(server: FastMCP) -> AsyncIterator[AppContext]:
         await watchdog.stop()
         await camera.stop()
         await popup_watcher.stop()
-        uvi_server.should_exit = True
-        await api_task
+        if uvi_server is not None and api_task is not None:
+            uvi_server.should_exit = True
+            await api_task
         await conn.disconnect()
 
 
@@ -407,6 +440,72 @@ def _result_summary(result: str) -> str:
     return line[:120] + "..." if len(line) > 120 else line
 
 
+# Consecutive tool calls that must fail to reach the game before the server
+# treats it as crashed.
+_CONN_ERROR_THRESHOLD = 5
+
+_NOT_RESTARTED = (
+    "Nothing was restarted: the server only kills and relaunches the game "
+    f"by itself when {AUTO_RECOVER_ENV}=1 is set."
+)
+
+
+def _connection_lost_help(error: str, failures: int, turn: Any) -> str:
+    """What to do when the game stays unreachable and auto-recovery is off."""
+    save = None
+    try:
+        from civ_mcp.autosave import get_autosave_for_turn, get_latest_autosave
+
+        save = get_autosave_for_turn(int(turn)) if turn else get_latest_autosave()
+    except Exception:
+        log.debug("Could not work out a recovery save", exc_info=True)
+    restart = (
+        f'restart_and_load("{save}") kills it, relaunches it and loads that save'
+        if save
+        else "restart_and_load() kills it, relaunches it and loads the most "
+        "recent autosave"
+    )
+    return (
+        f"{error}\n\n"
+        f"The game has not answered {failures} tool calls in a row. "
+        f"{_NOT_RESTARTED}\n"
+        "To reconnect: check that Civilization VI is running with "
+        "EnableTuner=1 and that a game is loaded (not the main menu), then "
+        "call any tool again — the connection is retried on every call.\n"
+        f"If the game has crashed or frozen: {restart} "
+        "(anything since that save is lost)."
+    )
+
+
+def _hang_help(hang_result: str, save_exists: bool) -> str:
+    """Turn end_turn's internal ``HANG:{turn}:{save}|...`` marker into advice
+    for when auto-recovery is off."""
+    marker = hang_result.split("|", 1)[0]
+    _, turn, save = marker.split(":")
+    missing = (
+        ""
+        if save_exists
+        else " That save file was not found — call list_saves to pick another."
+    )
+    return (
+        f"End turn requested, but the turn is still {turn} and nothing is "
+        "blocking it: AI turn processing appears stuck. "
+        f"{_NOT_RESTARTED}\n"
+        "A long AI turn can look like this. Call end_turn again to keep "
+        "waiting, and check get_pending_diplomacy and dismiss_popup.\n"
+        f'If the game is frozen: restart_and_load("{save}") kills it, '
+        "relaunches it and loads the autosave for this turn." + missing
+    )
+
+
+def _hang_save_exists(save: str) -> bool:
+    """MCP saves (0_MCP_*) live in SINGLE_SAVE_DIR, game autosaves in SAVE_DIR."""
+    return any(
+        os.path.exists(os.path.join(d, f"{save}.Civ6Save"))
+        for d in (game_launcher.SINGLE_SAVE_DIR, game_launcher.SAVE_DIR)
+    )
+
+
 async def _logged(
     ctx: Context,
     tool_name: str,
@@ -448,9 +547,13 @@ async def _logged(
         await logger.log_error(tool_name, result)
 
         # Connection-loss recovery: after consecutive failures,
-        # the game has likely crashed. Auto-restart from autosave.
+        # the game has likely crashed. With CIV_MCP_AUTO_RECOVER set,
+        # auto-restart from autosave; otherwise say how to recover and
+        # leave the game process alone.
         _logged._conn_errors = getattr(_logged, "_conn_errors", 0) + 1
-        if _logged._conn_errors >= 5:
+        if _logged._conn_errors >= _CONN_ERROR_THRESHOLD:
+            if not auto_recover_enabled():
+                return _connection_lost_help(result, _logged._conn_errors, logger._turn)
             log.error(
                 "CONNECTION RECOVERY: %d consecutive connection failures "
                 "— triggering restart_and_load",
@@ -1944,11 +2047,19 @@ async def end_turn(
     # stuck after ~39s of polling with no blockers found.
     # Recovery: restart_and_load the MCP autosave, reconnect, retry
     # up to _MAX_HANG_RETRIES times with escalating waits.
+    # Only with CIV_MCP_AUTO_RECOVER set; otherwise the game is left
+    # alone and the agent is told how to recover (hang_advice, applied
+    # after the game-over recheck below, which keys on the HANG marker).
     # ---------------------------------------------------------------
     _MAX_HANG_RETRIES = 3
     _HANG_EXTRA_WAIT = [0, 15, 30]  # extra seconds before retry per attempt
 
-    if result.startswith("HANG:") and not gs._hang_retry_active:
+    hang_advice: str | None = None
+    if result.startswith("HANG:") and not auto_recover_enabled():
+        hang_advice = _hang_help(
+            result, _hang_save_exists(result.split("|", 1)[0].split(":")[2])
+        )
+    elif result.startswith("HANG:") and not gs._hang_retry_active:
         parts = result.split("|", 1)
         hang_info = parts[
             0
@@ -2169,6 +2280,9 @@ async def end_turn(
                     )
         except Exception:
             log.debug("HANG game-over recheck failed", exc_info=True)
+
+    if hang_advice is not None and result.startswith("HANG:"):
+        result = hang_advice
 
     if "GAME OVER" in result:
         heartbeat.write("finished", turn=_diary_turn or 0)
@@ -2782,12 +2896,14 @@ async def load_game_save(ctx: Context, save_name: str) -> str:
     """Load a save file by name. No need to call list_saves first.
 
     Args:
-        save_name: Save name without extension (e.g. "0_MCP_0079",
-                   "0A_GROUND_CONTROL", "AutoSave_0221", "quicksave").
+        save_name: Save name (e.g. "0_MCP_0079", "0A_GROUND_CONTROL",
+                   "AutoSave_0221", "quicksave"). A trailing ".Civ6Save"
+                   is accepted and ignored.
 
-    Tries Lua-based loading first (fast, ~5s). If the save isn't found
-    via Lua (common for autosaves/quicksaves), falls back to OCR menu
-    navigation (~90s) after verifying the file exists on disk.
+    Tries Lua-based loading first (fast, ~5s; needs a game in progress).
+    If that does not load the save, verifies the file exists on disk and
+    falls back to OCR menu navigation (~90s). When a game is in progress
+    the fallback kills and relaunches the game first.
     """
     gs = _get_game(ctx)
     return await _logged(

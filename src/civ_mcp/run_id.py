@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+import re
 import socket as _socket
 import time as _time
 
@@ -339,3 +340,21 @@ def generate_run_id(
         num = rng.randint(0, 99)
 
     return f"{_ADJECTIVES[adj_idx]}-{_COLORS[col_idx]}-{_NOUNS[noun_idx]}-{num:02d}"
+
+
+_UNSAFE_FILENAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def safe_filename_part(value: object, fallback: str = "unknown") -> str:
+    """Make ``value`` safe to embed in a file name or storage key.
+
+    Run IDs (``CIV_MCP_RUN_ID``) and civilization names (from the game, which
+    may be modded) end up in paths such as
+    ``~/.civ6-mcp/diary_{civ}_{seed}_{run_id}.jsonl`` and ``runs/{run_id}/``.
+    Anything other than letters, digits, ``.``, ``_`` and ``-`` becomes
+    ``-`` and leading dots are dropped, so the result cannot contain a path
+    separator or be ``..``. Generated run IDs and ordinary civilization
+    names pass through unchanged.
+    """
+    text = _UNSAFE_FILENAME_CHARS.sub("-", str(value)).lstrip(".")[:120]
+    return text or fallback

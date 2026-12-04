@@ -10,7 +10,7 @@ export interface EloFilter {
   evalTrack?: string;
 }
 
-function useEloFs(_filter?: EloFilter): EloData {
+function useEloFs(): EloData {
   const [ratings, setRatings] = useState<EloEntry[]>([]);
   const [gameCount, setGameCount] = useState(0);
   const [loading, setLoading] = useState(true);

@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from civ_mcp.lua._helpers import SENTINEL, _bail
+from civ_mcp.lua._helpers import (
+    SENTINEL,
+    _bail,
+    _require_feature,
+    lua_int,
+    raise_if_unsupported,
+)
 from civ_mcp.lua.models import CongressProposal, CongressResolution, WorldCongressStatus
 
 # The regular session's voting stage, as WorldCongressPopup.lua CheckShouldOpen()
@@ -21,6 +27,7 @@ _MARK_CAST_FAILED = "__civmcp_wc_cast_failed_turn = Game.GetCurrentGameTurn()"
 def build_world_congress_query() -> str:
     """Get World Congress status, resolutions, and proposals (InGame context)."""
     return f"""
+{_require_feature("world_congress")}
 local me = Game.GetLocalPlayer()
 local pDiplo = Players[me]:GetDiplomacy()
 local wc = Game.GetWorldCongress()
@@ -124,6 +131,7 @@ print("{SENTINEL}")
 
 def parse_world_congress_response(lines: list[str]) -> WorldCongressStatus:
     """Parse WC_STATUS / WC_RES / WC_PROP lines into WorldCongressStatus."""
+    raise_if_unsupported(lines)
     status = WorldCongressStatus(
         is_in_session=False,
         turns_until_next=-1,
@@ -184,6 +192,7 @@ def build_congress_vote(
     num_votes: total votes to commit (A.votes + B.votes = this value, allocated to chosen option)
     """
     return f"""
+{_require_feature("world_congress")}
 local me = Game.GetLocalPlayer()
 local kParams = {{}}
 kParams[PlayerOperations.PARAM_RESOLUTION_TYPE] = {resolution_hash}
@@ -324,7 +333,8 @@ def build_congress_submit() -> str:
     to resume turn-segment processing after the WC stage.
     """
     return (
-        "local me = Game.GetLocalPlayer(); "
+        _require_feature("world_congress")
+        + " local me = Game.GetLocalPlayer(); "
         + congress_screens_close_lua()
         + "UI.RequestPlayerOperation(me, PlayerOperations.WORLD_CONGRESS_SUBMIT_TURN, {}); "
         # Sent before the session opens, the submit is not this session's.
@@ -357,17 +367,24 @@ def build_register_wc_voter(votes: list[dict] | None = None) -> str:
     # Build the Lua table literal for agent vote preferences
     if votes:
         entries = []
+        if not isinstance(votes, list):
+            raise ValueError("votes must be a JSON list of objects")
         for v in votes:
-            h = v.get("hash", v.get("resolution_hash", 0))
-            o = v.get("option", 1)
-            t = v.get("target", v.get("target_index", 0))
-            n = v.get("votes", v.get("num_votes", 5))
+            if not isinstance(v, dict):
+                raise ValueError(f"Invalid vote entry {v!r}: expected an object")
+            # These come from agent-supplied JSON, so the tool schema has not
+            # checked their types — coerce before they reach Lua.
+            h = lua_int(v.get("hash", v.get("resolution_hash", 0)), "hash")
+            o = lua_int(v.get("option", 1), "option")
+            t = lua_int(v.get("target", v.get("target_index", 0)), "target")
+            n = lua_int(v.get("votes", v.get("num_votes", 5)), "votes")
             entries.append(f'["{h}"] = {{o={o}, t={t}, v={n}}}')
         prefs_lua = "{" + ", ".join(entries) + "}"
     else:
         prefs_lua = "nil"
 
     return f"""
+{_require_feature("world_congress")}
 -- Clean up any stale handler
 if __civmcp_wc_handler then
     pcall(function() Events.WorldCongressStage1.Remove(__civmcp_wc_handler) end)

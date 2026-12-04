@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 
 export default function Layout({ children }: { children: ReactNode }) {
   return (
-    <RootProvider>
+    <RootProvider search={{ options: { type: "static" } }}>
       <NavBar active="docs" />
       <DocsLayout
         tree={source.pageTree}
