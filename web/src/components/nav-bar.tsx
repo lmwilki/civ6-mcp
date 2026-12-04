@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ThemeToggle } from "./theme-toggle";
-
+import { PAPER_URL } from "@/lib/site-links";
 
 interface NavBarProps {
   active: "home" | "about" | "docs" | "games" | "leaderboard";
@@ -45,6 +45,15 @@ export function NavBar({ active, turn }: NavBarProps) {
             >
               Docs
             </Link>
+            {/* No room next to four links on a phone; the footer has it there. */}
+            <a
+              href={PAPER_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="order-last hidden text-sm text-marble-500 transition-colors hover:text-marble-700 sm:inline lg:order-none"
+            >
+              Paper
+            </a>
             <Link
               href="/games"
               className={`text-sm transition-colors lg:hidden ${
