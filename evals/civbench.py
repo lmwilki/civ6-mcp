@@ -84,7 +84,12 @@ REASONING_DIR = Path.home() / ".civ6-mcp"
 
 
 def _reasoning_path(run_id: str) -> Path:
-    return REASONING_DIR / f"reasoning_{run_id}.jsonl"
+    # Same normalisation the MCP server applies to CIV_MCP_RUN_ID, so this
+    # file sits next to that run's diary/log files. Generated run IDs are
+    # unchanged by it.
+    from civ_mcp.run_id import safe_filename_part
+
+    return REASONING_DIR / f"reasoning_{safe_filename_part(run_id)}.jsonl"
 
 
 # ---------------------------------------------------------------------------
@@ -358,6 +363,18 @@ def _civ_mcp_server(
         env["CIV_MCP_METADATA"] = json.dumps(metadata)
     # Disable run_lua in eval — agents must use built-in tools only
     env["CIV_MCP_DISABLE_LUA"] = "1"
+    # Unattended runs: let the server kill + relaunch + reload the game by
+    # itself after a crash (5 failed tool calls) or an AI-turn hang. This is
+    # off by default for interactive use.
+    env["CIV_MCP_AUTO_RECOVER"] = "1"
+    # Benchmark machines are dedicated: clear every 0_MCP_* autosave at
+    # auto-boot and keep only the newest eight during play, whichever run
+    # wrote them. Off by default so interactive users keep earlier saves.
+    env["CIV_MCP_PRUNE_OLD_SAVES"] = "1"
+    # Linux only (no effect elsewhere): keep loading saves through OCR menu
+    # navigation. The Lua load was seen to report success without loading
+    # on the Linux fleet (81f5a4e); drop this once it has been re-tested.
+    env["CIV_MCP_LINUX_SKIP_LUA_LOAD"] = "1"
     # Pass through alert webhook if configured
     alert_webhook = os.environ.get("CIV_MCP_ALERT_WEBHOOK", "")
     if alert_webhook:

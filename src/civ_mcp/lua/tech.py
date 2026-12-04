@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from civ_mcp.lua._helpers import _LUA_COMPAT, SENTINEL, _bail
+from civ_mcp.lua._helpers import _LUA_COMPAT, SENTINEL, _bail, lua_ident
 from civ_mcp.lua.models import (
     CivicOption,
     LockedCivic,
@@ -199,6 +199,7 @@ def _build_set_ingame(
     ok_prefix: str,
 ) -> str:
     """Shared builder for set_research / set_civic via InGame UI."""
+    lua_ident(name, "tech_or_civic")
     err_label = "TECH" if "Tech" in gi_table else "CIVIC"
     has_method = "HasTech" if "Tech" in gi_table else "HasCivic"
     player_method = "GetTechs" if "Tech" in gi_table else "GetCulture"
@@ -267,6 +268,7 @@ def _build_set_gamecore(
     ok_prefix: str,
 ) -> str:
     """Shared builder for set_research / set_civic via GameCore fallback."""
+    lua_ident(name, "tech_or_civic")
     err_label = "TECH" if "Tech" in gi_table else "CIVIC"
     verify = ""
     if getter:

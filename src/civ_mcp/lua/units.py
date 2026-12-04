@@ -9,6 +9,7 @@ from civ_mcp.lua._helpers import (
     _bail_lua,
     _lua_get_unit,
     _lua_get_unit_gamecore,
+    lua_ident,
 )
 from civ_mcp.lua.models import (
     BuilderInfo,
@@ -972,6 +973,7 @@ def build_improve_tile(unit_index: int, improvement_name: str) -> str:
 
     improvement_name is e.g. IMPROVEMENT_FARM, IMPROVEMENT_MINE, etc.
     """
+    lua_ident(improvement_name, "improvement")
     return f"""
 {_lua_get_unit(unit_index)}
 local imp = GameInfo.Improvements["{improvement_name}"]

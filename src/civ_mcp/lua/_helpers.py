@@ -2,7 +2,100 @@
 
 from __future__ import annotations
 
+import re
+
 SENTINEL = "---END---"
+
+# ---------------------------------------------------------------------------
+# Embedding Python strings in generated Lua
+#
+# Rule: a string that did not originate in this codebase (tool arguments,
+# save names, anything an agent typed) never goes into Lua raw. Either
+#   * serialise it with lua_str()  — free text such as save names, and any
+#     message echoed back through _bail(); or
+#   * check it with lua_ident()    — game type names (UNIT_WARRIOR, ...) that
+#     are interpolated inside larger literals or used as table keys; or
+#   * coerce it with lua_int()     — numbers that arrive inside parsed
+#     JSON/dicts rather than through a typed tool parameter.
+# ---------------------------------------------------------------------------
+
+_LUA_SHORT_ESCAPES = {
+    "\\": "\\\\",
+    '"': '\\"',
+    "\n": "\\n",
+    "\r": "\\r",
+    "\t": "\\t",
+}
+_LUA_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+def lua_str(value: str) -> str:
+    """Serialise ``value`` as a double-quoted Lua string literal.
+
+    The result is a complete literal (quotes included) that evaluates to
+    exactly ``value``. Whatever ``value`` contains, it cannot close the
+    string, start a new statement or end the FireTuner frame:
+
+    * backslash and double quote are backslash-escaped
+    * newline / carriage return / tab use the standard short escapes
+    * other control characters (including NUL, which terminates a tuner
+      frame) use decimal escapes, always zero-padded to three digits so a
+      digit that follows cannot be absorbed into the escape
+    * everything else, non-ASCII included, passes through unchanged — the
+      wire encoding is UTF-8 and Lua strings are byte strings
+
+    ``]]`` needs no treatment: the literal is quoted, never long-bracketed.
+    """
+    if not isinstance(value, str):
+        raise ValueError(f"expected a string, got {type(value).__name__}")
+    out = ['"']
+    for ch in value:
+        esc = _LUA_SHORT_ESCAPES.get(ch)
+        if esc is not None:
+            out.append(esc)
+        elif ch < " " or ch == "\x7f":
+            out.append(f"\\{ord(ch):03d}")
+        elif 0xD800 <= ord(ch) <= 0xDFFF:
+            raise ValueError("string contains a lone surrogate and cannot be sent")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def lua_ident(value: str, what: str = "name") -> str:
+    """Return ``value`` unchanged if it is a plain identifier, else raise.
+
+    For game type names (``UNIT_WARRIOR``, ``POLICY_AGOGE``, ``YIELD_GOLD``):
+    letters, digits and underscores only, not starting with a digit. Such a
+    value is safe anywhere in generated Lua — inside a quoted literal, as a
+    table key or as a bare field name. Raises ``ValueError`` (which tools
+    surface to the agent as ``Error: ...``) for anything else.
+    """
+    if not isinstance(value, str) or not _LUA_IDENT_RE.match(value):
+        raise ValueError(
+            f"Invalid {what} {value!r}: expected a game type name such as "
+            "UNIT_WARRIOR (letters, digits and underscores only)"
+        )
+    return value
+
+
+def lua_int(value: object, what: str = "value") -> int:
+    """Coerce ``value`` to an int for interpolation, or raise ``ValueError``.
+
+    For numbers that arrive inside parsed JSON or dicts, where no typed tool
+    parameter has already enforced the type.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError(f"Invalid {what} {value!r}: expected an integer")
+    try:
+        as_int = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"Invalid {what} {value!r}: expected an integer") from None
+    if isinstance(value, float) and as_int != value:
+        raise ValueError(f"Invalid {what} {value!r}: expected an integer")
+    return as_int
+
 
 # Item type → GameInfo table name (shared by produce + purchase builders)
 _ITEM_TABLE_MAP: dict[str, str] = {
@@ -26,8 +119,11 @@ def _bail(msg: str) -> str:
 
     Usage in f-strings: ``if cond then {_bail("ERR:REASON")} end``
     Generates: ``print("ERR:REASON"); print("---END---"); return``
+
+    ``msg`` is a Python string and is serialised with :func:`lua_str`, so it
+    may safely echo text supplied by a caller.
     """
-    return f'print("{msg}"); print("{SENTINEL}"); return'
+    return f'print({lua_str(msg)}); print("{SENTINEL}"); return'
 
 
 def _bail_lua(lua_expr: str) -> str:
@@ -35,6 +131,10 @@ def _bail_lua(lua_expr: str) -> str:
 
     Usage in f-strings: ``if cond then {_bail_lua('"ERR:REASON|" .. luaVar')} end``
     Generates: ``print("ERR:REASON|" .. luaVar); print("---END---"); return``
+
+    The expression is emitted verbatim. Any Python value interpolated into
+    it must already be safe — validated with :func:`lua_ident` or serialised
+    with :func:`lua_str`.
     """
     return f'print({lua_expr}); print("{SENTINEL}"); return'
 

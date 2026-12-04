@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from civ_mcp.lua._helpers import SENTINEL, _bail, _bail_lua, _int, _lua_get_unit
+from civ_mcp.lua._helpers import (
+    SENTINEL,
+    _bail,
+    _bail_lua,
+    _int,
+    _lua_get_unit,
+    lua_ident,
+)
 from civ_mcp.lua.models import GPAdvisorCity, GPAdvisorResult, GreatPersonInfo
 
 
@@ -188,6 +195,7 @@ def build_patronize_great_person(
     individual_id: int, yield_type: str = "YIELD_GOLD"
 ) -> str:
     """Buy a Great Person with gold or faith (InGame context)."""
+    lua_ident(yield_type, "yield_type")
     yield_idx = 2 if yield_type == "YIELD_GOLD" else 5  # YieldTypes.GOLD=2, FAITH=5
     return f"""
 local me = Game.GetLocalPlayer()
@@ -252,7 +260,7 @@ if uName == "UNIT_GREAT_PROPHET" then
     params[UnitOperationTypes.PARAM_Y] = uy
     local canStart = UnitManager.CanStartOperation(unit, opRow.Hash, nil, params, true)
     if not canStart then
-        {_bail('ERR:CANNOT_ACTIVATE|Great Prophet must be on a completed Holy Site with moves remaining (at " .. ux .. "," .. uy .. ")')}
+        {_bail_lua('"ERR:CANNOT_ACTIVATE|Great Prophet must be on a completed Holy Site with moves remaining (at " .. ux .. "," .. uy .. ")"')}
     end
     UnitManager.RequestOperation(unit, opRow.Hash, params)
     print("OK:GP_ACTIVATED|" .. Locale.Lookup(unit:GetName()) .. " (" .. uName .. ") founded religion at " .. ux .. "," .. uy)

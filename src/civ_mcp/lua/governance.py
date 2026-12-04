@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from civ_mcp.lua._helpers import (
-    SENTINEL,
     _LUA_XP_THRESHOLD,
+    SENTINEL,
     _bail,
     _bail_lua,
     _int,
@@ -12,6 +12,8 @@ from civ_mcp.lua._helpers import (
     _lua_get_unit,
     _lua_get_unit_gamecore,
     _require_feature,
+    lua_ident,
+    lua_int,
     raise_if_unsupported,
 )
 from civ_mcp.lua.models import (
@@ -100,12 +102,14 @@ def build_set_policies(assignments: dict[int, str]) -> str:
     clear_entries = []  # clearList entries — only slots we're touching
 
     for slot_idx, policy_type in assignments.items():
+        slot_idx = lua_int(slot_idx, "slot index")
         # Always clear the slot we're about to reassign (or explicitly clearing)
         clear_entries.append(f"table.insert(clearList, {slot_idx})")
 
         if policy_type.upper() == "NONE":
             # Explicit clear — add to clearList but skip addList/pre-checks
             continue
+        lua_ident(policy_type, "policy")
 
         pre_checks.append(
             f'local pe_{slot_idx} = GameInfo.Policies["{policy_type}"]; '
@@ -225,6 +229,7 @@ print("{SENTINEL}")
 
 def build_appoint_governor(governor_type: str) -> str:
     """Appoint a new governor (InGame context)."""
+    lua_ident(governor_type, "governor_type")
     return f"""
 {_require_feature("governors")}
 local me = Game.GetLocalPlayer()
@@ -250,6 +255,7 @@ print("{SENTINEL}")
 
 def build_assign_governor(governor_type: str, city_id: int) -> str:
     """Assign a governor to a city (InGame context)."""
+    lua_ident(governor_type, "governor_type")
     return f"""
 {_require_feature("governors")}
 {_lua_get_city(city_id)}
@@ -273,6 +279,8 @@ def build_promote_governor(governor_type: str, promotion_type: str) -> str:
     Both governor and promotion use .Index (NOT .Hash).
     Source: GovernorDetailsPanel.lua — SetVoid1(m_GovernorIndex), SetVoid2(kPromotion.Index)
     """
+    lua_ident(governor_type, "governor_type")
+    lua_ident(promotion_type, "promotion_type")
     return f"""
 {_require_feature("governors")}
 local me = Game.GetLocalPlayer()
@@ -377,6 +385,7 @@ def build_promote_unit(unit_index: int, promotion_type: str) -> str:
     Uses GameCore SetPromotion because InGame RequestCommand(PROMOTE)
     silently fails (persistent bug across Games 1, 4, and 5).
     """
+    lua_ident(promotion_type, "promotion_type")
     return f"""
 {_lua_get_unit_gamecore(unit_index)}
 local x, y = unit:GetX(), unit:GetY()
@@ -649,6 +658,7 @@ print("{SENTINEL}")
 
 def build_change_government(gov_type: str) -> str:
     """Switch government type (InGame context)."""
+    lua_ident(gov_type, "government_type")
     return f"""
 local me = Game.GetLocalPlayer()
 local pCulture = Players[me]:GetCulture()

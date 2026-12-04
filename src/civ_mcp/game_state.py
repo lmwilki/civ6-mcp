@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from civ_mcp import lua as lq
 from civ_mcp.connection import GameConnection
+from civ_mcp.run_id import safe_filename_part
 from civ_mcp.narrate import (
     narrate_combat_estimate,
     narrate_move_discoveries,
@@ -80,7 +81,8 @@ class GameState:
         for line in lines:
             if line.startswith("GAMESEED|"):
                 parts = line.split("|")
-                civ = parts[1].replace("CIVILIZATION_", "").lower()
+                # civ ends up in diary/log file names — keep it a plain name
+                civ = safe_filename_part(parts[1].replace("CIVILIZATION_", "").lower())
                 seed = int(parts[2])
                 new_id = (civ, seed)
                 if self._game_identity is not None and new_id != self._game_identity:
@@ -699,6 +701,7 @@ class GameState:
         return lq.parse_city_production_response(lines)
 
     async def set_research(self, tech_name: str) -> str:
+        lq.lua_ident(tech_name, "tech_or_civic")  # also interpolated below
         lua = lq.build_set_research(tech_name)
         lines = await self.conn.execute_write(lua)
         result = _action_result(lines)
@@ -725,6 +728,7 @@ class GameState:
         return result
 
     async def set_civic(self, civic_name: str) -> str:
+        lq.lua_ident(civic_name, "tech_or_civic")  # also interpolated below
         lua = lq.build_set_civic(civic_name)
         lines = await self.conn.execute_write(lua)
         result = _action_result(lines)
@@ -995,6 +999,9 @@ class GameState:
         return _action_result(lines)
 
     async def promote_governor(self, governor_type: str, promotion_type: str) -> str:
+        # Both are also interpolated into the verification Lua below
+        lq.lua_ident(governor_type, "governor_type")
+        lq.lua_ident(promotion_type, "promotion_type")
         lua = lq.build_promote_governor(governor_type, promotion_type)
         lines = await self.conn.execute_write(lua)
         result = _action_result(lines)
