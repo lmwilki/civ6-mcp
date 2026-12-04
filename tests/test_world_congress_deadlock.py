@@ -2,16 +2,17 @@
 
 Two failure modes are covered:
 
-1. World Congress screens hold the end-turn lock. The "hide the congress UI"
-   Lua existed in four separate copies that had drifted apart -- three hid
-   only WorldCongressIntro/Popup while a fourth knew about three more
-   full-screen contexts. Whichever screen was left up kept blocking, and
-   end_turn looped forever.
+1. World Congress screens left showing. The "hide the congress UI" Lua
+   existed in four copies (two in end_turn, one in build_congress_submit, one
+   in dismiss_popup's list); all four knew only WorldCongressIntro/Popup, and
+   three hid them without dequeuing. They now share one routine that also
+   covers WorldCongressBetweenTurns.
 
 2. `_pending_end_turn` latches True when an end_turn call is aborted
    (killed task, client timeout, dropped connection). Every later call then
    refuses to send ACTION_ENDTURN and polls a request the game never
-   received -- a permanent hang with no recovery path.
+   received. The marker may be overridden only when the game is demonstrably
+   waiting for the local player; its age alone is not enough.
 """
 
 import asyncio
@@ -35,15 +36,15 @@ from civ_mcp.lua.notifications import BLOCKING_TOOL_MAP, parse_local_turn_state
 
 
 class TestCongressScreenCoverage:
-    def test_context_list_covers_known_blocking_screens(self):
-        for name in (
+    def test_context_list_matches_the_games_congress_contexts(self):
+        """Gathering Storm's InGame.xml declares exactly these three World
+        Congress LuaContexts. Results and proposals are stages of
+        WorldCongressPopup; a lookup for them under /InGame returns nil."""
+        assert set(WORLD_CONGRESS_CONTEXTS) == {
             "WorldCongressPopup",
             "WorldCongressIntro",
             "WorldCongressBetweenTurns",
-            "WorldCongressResults",
-            "WorldCongressProposals",
-        ):
-            assert name in WORLD_CONGRESS_CONTEXTS
+        }
 
     def test_dismiss_query_hides_every_context(self):
         lua = build_world_congress_dismiss()
@@ -55,8 +56,7 @@ class TestCongressScreenCoverage:
         assert "DequeuePopup" in build_world_congress_dismiss()
 
     def test_submit_query_hides_every_context(self):
-        """Regression: build_congress_submit was the fourth drifted copy and
-        hid only two of the five screens."""
+        """build_congress_submit kept its own copy of the hide logic."""
         lua = build_congress_submit()
         for name in WORLD_CONGRESS_CONTEXTS:
             assert name in lua, f"{name} not hidden by submit query"
@@ -75,9 +75,7 @@ class TestCongressScreenCoverage:
         assert "WC_DISMISSED|" in build_world_congress_dismiss()
 
     def test_dismiss_popup_covers_every_context(self):
-        """dismiss_popup's Phase 1 list was the fifth drifted copy — it named
-        only Popup/Intro, so a turn stuck behind the Results screen survived
-        a dismiss_popup() call."""
+        """dismiss_popup's Phase 1 list named only Popup/Intro."""
         import inspect
 
         from civ_mcp import game_lifecycle

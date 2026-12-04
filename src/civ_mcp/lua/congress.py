@@ -184,17 +184,13 @@ print("{SENTINEL}")
 """
 
 
-# Every full-screen context the World Congress can leave up. Any one of them
-# still showing holds the end-turn lock, so all must be hidden together.
-# This list previously lived inline at four call sites which had drifted:
-# three knew only about Intro/Popup, so a turn blocked behind the Results or
-# Proposals screen could never be unblocked.
+# The World Congress LuaContexts under /InGame, as declared in Gathering
+# Storm's InGame.xml.  Results and proposals are stages of WorldCongressPopup,
+# not contexts of their own.
 WORLD_CONGRESS_CONTEXTS: tuple[str, ...] = (
     "WorldCongressPopup",
     "WorldCongressIntro",
     "WorldCongressBetweenTurns",
-    "WorldCongressResults",
-    "WorldCongressProposals",
 )
 
 
