@@ -21,12 +21,35 @@ jobs:
       - run: bunx tsc --noEmit
 
   python:
-    name: Python — typecheck
+    name: Python — tests (locked install)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          # The uv release that wrote uv.lock, so `uv lock --check` does not
+          # depend on whatever uv is newest when the job runs.
+          version: "0.13.6"
+          python-version: "3.12"
+      - name: Check uv.lock is up to date with pyproject.toml
+        run: uv lock --check
+      - name: Install from uv.lock
+        run: uv sync --locked
+      - name: Run tests
+        run: uv run pytest tests -q
+      - name: Check formatting of Python sources
+        run: uvx ruff@0.17.6 format --check src tests scripts evals
+
+  python-unlocked:
+    # Installs the newest dependency versions pyproject.toml allows, ignoring
+    # uv.lock, so a breaking upstream release shows up here instead of in a
+    # user's fresh `pip install`.
+    name: Python — import (unlocked install)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e ".[dev]" 2>/dev/null || pip install -e .
-      - run: python -m py_compile src/civ_mcp/server.py
+      - run: pip install -e .
+      - run: python -c "import civ_mcp.server, civ_mcp.web_api"
