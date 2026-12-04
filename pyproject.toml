@@ -30,7 +30,7 @@ evals = [
     "google-genai>=1.69",
 ]
 scout = [
-    "inspect-scout>=0.4",
+    "inspect-scout>=0.4.25",
     "inspect-ai>=0.3.203",
 ]
 cloud = [
