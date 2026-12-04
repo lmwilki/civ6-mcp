@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { canonicalCivName, canonicalLeaderName } from "@/lib/civ-registry";
 import { formatModelName } from "@/lib/model-registry";
+import { SHARE_IMAGE } from "@/lib/site-links";
 import { GameDetail } from "./game-detail";
 
 // Static export: one page per game, listed at build time. A game that first
@@ -46,7 +47,24 @@ export async function generateMetadata(props: {
   const leader = game.leader ? ` under ${canonicalLeaderName(game.leader)}` : "";
   const title = `${who} plays ${civ}`;
   const description = `Turn-by-turn replay of ${who} playing ${civ}${leader} in Civilization VI.`;
-  return { title, description, openGraph: { title, description } };
+  // A page's openGraph/twitter replace the root layout's, so repeat the share image.
+  return {
+    title,
+    description,
+    openGraph: {
+      type: "website",
+      siteName: "civ6-mcp",
+      title,
+      description,
+      images: [SHARE_IMAGE],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [SHARE_IMAGE],
+    },
+  };
 }
 
 export default function Page() {
