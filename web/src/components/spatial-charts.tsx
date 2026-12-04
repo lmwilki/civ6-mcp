@@ -7,7 +7,6 @@ import { CIV6_COLORS } from "@/lib/civ-colors";
 import {
   AreaChart,
   Area,
-  BarChart,
   Bar,
   Line,
   ComposedChart,

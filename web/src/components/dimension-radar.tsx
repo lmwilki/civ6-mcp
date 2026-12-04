@@ -8,6 +8,7 @@ import {
   Radar,
   Tooltip,
   ResponsiveContainer,
+  type BaseTickContentProps,
 } from "recharts";
 import {
   Trophy,
@@ -49,22 +50,19 @@ export const DIMENSIONS: {
   { key: "coherence", label: "Coherence", icon: Brain, color: CIV6_COLORS.culture },
 ];
 
-// Custom tick renderer: icon at each axis endpoint
+// Custom tick renderer: icon at each axis endpoint.
+// recharts types tick coordinates as `number | string`, hence the Number().
 function IconTick({
   payload,
   x,
   y,
-}: {
-  payload: { value: string };
-  x: number;
-  y: number;
-}) {
+}: Pick<BaseTickContentProps, "payload" | "x" | "y">) {
   const dim = DIMENSIONS.find((d) => d.label === payload.value);
   if (!dim) return null;
   const Icon = dim.icon;
   const iconSize = 13;
   return (
-    <g transform={`translate(${x - iconSize / 2},${y - iconSize / 2})`}>
+    <g transform={`translate(${Number(x) - iconSize / 2},${Number(y) - iconSize / 2})`}>
       <title>{dim.label}</title>
       <Icon
         width={iconSize}
@@ -100,7 +98,7 @@ export function DimensionRadar({
         <PolarGrid stroke="var(--color-marble-200, #d4cfc3)" />
         <PolarAngleAxis
           dataKey="dimension"
-          tick={IconTick as any}
+          tick={IconTick}
         />
         <PolarRadiusAxis
           domain={[0, 100]}
