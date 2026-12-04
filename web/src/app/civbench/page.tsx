@@ -8,7 +8,7 @@ import { CivIcon, CivSymbol } from "@/components/civ-icon";
 import { LeaderPortrait } from "@/components/leader-portrait";
 import { CIV6_COLORS, getCivColors } from "@/lib/civ-colors";
 import { SCENARIO_LIST, DIFFICULTY_META, type ScenarioDef } from "@/lib/scenarios";
-import { useElo, type EloFilter } from "@/lib/use-elo";
+import type { EloFilter } from "@/lib/use-elo";
 import { useDiaryList } from "@/lib/use-diary";
 import {
   Swords,

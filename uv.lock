@@ -566,7 +566,7 @@ requires-dist = [
     { name = "inspect-ai", marker = "extra == 'scout'", specifier = ">=0.3.203" },
     { name = "inspect-scout", marker = "extra == 'scout'", specifier = ">=0.4" },
     { name = "matplotlib", marker = "extra == 'analysis'", specifier = ">=3.10.8" },
-    { name = "mcp", specifier = ">=1.20" },
+    { name = "mcp", specifier = ">=1.20,<2" },
     { name = "mlcroissant", marker = "extra == 'publish'", specifier = ">=1.1" },
     { name = "mss", marker = "extra == 'launcher-linux'", specifier = ">=9.0" },
     { name = "openai", marker = "extra == 'evals'", specifier = ">=1.0" },

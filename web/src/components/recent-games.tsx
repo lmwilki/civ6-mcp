@@ -23,13 +23,15 @@ export function RecentGames() {
     [games],
   );
 
+  // Ready as soon as any game has arrived (and it stays ready afterwards)...
+  if (games.length > 0 && !ready) setReady(true);
+
+  // ...or after a short grace period with no games, so the skeleton gives way
+  // to the empty state.
   useEffect(() => {
-    if (games.length > 0) {
-      setReady(true);
-    } else {
-      const t = setTimeout(() => setReady(true), 500);
-      return () => clearTimeout(t);
-    }
+    if (games.length > 0) return;
+    const t = setTimeout(() => setReady(true), 500);
+    return () => clearTimeout(t);
   }, [games.length]);
 
   if (games.length === 0 && !ready) {
