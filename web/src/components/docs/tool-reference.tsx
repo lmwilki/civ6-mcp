@@ -1,4 +1,4 @@
-import { Shield, Zap, AlertTriangle, Eye } from "lucide-react";
+import { Zap, AlertTriangle, Eye } from "lucide-react";
 
 interface ToolData {
   name: string;

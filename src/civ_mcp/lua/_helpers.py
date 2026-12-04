@@ -2,7 +2,100 @@
 
 from __future__ import annotations
 
+import re
+
 SENTINEL = "---END---"
+
+# ---------------------------------------------------------------------------
+# Embedding Python strings in generated Lua
+#
+# Rule: a string that did not originate in this codebase (tool arguments,
+# save names, anything an agent typed) never goes into Lua raw. Either
+#   * serialise it with lua_str()  — free text such as save names, and any
+#     message echoed back through _bail(); or
+#   * check it with lua_ident()    — game type names (UNIT_WARRIOR, ...) that
+#     are interpolated inside larger literals or used as table keys; or
+#   * coerce it with lua_int()     — numbers that arrive inside parsed
+#     JSON/dicts rather than through a typed tool parameter.
+# ---------------------------------------------------------------------------
+
+_LUA_SHORT_ESCAPES = {
+    "\\": "\\\\",
+    '"': '\\"',
+    "\n": "\\n",
+    "\r": "\\r",
+    "\t": "\\t",
+}
+_LUA_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+def lua_str(value: str) -> str:
+    """Serialise ``value`` as a double-quoted Lua string literal.
+
+    The result is a complete literal (quotes included) that evaluates to
+    exactly ``value``. Whatever ``value`` contains, it cannot close the
+    string, start a new statement or end the FireTuner frame:
+
+    * backslash and double quote are backslash-escaped
+    * newline / carriage return / tab use the standard short escapes
+    * other control characters (including NUL, which terminates a tuner
+      frame) use decimal escapes, always zero-padded to three digits so a
+      digit that follows cannot be absorbed into the escape
+    * everything else, non-ASCII included, passes through unchanged — the
+      wire encoding is UTF-8 and Lua strings are byte strings
+
+    ``]]`` needs no treatment: the literal is quoted, never long-bracketed.
+    """
+    if not isinstance(value, str):
+        raise ValueError(f"expected a string, got {type(value).__name__}")
+    out = ['"']
+    for ch in value:
+        esc = _LUA_SHORT_ESCAPES.get(ch)
+        if esc is not None:
+            out.append(esc)
+        elif ch < " " or ch == "\x7f":
+            out.append(f"\\{ord(ch):03d}")
+        elif 0xD800 <= ord(ch) <= 0xDFFF:
+            raise ValueError("string contains a lone surrogate and cannot be sent")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def lua_ident(value: str, what: str = "name") -> str:
+    """Return ``value`` unchanged if it is a plain identifier, else raise.
+
+    For game type names (``UNIT_WARRIOR``, ``POLICY_AGOGE``, ``YIELD_GOLD``):
+    letters, digits and underscores only, not starting with a digit. Such a
+    value is safe anywhere in generated Lua — inside a quoted literal, as a
+    table key or as a bare field name. Raises ``ValueError`` (which tools
+    surface to the agent as ``Error: ...``) for anything else.
+    """
+    if not isinstance(value, str) or not _LUA_IDENT_RE.match(value):
+        raise ValueError(
+            f"Invalid {what} {value!r}: expected a game type name such as "
+            "UNIT_WARRIOR (letters, digits and underscores only)"
+        )
+    return value
+
+
+def lua_int(value: object, what: str = "value") -> int:
+    """Coerce ``value`` to an int for interpolation, or raise ``ValueError``.
+
+    For numbers that arrive inside parsed JSON or dicts, where no typed tool
+    parameter has already enforced the type.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError(f"Invalid {what} {value!r}: expected an integer")
+    try:
+        as_int = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"Invalid {what} {value!r}: expected an integer") from None
+    if isinstance(value, float) and as_int != value:
+        raise ValueError(f"Invalid {what} {value!r}: expected an integer")
+    return as_int
+
 
 # Item type → GameInfo table name (shared by produce + purchase builders)
 _ITEM_TABLE_MAP: dict[str, str] = {
@@ -26,8 +119,11 @@ def _bail(msg: str) -> str:
 
     Usage in f-strings: ``if cond then {_bail("ERR:REASON")} end``
     Generates: ``print("ERR:REASON"); print("---END---"); return``
+
+    ``msg`` is a Python string and is serialised with :func:`lua_str`, so it
+    may safely echo text supplied by a caller.
     """
-    return f'print("{msg}"); print("{SENTINEL}"); return'
+    return f'print({lua_str(msg)}); print("{SENTINEL}"); return'
 
 
 def _bail_lua(lua_expr: str) -> str:
@@ -35,8 +131,102 @@ def _bail_lua(lua_expr: str) -> str:
 
     Usage in f-strings: ``if cond then {_bail_lua('"ERR:REASON|" .. luaVar')} end``
     Generates: ``print("ERR:REASON|" .. luaVar); print("---END---"); return``
+
+    The expression is emitted verbatim. Any Python value interpolated into
+    it must already be safe — validated with :func:`lua_ident` or serialised
+    with :func:`lua_str`.
     """
     return f'print({lua_expr}); print("{SENTINEL}"); return'
+
+
+# ---------------------------------------------------------------------------
+# Ruleset compatibility
+#
+# Rise and Fall and Gathering Storm each add Lua APIs, GameInfo tables and
+# enum members that are simply nil under an earlier ruleset (base-game
+# "Standard Rules", or Rise and Fall without Gathering Storm). Calling one
+# raises "function expected instead of nil" and aborts the whole chunk, so
+# builders must feature-detect instead of assuming Gathering Storm.
+#
+# The game's own UI uses the same idiom (Base/Assets/UI/PortraitSupport.lua:
+# ``if Game.GetEras ~= nil then``).
+# ---------------------------------------------------------------------------
+
+# Lua prelude, safe to prepend to any chunk (single line, no comments).
+#   civmcpHas(obj, name)                -> true when obj[name] is not nil
+#   civmcpCall(default, obj, name, ...) -> obj:name(...), or default when the
+#                                          method is missing or returns nil
+# Errors raised by a method that does exist still propagate, as before.
+_LUA_COMPAT = (
+    "local function civmcpHas(obj, name) "
+    "if obj == nil then return false end "
+    "local ok, v = pcall(function() return obj[name] end) "
+    "return ok and v ~= nil end "
+    "local function civmcpCall(default, obj, name, ...) "
+    "if not civmcpHas(obj, name) then return default end "
+    "local v = obj[name](obj, ...) "
+    "if v == nil then return default end "
+    "return v end"
+)
+
+UNSUPPORTED_PREFIX = "ERR:UNSUPPORTED|"
+
+# Whole systems that do not exist in every ruleset, keyed by short name:
+# (Lua expression that is truthy when the system exists, message for the agent).
+# Each probe tests the symbols the gated builders go on to use, in the InGame
+# context those builders run in.
+_RULESET_FEATURES: dict[str, tuple[str, str]] = {
+    "governors": (
+        'civmcpHas(Players[Game.GetLocalPlayer()], "GetGovernors") '
+        'and civmcpHas(GameInfo, "Governors")',
+        "Governors are not available in this ruleset "
+        "(requires Rise and Fall or Gathering Storm)",
+    ),
+    "dedications": (
+        'civmcpHas(Game, "GetEras") and civmcpHas(GameInfo, "CommemorationTypes")',
+        "Era score, ages and dedications are not available in this ruleset "
+        "(requires Rise and Fall or Gathering Storm)",
+    ),
+    "world_congress": (
+        'civmcpHas(Game, "GetWorldCongress")',
+        "The World Congress is not available in this ruleset "
+        "(requires Gathering Storm)",
+    ),
+    "alliance_types": (
+        'civmcpHas(GameInfo, "Alliances")',
+        "Alliance types are not available in this ruleset "
+        "(requires Rise and Fall or Gathering Storm)",
+    ),
+    "favor_trading": (
+        'civmcpHas(DealItemTypes, "FAVOR")',
+        "Diplomatic Favor is not available in this ruleset (requires Gathering Storm)",
+    ),
+}
+
+
+def _require_feature(feature: str) -> str:
+    """Lua guard: bail with ``ERR:UNSUPPORTED|<reason>`` when a system is absent.
+
+    Put it first in a builder's Lua body, before anything that can fail or
+    change game state. It includes ``_LUA_COMPAT``, so ``civmcpHas`` and
+    ``civmcpCall`` are available to the rest of the chunk.
+    """
+    probe, reason = _RULESET_FEATURES[feature]
+    return (
+        f"{_LUA_COMPAT} if not ({probe}) then {_bail(UNSUPPORTED_PREFIX + reason)} end"
+    )
+
+
+def raise_if_unsupported(lines: list[str]) -> None:
+    """Raise ValueError when a read query bailed via ``_require_feature``.
+
+    Action results already surface the line through ``_action_result``; read
+    parsers call this so the tool returns the reason instead of an empty
+    status. Other ``ERR:`` lines are left for the parser to handle.
+    """
+    for line in lines:
+        if line.startswith(UNSUPPORTED_PREFIX):
+            raise ValueError(line[len(UNSUPPORTED_PREFIX) :])
 
 
 def _lua_close_diplo_session() -> str:

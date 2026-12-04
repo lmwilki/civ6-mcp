@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from civ_mcp.lua._helpers import _LUA_VICTORY_ENABLED, SENTINEL, _int
+from civ_mcp.lua._helpers import _LUA_COMPAT, _LUA_VICTORY_ENABLED, SENTINEL, _int
 from civ_mcp.lua.models import (
     DemographicEntry,
     SpaceProject,
@@ -83,6 +83,7 @@ def build_victory_progress_query() -> str:
       RELMAJ|civName|religionName
     """
     return f"""
+{_LUA_COMPAT}
 local me = Game.GetLocalPlayer()
 local pDiplo = Players[me]:GetDiplomacy()
 local pCul = Players[me]:GetCulture()
@@ -96,9 +97,9 @@ for i = 0, 62 do
             local cfg = PlayerConfigurations[i]
             local name = Locale.Lookup(cfg:GetCivilizationShortDescription())
             local st = p:GetStats()
-            local sciVP = st:GetScienceVictoryPoints()
-            local sciNeeded = st:GetScienceVictoryPointsTotalNeeded()
-            local diploVP = st:GetDiplomaticVictoryPoints()
+            local sciVP = civmcpCall(0, st, "GetScienceVictoryPoints")
+            local sciNeeded = civmcpCall(0, st, "GetScienceVictoryPointsTotalNeeded")
+            local diploVP = civmcpCall(0, st, "GetDiplomaticVictoryPoints")
             local tourism = st:GetTourism()
             local milStr = st:GetMilitaryStrength()
             local techs = st:GetNumTechsResearched()
@@ -199,7 +200,7 @@ for i = 0, 62 do
             if i ~= me then
                 local ourTourists = pCul:GetTouristsFrom(i)
                 local theirStay = p:GetCulture():GetStaycationers()
-                local dominant = pCul:IsDominantOver(i)
+                local dominant = civmcpCall(false, pCul, "IsDominantOver", i)
                 print("CULTURE|" .. name .. "|" .. ourTourists .. "|" .. theirStay .. "|" .. tostring(dominant))
             end
             local cap = p:GetCities():GetCapitalCity()

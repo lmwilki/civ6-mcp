@@ -24,10 +24,15 @@ export function AnimatedNumber({
     const from = displayedRef.current;
     const to = value;
 
+    if (from === to) return;
+
     if (Math.abs(from - to) < 0.001 || prefersReducedMotion()) {
-      displayedRef.current = to;
-      setDisplayed(to);
-      return;
+      // No animation: jump to the target on the next frame.
+      frameRef.current = requestAnimationFrame(() => {
+        displayedRef.current = to;
+        setDisplayed(to);
+      });
+      return () => cancelAnimationFrame(frameRef.current);
     }
 
     const start = performance.now();

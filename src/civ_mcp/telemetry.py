@@ -524,9 +524,17 @@ class TelemetryEmitter:
         If run_id is None, reads CIV_MCP_RUN_ID env var or generates a UUID.
         If metadata is None, reads CIV_MCP_METADATA env var (JSON) or {}.
         """
-        from civ_mcp.run_id import generate_run_id
+        from civ_mcp.run_id import generate_run_id, safe_filename_part
 
-        self._run_id = run_id or os.environ.get("CIV_MCP_RUN_ID") or generate_run_id()
+        # The run ID becomes part of local file names and the cloud prefix.
+        requested = run_id or os.environ.get("CIV_MCP_RUN_ID") or ""
+        self._run_id = safe_filename_part(requested, "") or generate_run_id()
+        if requested and self._run_id != requested:
+            log.warning(
+                "Run ID %r is not safe in file names — using %r",
+                requested,
+                self._run_id,
+            )
         if metadata is not None:
             self._metadata = metadata
         else:

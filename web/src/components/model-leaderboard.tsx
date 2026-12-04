@@ -6,7 +6,7 @@ import { useElo, type EloFilter } from "@/lib/use-elo";
 import { getModelMeta, formatModelName } from "@/lib/model-registry";
 import { CivIcon } from "@/components/civ-icon";
 import { CIV6_COLORS } from "@/lib/civ-colors";
-import type { EloEntry, DimensionScores } from "@/lib/elo";
+import type { EloEntry } from "@/lib/elo";
 import { DimensionRadar, DIMENSIONS as SCORE_DIMS } from "@/components/dimension-radar";
 import {
   Bot,

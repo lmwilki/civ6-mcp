@@ -17,7 +17,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "mcp>=1.20",
+    "mcp>=1.20,<2",
     "fastapi[standard]>=0.128",
     "anthropic>=0.84.0",
 ]
@@ -77,12 +77,17 @@ civ-mcp = "civ_mcp.server:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/civ_mcp"]
 
+[tool.pytest.ini_options]
+# scripts/test_*.py are manual smoke tests that need a running game.
+testpaths = ["tests"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = [
+    "lupa>=2.0",
     "matplotlib>=3.10.8",
     "pytest>=8.0",
 ]
