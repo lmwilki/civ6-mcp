@@ -11,6 +11,18 @@ from civ_mcp.lua._helpers import (
 )
 from civ_mcp.lua.models import CongressProposal, CongressResolution, WorldCongressStatus
 
+# The regular session's voting stage, as WorldCongressPopup.lua CheckShouldOpen()
+# tests it.  Stage 2 (special session) only carries discussion proposals,
+# which no tool here can vote on.
+_VOTING_STAGE = 'Game.GetCurrentTurnSegment() == DB.MakeHash("TURNSEG_WORLDCONGRESS_1")'
+
+# InGame globals recording what this server did to the congress on a game
+# turn.  The game keeps "already submitted" only in WorldCongressPopup's
+# file-local m_HasAccepted, which OnAccept() sets and nothing outside that
+# file can read, so a submit sent from here has to be remembered here.
+_MARK_SUBMITTED = "__civmcp_wc_submitted_turn = Game.GetCurrentGameTurn()"
+_MARK_CAST_FAILED = "__civmcp_wc_cast_failed_turn = Game.GetCurrentGameTurn()"
+
 
 def build_world_congress_query() -> str:
     """Get World Congress status, resolutions, and proposals (InGame context)."""
@@ -193,24 +205,146 @@ print("{SENTINEL}")
 """
 
 
+# The World Congress LuaContexts under /InGame, as declared in Gathering
+# Storm's InGame.xml, each with the Lua that closes it the way the screen's
+# own script does.  Results and proposals are stages of WorldCongressPopup,
+# not contexts of their own.
+#
+# Hiding a context from outside skips the cleanup its own handler does, and
+# that handler then no-ops because the context is no longer visible:
+#   WorldCongressPopup         ClosePopup() pairs UIManager:DequeuePopup with
+#                              Input.PopContext() for the InputContext.Popup
+#                              that ShowPopup() pushed.
+#   WorldCongressBetweenTurns  OnHide() releases the engine event reference
+#                              taken on LocalPlayerTurnEnd before dequeuing.
+#   WorldCongressIntro         OnClose() is DequeuePopup plus a LuaEvent that
+#                              opens WorldCongressPopup.  It pushes no input
+#                              context and holds no lock, so dequeue alone.
+_CONGRESS_SCREEN_CLOSE: dict[str, str] = {
+    "WorldCongressPopup": "LuaEvents.DiplomacyActionView_HideCongress()",
+    "WorldCongressIntro": "UIManager:DequeuePopup(c)",
+    "WorldCongressBetweenTurns": (
+        "LuaEvents.WorldCongressPopup_HideWorldCongressBetweenTurns()"
+    ),
+}
+
+WORLD_CONGRESS_CONTEXTS: tuple[str, ...] = tuple(_CONGRESS_SCREEN_CLOSE)
+
+
+def congress_screens_close_lua(counter: str = "hidden", report: bool = False) -> str:
+    """Lua fragment closing every visible World Congress screen (InGame context).
+
+    Counts the screens closed into the local `counter`.  With `report`, also
+    prints DISMISSED|<context> for each one.
+
+    A screen still showing after its own close path ran is dequeued and
+    hidden directly, so the outcome does not depend on that path.
+    """
+    parts = [f"local {counter} = 0; "]
+    for name, close in _CONGRESS_SCREEN_CLOSE.items():
+        announce = f'print("DISMISSED|{name}"); ' if report else ""
+        parts.append(
+            f'do local c = ContextPtr:LookUpControl("/InGame/{name}"); '
+            "if c and not c:IsHidden() then "
+            f"pcall(function() {close} end); "
+            "if not c:IsHidden() then "
+            "pcall(function() UIManager:DequeuePopup(c) end); "
+            "c:SetHide(true) "
+            "end; "
+            f"{counter} = {counter} + 1; "
+            f"{announce}"
+            "end end; "
+        )
+    return "".join(parts)
+
+
+def build_world_congress_dismiss(only_type: str | None = None) -> str:
+    """Clear World Congress end-turn blockers (InGame context).
+
+    Replicates the game UI's "continue/pass" button: mark the congress as
+    looked-at, dismiss the blocking notifications, and hide every congress
+    screen.
+
+    Args:
+        only_type: Dismiss just this blocking type (e.g.
+            ENDTURN_BLOCKING_WORLD_CONGRESS_LOOK). None dismisses every
+            WORLD_CONGRESS blocker.
+
+    Prints: WC_DISMISSED|<notifications dismissed>|<screens hidden>
+    """
+    if only_type:
+        match = (
+            f"if bt and bt == EndTurnBlockingTypes.{only_type} then "
+            "  NotificationManager.Dismiss(me, nid); dismissed = dismissed + 1 "
+            "end "
+        )
+    else:
+        match = (
+            "if bt and bt ~= 0 then "
+            "  for k, v in pairs(EndTurnBlockingTypes) do "
+            '    if v == bt and k:find("WORLD_CONGRESS") then '
+            "      NotificationManager.Dismiss(me, nid); "
+            "      dismissed = dismissed + 1; "
+            "      break "
+            "    end "
+            "  end "
+            "end "
+        )
+    return (
+        "local me = Game.GetLocalPlayer(); "
+        "pcall(function() UI.RequestPlayerOperation("
+        "me, PlayerOperations.WORLD_CONGRESS_LOOKED_AT_AVAILABLE, {}) end); "
+        "local dismissed = 0; "
+        "local list = NotificationManager.GetList(me); "
+        "if list then "
+        "  for _, nid in ipairs(list) do "
+        "    pcall(function() "
+        "      local e = NotificationManager.Find(me, nid); "
+        "      if e and not e:IsDismissed() then "
+        "        local bt = e:GetEndTurnBlocking(); "
+        f"        {match}"
+        "      end "
+        "    end) "
+        "  end "
+        "end; "
+        + congress_screens_close_lua()
+        + 'print("WC_DISMISSED|" .. dismissed .. "|" .. hidden); '
+        f'print("{SENTINEL}")'
+    )
+
+
+def parse_world_congress_dismiss(lines: list[str]) -> tuple[int, int]:
+    """Parse build_world_congress_dismiss output -> (dismissed, hidden)."""
+    for line in lines:
+        if line.startswith("WC_DISMISSED|"):
+            parts = line.split("|")
+            if len(parts) >= 3:
+                try:
+                    return int(parts[1]), int(parts[2])
+                except ValueError:
+                    return (0, 0)
+    return (0, 0)
+
+
 def build_congress_submit() -> str:
     """Submit all World Congress votes and resume turn processing (InGame context).
 
     Mirrors WorldCongressPopup.lua OnAccept(): submit votes then ACTION_ENDTURN
     to resume turn-segment processing after the WC stage.
     """
-    return f"""
-{_require_feature("world_congress")}
-local me = Game.GetLocalPlayer()
-local intro = ContextPtr:LookUpControl("/InGame/WorldCongressIntro")
-if intro then intro:SetHide(true) end
-local popup = ContextPtr:LookUpControl("/InGame/WorldCongressPopup")
-if popup then popup:SetHide(true) end
-UI.RequestPlayerOperation(me, PlayerOperations.WORLD_CONGRESS_SUBMIT_TURN, {{}})
-UI.RequestAction(ActionTypes.ACTION_ENDTURN)
-print("OK:CONGRESS_SUBMITTED")
-print("{SENTINEL}")
-"""
+    return (
+        _require_feature("world_congress")
+        + " local me = Game.GetLocalPlayer(); "
+        + congress_screens_close_lua()
+        + "UI.RequestPlayerOperation(me, PlayerOperations.WORLD_CONGRESS_SUBMIT_TURN, {}); "
+        # Sent before the session opens, the submit is not this session's.
+        "pcall(function() local wc = Game.GetWorldCongress(); "
+        f"if wc and wc:IsInSession() and {_VOTING_STAGE} "
+        f"then {_MARK_SUBMITTED} end end); "
+        "UI.RequestAction(ActionTypes.ACTION_ENDTURN); "
+        'print("OK:CONGRESS_SUBMITTED"); '
+        f'print("{SENTINEL}")'
+    )
 
 
 def build_register_wc_voter(votes: list[dict] | None = None) -> str:
@@ -270,6 +404,7 @@ local function handler()
     local ress = wc:GetResolutions()
     if not ress or #ress == 0 then
         UI.RequestPlayerOperation(me, PlayerOperations.WORLD_CONGRESS_SUBMIT_TURN, {{}})
+        {_MARK_SUBMITTED}
         __civmcp_wc_votes = nil
         pcall(function() Events.WorldCongressStage1.Remove(__civmcp_wc_handler) end)
         __civmcp_wc_handler = nil
@@ -335,14 +470,135 @@ local function handler()
     end
 
     UI.RequestPlayerOperation(me, PlayerOperations.WORLD_CONGRESS_SUBMIT_TURN, {{}})
+    {_MARK_SUBMITTED}
 
     __civmcp_wc_votes = nil
     pcall(function() Events.WorldCongressStage1.Remove(__civmcp_wc_handler) end)
     __civmcp_wc_handler = nil
 end
 
-__civmcp_wc_handler = handler
-Events.WorldCongressStage1.Add(handler)
-print("OK:WC_VOTER_REGISTERED")
+-- WorldCongressStage1 has already fired for a session in its voting stage,
+-- so a handler registered now would sit until the next congress.  Cast now.
+local voting, submitted = false, false
+pcall(function()
+    local wc = Game.GetWorldCongress()
+    voting = (wc and wc:IsInSession() and {_VOTING_STAGE}
+        and Players[Game.GetLocalPlayer()]:IsTurnActive()) and true or false
+    submitted = __civmcp_wc_submitted_turn == Game.GetCurrentGameTurn()
+end)
+if voting and submitted then
+    __civmcp_wc_votes = nil
+    print("ERR:WC_ALREADY_SUBMITTED|Votes for this session were already submitted. Call end_turn().")
+elseif voting then
+    __civmcp_wc_handler = handler
+    local ok, err = pcall(handler)
+    if ok and __civmcp_wc_handler == nil then
+        print("OK:WC_VOTES_CAST|World Congress is already in session: votes cast and submitted now. Call end_turn().")
+    else
+        __civmcp_wc_handler = nil
+        __civmcp_wc_votes = nil
+        {_MARK_CAST_FAILED}
+        print("ERR:WC_VOTE_FAILED|" .. tostring(err or "session did not accept the votes"))
+    end
+else
+    __civmcp_wc_handler = handler
+    Events.WorldCongressStage1.Add(handler)
+    print("OK:WC_VOTER_REGISTERED")
+end
 print("{SENTINEL}")
 """
+
+
+def build_congress_votes_handled_query() -> str:
+    """Report whether the agent's votes are queued or already in (InGame context).
+
+    Votes submitted on this game turn count: queue_wc_votes votes directly
+    on a session already in its voting stage and leaves no handler behind.
+
+    Prints: HANDLER_SET or NO_HANDLER
+    """
+    return (
+        "print((__civmcp_wc_handler "
+        "or __civmcp_wc_submitted_turn == Game.GetCurrentGameTurn()) "
+        'and "HANDLER_SET" or "NO_HANDLER"); '
+        f'print("{SENTINEL}")'
+    )
+
+
+def build_congress_vote_owed_query() -> str:
+    """Report whether the game is waiting on the local player's vote (InGame context).
+
+    Read-only.  Mirrors how Gathering Storm's own UI decides the player still
+    has to vote, using only what is readable from outside WorldCongressPopup:
+
+      voting stage    Game.GetCurrentTurnSegment() is TURNSEG_WORLDCONGRESS_1
+                      (CheckShouldOpen), the congress is in session, and the
+                      local player's turn in that segment is still active.
+                      OnAccept() ends it with SUBMIT_TURN + ACTION_ENDTURN.
+      still blocking  the "Resume Congress" end-turn blocker is undismissed.
+      has choices     GetResolutions(me) has a number-keyed entry
+                      (PopulateResolutions / HasChoices).  With none the
+                      popup submits by itself in SetPhase().
+      not submitted   no submit was sent from this server on this game turn.
+
+    Prints: WC_VOTE|OWED|<resolutions> when every one of those holds,
+            WC_VOTE|CLEAR|<which one did not>, or
+            WC_VOTE|UNKNOWN|<why the state could not be read>
+    """
+    return f"""
+local function probe()
+    local me = Game.GetLocalPlayer()
+    if not me or me < 0 then return "UNKNOWN|no local player" end
+    local wc = Game.GetWorldCongress()
+    if not wc then return "UNKNOWN|no world congress" end
+    if not ({_VOTING_STAGE}) then return "CLEAR|not in the voting stage" end
+    if not wc:IsInSession() then return "CLEAR|not in session" end
+    if not Players[me]:IsTurnActive() then return "CLEAR|turn not active" end
+    local turn = Game.GetCurrentGameTurn()
+    if __civmcp_wc_submitted_turn == turn then return "CLEAR|votes submitted" end
+    if __civmcp_wc_cast_failed_turn == turn then return "UNKNOWN|vote cast failed" end
+    local session = EndTurnBlockingTypes.ENDTURN_BLOCKING_WORLD_CONGRESS_SESSION
+    if not session then return "UNKNOWN|no session blocker type" end
+    local blocking = false
+    for _, nid in ipairs(NotificationManager.GetList(me) or {{}}) do
+        local e = NotificationManager.Find(me, nid)
+        if e and not e:IsDismissed() and e:GetEndTurnBlocking() == session then
+            blocking = true
+        end
+    end
+    if not blocking then return "CLEAR|no session blocker" end
+    local n = 0
+    for i in pairs(wc:GetResolutions(me)) do
+        if type(i) == "number" then n = n + 1 end
+    end
+    if n == 0 then return "CLEAR|no resolutions" end
+    return "OWED|" .. n
+end
+local ok, res = pcall(probe)
+print("WC_VOTE|" .. (ok and res or "UNKNOWN|probe failed"))
+print("{SENTINEL}")
+"""
+
+
+def parse_congress_vote_owed(lines: list[str]) -> tuple[str, str]:
+    """Parse build_congress_vote_owed_query output -> (state, detail).
+
+    state is "OWED", "CLEAR" or "UNKNOWN".  Anything that is not a
+    well-formed OWED or CLEAR line is UNKNOWN, so a caller that refuses only
+    on OWED lets an unreadable state through.
+    """
+    for line in lines:
+        if not line.startswith("WC_VOTE|"):
+            continue
+        parts = line.split("|", 2)
+        if len(parts) < 3:
+            return "UNKNOWN", "malformed status"
+        state, detail = parts[1], parts[2]
+        if state == "CLEAR":
+            return state, detail
+        if state == "OWED" and detail.isdigit() and int(detail) > 0:
+            return state, detail
+        if state == "UNKNOWN":
+            return state, detail
+        return "UNKNOWN", "malformed status"
+    return "UNKNOWN", "no status"

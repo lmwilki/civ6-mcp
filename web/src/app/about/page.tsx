@@ -47,7 +47,7 @@ const ARCHITECTURE = [
   },
   {
     step: "MCP Server",
-    detail: "76 tools + narration layer translating visuals to text",
+    detail: "77 tools + narration layer translating visuals to text",
     icon: Terminal,
     color: CIV6_COLORS.production,
   },
@@ -280,7 +280,7 @@ export default function AboutPage() {
               Open Source
             </h2>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
-              The environment, all 76 tools, the narration layer, and the agent
+              The environment, all 77 tools, the narration layer, and the agent
               playbook are MIT-licensed. Any model that supports MCP can play.
               Game archives with full turn-by-turn diaries, agent reflections,
               and tool call logs are browsable on this site.

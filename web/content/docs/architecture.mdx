@@ -17,7 +17,7 @@ The agent **never sees pixels**. Everything it knows about the game comes from t
 
 | Layer | File | Role |
 |-------|------|------|
-| **MCP Tools** | `server.py` | 76 tool definitions — the agent's API surface |
+| **MCP Tools** | `server.py` | 77 tool definitions — the agent's API surface |
 | **Game State** | `game_state.py` | Orchestrates build → execute → parse → narrate |
 | **Lua Queries** | `lua/*.py` | Generates Lua source, parses pipe-delimited output |
 | **Connection** | `connection.py` | Binary framing, TCP transport, sentinel collection |
@@ -34,10 +34,10 @@ Every tool call follows a four-step pattern:
 
 ## Tool categories
 
-The 76 tools break into three categories:
+The 77 tools break into three categories:
 
 - **Query tools** (34) — Read-only. Game state without side effects: units, cities, map tiles, diplomacy, tech trees, victory progress
-- **Action tools** (34) — Modify game state: move units, set production, diplomacy, trade deals. Every action validates preconditions before executing
+- **Action tools** (35) — Modify game state: move units, set production, diplomacy, trade deals. Every action validates preconditions before executing
 - **System tools** (8) — Game lifecycle: end turn, save/load, crash recovery via OCR-based menu navigation
 
 ---

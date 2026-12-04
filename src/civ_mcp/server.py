@@ -2156,8 +2156,7 @@ async def end_turn(
                             )
 
                     # Step 3: Reset state flags
-                    gs._pending_end_turn = False
-                    gs._pending_end_turn_from = None
+                    gs.clear_pending_end_turn()
                     gs._end_turn_blocked = False
 
                     # Step 4: Extra wait to give AI more processing time
@@ -2237,11 +2236,9 @@ async def end_turn(
         # Safety net: if WC blocker fires repeatedly on the same turn,
         # auto-submit to break infinite loops (agent used wrong voting tool)
         if "World Congress fires" in result:
-            wc_turn = getattr(gs, "_wc_blocker_turn", -1)
-            wc_count = getattr(gs, "_wc_blocker_count", 0)
             current = _diary_turn or 0
-            if wc_turn == current:
-                gs._wc_blocker_count = wc_count + 1
+            if gs._wc_blocker_turn == current:
+                gs._wc_blocker_count += 1
                 if gs._wc_blocker_count >= 3:
                     log.warning(
                         "WC blocker repeated %d times on T%d — auto-submitting",
@@ -2714,6 +2711,9 @@ async def queue_wc_votes(ctx: Context, votes: str) -> str:
     session. Registers an event handler that fires during WC processing and
     casts your votes with the specified preferences.
 
+    If the session is already waiting on your vote (get_world_congress shows
+    IN SESSION), the votes are cast and submitted immediately instead.
+
     If you don't call this, end_turn will pause at the World Congress session
     and return control to you for interactive voting.
     """
@@ -2810,6 +2810,30 @@ async def dismiss_popup(ctx: Context) -> str:
     """
     gs = _get_game(ctx)
     return await _logged(ctx, "dismiss_popup", {}, gs.dismiss_popup)
+
+
+@mcp.tool()
+async def advance_world_congress(ctx: Context) -> str:
+    """Clear a stuck World Congress session so end_turn can proceed.
+
+    end_turn never auto-resolves ENDTURN_BLOCKING_WORLD_CONGRESS_SESSION —
+    it stops so you can vote first. After your votes are submitted the
+    session can still block. This is the "continue congress" button: it
+    marks the congress looked-at, dismisses the blocking notifications, and
+    closes every congress screen. dismiss_popup closes the screens but does
+    not clear the blocker, so it cannot release the turn on its own.
+
+    It is not a way to skip the vote. While the session is still waiting for
+    your vote on a resolution it refuses, changes nothing, and tells you to
+    vote first. It proceeds once votes are submitted, when there is nothing
+    to vote on, or when the session state cannot be read.
+
+    Flow: get_world_congress() -> queue_wc_votes(...) -> end_turn()
+    -> if blocked on World Congress Session: advance_world_congress()
+    -> end_turn() again.
+    """
+    gs = _get_game(ctx)
+    return await _logged(ctx, "advance_world_congress", {}, gs.advance_world_congress)
 
 
 @mcp.tool(annotations={"destructiveHint": True})

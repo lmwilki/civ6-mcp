@@ -596,6 +596,20 @@
     "category": "query"
   },
   {
+    "name": "advance_world_congress",
+    "description": "Clear a stuck World Congress session so end_turn can proceed.\n\n    end_turn never auto-resolves ENDTURN_BLOCKING_WORLD_CONGRESS_SESSION \u2014\n    it stops so you can vote first. After your votes are submitted the\n    session can still block. This is the \"continue congress\" button: it\n    marks the congress looked-at, dismisses the blocking notifications, and\n    closes every congress screen. dismiss_popup closes the screens but does\n    not clear the blocker, so it cannot release the turn on its own.\n\n    It is not a way to skip the vote. While the session is still waiting for\n    your vote on a resolution it refuses, changes nothing, and tells you to\n    vote first. It proceeds once votes are submitted, when there is nothing\n    to vote on, or when the session state cannot be read.\n\n    Flow: get_world_congress() -> queue_wc_votes(...) -> end_turn()\n    -> if blocked on World Congress Session: advance_world_congress()\n    -> end_turn() again.\n    ",
+    "parameters": {
+      "properties": {},
+      "title": "advance_world_congressArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "category": "action"
+  },
+  {
     "name": "appoint_governor",
     "description": "Appoint a new governor.\n\n    Args:\n        governor_type: e.g. GOVERNOR_THE_EDUCATOR (Pingala), GOVERNOR_THE_DEFENDER (Victor)\n\n    Requires available governor points. Use get_governors to see options.\n    ",
     "parameters": {
@@ -1113,7 +1127,7 @@
   },
   {
     "name": "queue_wc_votes",
-    "description": "Pre-configure World Congress votes for the upcoming session.\n\n    Args:\n        votes: JSON array of vote objects, e.g.\n            '[{\"hash\": -513644209, \"option\": 1, \"target\": 2, \"votes\": 5}]'\n            hash = resolution type hash (from get_world_congress)\n            option = 1 for A, 2 for B\n            target = player ID for PlayerType resolutions (from get_world_congress\n                     target list, e.g. [target=2] Portugal), or target value for\n                     non-player resolutions. The handler resolves to the correct\n                     0-based index at runtime.\n            votes = max votes to allocate (will use as many as favor allows)\n\n    Call this BEFORE end_turn when get_world_congress shows 0 turns until next\n    session. Registers an event handler that fires during WC processing and\n    casts your votes with the specified preferences.\n\n    If you don't call this, end_turn will pause at the World Congress session\n    and return control to you for interactive voting.\n    ",
+    "description": "Pre-configure World Congress votes for the upcoming session.\n\n    Args:\n        votes: JSON array of vote objects, e.g.\n            '[{\"hash\": -513644209, \"option\": 1, \"target\": 2, \"votes\": 5}]'\n            hash = resolution type hash (from get_world_congress)\n            option = 1 for A, 2 for B\n            target = player ID for PlayerType resolutions (from get_world_congress\n                     target list, e.g. [target=2] Portugal), or target value for\n                     non-player resolutions. The handler resolves to the correct\n                     0-based index at runtime.\n            votes = max votes to allocate (will use as many as favor allows)\n\n    Call this BEFORE end_turn when get_world_congress shows 0 turns until next\n    session. Registers an event handler that fires during WC processing and\n    casts your votes with the specified preferences.\n\n    If the session is already waiting on your vote (get_world_congress shows\n    IN SESSION), the votes are cast and submitted immediately instead.\n\n    If you don't call this, end_turn will pause at the World Congress session\n    and return control to you for interactive voting.\n    ",
     "parameters": {
       "properties": {
         "votes": {

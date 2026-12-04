@@ -13,6 +13,69 @@ from civ_mcp.settings import env_flag, prune_old_saves_enabled
 log = logging.getLogger(__name__)
 
 
+async def advance_world_congress(conn: GameConnection) -> str:
+    """Clear a stuck World Congress session so end_turn can proceed.
+
+    end_turn deliberately refuses to auto-resolve
+    ENDTURN_BLOCKING_WORLD_CONGRESS_SESSION so the agent votes first
+    (get_world_congress + queue_wc_votes).  Once votes are submitted the
+    session can still block: this is the "continue congress" button —
+    LOOKED_AT_AVAILABLE + dismiss every WORLD_CONGRESS end-turn blocker +
+    hide every congress screen.
+
+    Distinct from dismiss_popup, which hides the same screens but does not
+    dismiss the blocking notifications or mark the congress looked-at, so it
+    cannot release a session blocker on its own.
+
+    Call this after queue_wc_votes when end_turn reports
+    "Blocker: World Congress Session".
+
+    A human cannot leave the session without voting, so nothing is dismissed
+    while the game is still waiting on the local player's vote.  Only that
+    positive report refuses: a state that cannot be read falls through to the
+    dismissal, since refusing on it would bring back the wedge this exists
+    to clear.
+    """
+    try:
+        state, detail = lq.parse_congress_vote_owed(
+            await conn.execute_write(lq.build_congress_vote_owed_query())
+        )
+    except Exception as e:
+        state, detail = "UNKNOWN", str(e)
+    if state == "OWED":
+        return (
+            f"Cannot advance World Congress: the session is waiting for your "
+            f"vote on {detail} resolution(s) and no votes have been submitted. "
+            "Nothing was dismissed. Call get_world_congress() to review them, "
+            "then queue_wc_votes(...) to cast and submit your votes, "
+            "then end_turn()."
+        )
+    if state == "UNKNOWN":
+        log.info("World Congress vote state unreadable (%s) — advancing", detail)
+
+    try:
+        lines = await conn.execute_write(lq.build_world_congress_dismiss())
+    except Exception as e:
+        log.debug("advance_world_congress failed: %s", e)
+        return f"Error: could not advance World Congress ({e})"
+
+    if not any(line.startswith("WC_DISMISSED|") for line in lines):
+        return "World Congress advance ran but returned no status — retry end_turn()."
+
+    dismissed, hidden = lq.parse_world_congress_dismiss(lines)
+    if dismissed == 0 and hidden == 0:
+        return (
+            "No World Congress blocker found — nothing to advance. "
+            "If end_turn is still blocked, call get_notifications() "
+            "to see the actual blocker."
+        )
+    return (
+        f"World Congress advanced: dismissed {dismissed} blocking "
+        f"notification(s), hid {hidden} congress screen(s). "
+        "Call end_turn() again."
+    )
+
+
 async def dismiss_popup(conn: GameConnection) -> str:
     """Dismiss any blocking popup or UI overlay in the game.
 
@@ -40,8 +103,6 @@ async def dismiss_popup(conn: GameConnection) -> str:
         "PopupDialog",
         "BoostUnlockedPopup",
         "GreatWorkShowcase",
-        "WorldCongressPopup",
-        "WorldCongressIntro",
     ]
     checks = []
     for name in popup_names:
@@ -54,6 +115,10 @@ async def dismiss_popup(conn: GameConnection) -> str:
             f'  print("DISMISSED|{name}") '
             f"end end"
         )
+    # World Congress screens close through their own handlers rather than the
+    # generic dequeue + PopContext above: only WorldCongressPopup pushes an
+    # input context, and WorldCongressBetweenTurns holds an engine event lock.
+    checks.append("do " + lq.congress_screens_close_lua(report=True) + "end")
     # LeaderScene 3D model: SetHide does NOT clear the C++ 3D viewport.
     # Must fire Events.HideLeaderScreen() to unload the 3D leader model.
     checks.append(
