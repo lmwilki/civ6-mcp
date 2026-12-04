@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "civ6-mcp-web",
+  "compatibility_date": "2026-10-24",
+  // The site exported by `next build`. No Worker script yet: every request is a free static-asset request.
+  "assets": {
+    "directory": "out",
+    "not_found_handling": "404-page"
+  }
+}
