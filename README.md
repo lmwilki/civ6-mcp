@@ -201,6 +201,7 @@ The server is configured through environment variables set in your MCP client's 
 | `CIV_MCP_WEB_PORT` | `8000` | Port for the dashboard API. |
 | `CIV_MCP_DISABLE_WEB` | unset | Set to `1` to not start the dashboard API at all. |
 | `CIV_MCP_DISABLE_LUA` | unset | Set to remove the `run_lua` tool. |
+| `CIV_MCP_LINUX_SKIP_LUA_LOAD` | unset | Linux only. Set to `1` to make `load_game_save` skip the in-game Lua load and always use OCR menu navigation, as it did before. The benchmark harness sets it. |
 
 Boolean switches treat `0`, `false`, `no`, `off` and empty as unset (except `CIV_MCP_DISABLE_LUA`, where any non-empty value counts).
 

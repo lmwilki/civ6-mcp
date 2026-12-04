@@ -94,6 +94,20 @@ else:
     SAVE_DIR = ""
     SINGLE_SAVE_DIR = ""
 
+SAVE_EXT = ".Civ6Save"
+
+
+def bare_save_name(name: str) -> str:
+    """Drop one trailing ``.Civ6Save`` (any letter case) from a save name.
+
+    Tools take save names without the extension, but the game's own save
+    list may report them with it, and people paste file names.
+    """
+    if name.lower().endswith(SAVE_EXT.lower()):
+        return name[: -len(SAVE_EXT)]
+    return name
+
+
 # How long to wait after kill for Steam to deregister the game
 _KILL_SETTLE_SECONDS = 10
 # How long to wait for game process to appear after launch
@@ -2318,6 +2332,7 @@ async def load_save_from_menu(save_name: str | None = None) -> str:
         save_name = get_latest_autosave()
         if save_name is None:
             return "No autosaves found in save directory."
+    save_name = bare_save_name(save_name)
 
     # The Load Game screen shows regular saves by default.
     # "Autosaves" is a checkbox filter — only check it for autosaves.

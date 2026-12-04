@@ -153,7 +153,11 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
                 heartbeat.write("error")
                 return
 
-    # 3. Load save (Lua on Windows/macOS, OCR menu nav on Linux)
+    # 3. Load save. From the main menu (the usual case here) this is OCR
+    # menu navigation on every platform — there is no InGame Lua state to
+    # run Network.LoadGame in. If a game is already in progress it is a Lua
+    # load, except on Linux with CIV_MCP_LINUX_SKIP_LUA_LOAD set (the
+    # benchmark harness sets it), where it is kill + relaunch + OCR.
     log.info("Auto-boot: loading save '%s'...", save_name)
     result = await load_game_save(conn, save_name)
     log.info("Auto-boot: load result: %s", result)
@@ -204,7 +208,8 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
 
     # 5. Verify correct save loaded. If the wrong save loaded (e.g.
     # main-menu "Continue Game" loaded a stale autosave instead of the
-    # scenario save), reload the correct one via Lua — no OCR needed.
+    # scenario save), reload the correct one with load_game_save (Lua
+    # where enabled — see step 3 — otherwise kill + relaunch + OCR).
     try:
         verify = await conn.execute_read(
             "local t = Game.GetCurrentGameTurn(); "
@@ -2776,12 +2781,14 @@ async def load_game_save(ctx: Context, save_name: str) -> str:
     """Load a save file by name. No need to call list_saves first.
 
     Args:
-        save_name: Save name without extension (e.g. "0_MCP_0079",
-                   "0A_GROUND_CONTROL", "AutoSave_0221", "quicksave").
+        save_name: Save name (e.g. "0_MCP_0079", "0A_GROUND_CONTROL",
+                   "AutoSave_0221", "quicksave"). A trailing ".Civ6Save"
+                   is accepted and ignored.
 
-    Tries Lua-based loading first (fast, ~5s). If the save isn't found
-    via Lua (common for autosaves/quicksaves), falls back to OCR menu
-    navigation (~90s) after verifying the file exists on disk.
+    Tries Lua-based loading first (fast, ~5s; needs a game in progress).
+    If that does not load the save, verifies the file exists on disk and
+    falls back to OCR menu navigation (~90s). When a game is in progress
+    the fallback kills and relaunches the game first.
     """
     gs = _get_game(ctx)
     return await _logged(

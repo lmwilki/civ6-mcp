@@ -444,8 +444,11 @@ def _load_lua(save_name: str, monkeypatch) -> str:
 
 
 class TestSaveNames:
-    def test_plain_name_is_embedded_as_before(self, monkeypatch):
-        assert 's.Name == "0_MCP_0079"' in _load_lua("0_MCP_0079", monkeypatch)
+    def test_plain_name_is_embedded_verbatim(self, monkeypatch):
+        assert (
+            'if s.Name == "0_MCP_0079" or s.Name == "0_MCP_0079.Civ6Save" then'
+            in _load_lua("0_MCP_0079", monkeypatch)
+        )
 
     @pytest.mark.parametrize("payload", HOSTILE)
     def test_load_game_save_serialises_the_name(self, payload, monkeypatch):
@@ -454,6 +457,7 @@ class TestSaveNames:
         skeleton, strings = lua_skeleton(lua)
         assert skeleton == benign
         assert payload in strings
+        assert payload + ".Civ6Save" in strings
         assert "\x00" not in lua
 
     @pytest.mark.parametrize("payload", HOSTILE)

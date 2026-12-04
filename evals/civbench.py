@@ -358,6 +358,10 @@ def _civ_mcp_server(
         env["CIV_MCP_METADATA"] = json.dumps(metadata)
     # Disable run_lua in eval — agents must use built-in tools only
     env["CIV_MCP_DISABLE_LUA"] = "1"
+    # Linux only (no effect elsewhere): keep loading saves through OCR menu
+    # navigation. The Lua load was seen to report success without loading
+    # on the Linux fleet (81f5a4e); drop this once it has been re-tested.
+    env["CIV_MCP_LINUX_SKIP_LUA_LOAD"] = "1"
     # Pass through alert webhook if configured
     alert_webhook = os.environ.get("CIV_MCP_ALERT_WEBHOOK", "")
     if alert_webhook:
