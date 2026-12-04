@@ -682,7 +682,8 @@ function MapRenderer({ gameId, mapData, spatialMap, spatialTurns }: {
       appRef.current = null;
       hoverGfxRef.current = null;
       const el = containerRef.current;
-      if (el?.contains(app.canvas)) {
+      // app.canvas throws until app.init() has resolved (no renderer yet).
+      if (app.renderer && el?.contains(app.canvas)) {
         el.removeChild(app.canvas);
       }
       try {
