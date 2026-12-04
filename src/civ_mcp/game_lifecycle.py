@@ -8,7 +8,7 @@ from collections.abc import Mapping
 
 from civ_mcp import lua as lq
 from civ_mcp.connection import GameConnection
-from civ_mcp.settings import env_flag
+from civ_mcp.settings import env_flag, prune_old_saves_enabled
 
 log = logging.getLogger(__name__)
 
@@ -277,8 +277,33 @@ async def dismiss_popup(conn: GameConnection) -> str:
 # ------------------------------------------------------------------
 
 
+# Saves this server process has asked the game to write: normalised name ->
+# time of the first request. Cleanup only treats a 0_MCP_* file as its own
+# if it is listed here and has been modified since, so a same-named save
+# left by an earlier run that we failed to overwrite is not ours.
+_saves_requested: dict[str, float] = {}
+_MTIME_SLACK_SECONDS = 2.0  # some filesystems keep coarse timestamps
+
+
+def _written_by_this_process(path: str) -> bool:
+    import os
+
+    name = os.path.splitext(os.path.basename(path))[0]
+    requested = _saves_requested.get(os.path.normcase(name))
+    if requested is None:
+        return False
+    try:
+        return os.path.getmtime(path) >= requested - _MTIME_SLACK_SECONDS
+    except OSError:
+        return False
+
+
 async def save_game(conn: GameConnection, name: str) -> str:
     """Create a named save. Used for MCP per-turn autosaves."""
+    import os
+    import time
+
+    _saves_requested.setdefault(os.path.normcase(name), time.time())
     lines = await conn.execute_write(
         f"local gf = {{}}; "
         f"gf.Name = {lq.lua_str(name)}; "
@@ -296,7 +321,13 @@ async def save_game(conn: GameConnection, name: str) -> str:
 
 
 def cleanup_old_autosaves(keep: int = 5) -> None:
-    """Delete MCP autosaves older than the most recent `keep` saves."""
+    """Delete MCP autosaves older than the most recent `keep` saves.
+
+    Only saves written by this server process are counted and deleted, so
+    0_MCP_* saves left by earlier runs are never touched. With
+    CIV_MCP_PRUNE_OLD_SAVES=1 every 0_MCP_* save in the directory is in
+    scope instead (the benchmark harness sets this to keep disk use flat).
+    """
     import glob
     import os
 
@@ -304,6 +335,8 @@ def cleanup_old_autosaves(keep: int = 5) -> None:
 
     pattern = os.path.join(SINGLE_SAVE_DIR, "0_MCP_*.Civ6Save")
     saves = glob.glob(pattern)
+    if not prune_old_saves_enabled():
+        saves = [s for s in saves if _written_by_this_process(s)]
     if len(saves) <= keep:
         return
     saves.sort(key=os.path.getmtime, reverse=True)
@@ -313,6 +346,29 @@ def cleanup_old_autosaves(keep: int = 5) -> None:
             log.debug("Deleted old MCP autosave: %s", old)
         except OSError as e:
             log.debug("Failed to delete %s: %s", old, e)
+
+
+def clear_mcp_autosaves() -> int | None:
+    """Delete every 0_MCP_* save, whichever run wrote it. Returns the count.
+
+    Used by benchmark auto-boot so the main menu's "Continue Game" cannot
+    resume a previous run. Does nothing and returns None unless
+    CIV_MCP_PRUNE_OLD_SAVES=1.
+    """
+    import glob
+    import os
+
+    from .game_launcher import SINGLE_SAVE_DIR
+
+    if not prune_old_saves_enabled():
+        return None
+    stale = glob.glob(os.path.join(SINGLE_SAVE_DIR, "0_MCP_*.Civ6Save"))
+    for f in stale:
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    return len(stale)
 
 
 async def list_saves(conn: GameConnection) -> str:

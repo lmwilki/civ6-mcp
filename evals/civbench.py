@@ -362,6 +362,10 @@ def _civ_mcp_server(
     # itself after a crash (5 failed tool calls) or an AI-turn hang. This is
     # off by default for interactive use.
     env["CIV_MCP_AUTO_RECOVER"] = "1"
+    # Benchmark machines are dedicated: clear every 0_MCP_* autosave at
+    # auto-boot and keep only the newest eight during play, whichever run
+    # wrote them. Off by default so interactive users keep earlier saves.
+    env["CIV_MCP_PRUNE_OLD_SAVES"] = "1"
     # Linux only (no effect elsewhere): keep loading saves through OCR menu
     # navigation. The Lua load was seen to report success without loading
     # on the Linux fleet (81f5a4e); drop this once it has been re-tested.
