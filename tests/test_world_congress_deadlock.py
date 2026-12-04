@@ -381,6 +381,15 @@ class TestSubmittedVotesAreRemembered:
         assert lua.index(_SUBMIT) < lua.index(_MARK_SUBMITTED)
         assert lua.index(_MARK_SUBMITTED) < lua.index("ACTION_ENDTURN")
 
+    def test_submit_query_marks_only_a_submit_sent_in_the_voting_stage(self):
+        """end_turn's loop breaker can send this before the session opens.
+        Recording that would report the coming session as already voted."""
+        lua = build_congress_submit()
+        guarded = lua[lua.index(_SUBMIT) : lua.index(_MARK_SUBMITTED)]
+        assert "wc:IsInSession()" in guarded
+        assert 'DB.MakeHash("TURNSEG_WORLDCONGRESS_1")' in guarded
+        assert lua.count(_MARK_SUBMITTED) == 1
+
     def test_end_turn_gate_accepts_submitted_votes(self):
         """A session voted on directly leaves no handler registered; without
         this the gate would ask for votes that are already in."""

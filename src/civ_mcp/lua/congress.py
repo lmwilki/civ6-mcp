@@ -327,7 +327,10 @@ def build_congress_submit() -> str:
         "local me = Game.GetLocalPlayer(); "
         + congress_screens_close_lua()
         + "UI.RequestPlayerOperation(me, PlayerOperations.WORLD_CONGRESS_SUBMIT_TURN, {}); "
-        f"{_MARK_SUBMITTED}; "
+        # Sent before the session opens, the submit is not this session's.
+        "pcall(function() local wc = Game.GetWorldCongress(); "
+        f"if wc and wc:IsInSession() and {_VOTING_STAGE} "
+        f"then {_MARK_SUBMITTED} end end); "
         "UI.RequestAction(ActionTypes.ACTION_ENDTURN); "
         'print("OK:CONGRESS_SUBMITTED"); '
         f'print("{SENTINEL}")'
