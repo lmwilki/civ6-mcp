@@ -4,6 +4,7 @@ Run with: uv run --frozen --with pytest --with lupa python -m pytest tests/test_
 
 The optional Lua runtime keeps game/API stubs offline; it is not a server dependency.
 """
+
 import pytest
 
 lua51 = pytest.importorskip("lupa.lua51")
@@ -117,17 +118,26 @@ end
         pytest.param("", False, 0, 0, id="standard"),
         pytest.param("", True, 0, 0, id="rise-and-fall"),
         pytest.param(
-            "Players[0].GetFavor = function() return 0 end", True, 0, 2,
+            "Players[0].GetFavor = function() return 0 end",
+            True,
+            0,
+            2,
             id="gathering-storm-zero-balance",
         ),
         pytest.param(
-            "Players[0].GetFavor = function() return 45 end", True, 45, 2,
+            "Players[0].GetFavor = function() return 45 end",
+            True,
+            45,
+            2,
             id="gathering-storm",
         ),
     ],
 )
 def test_overview_query_across_rulesets(
-    favor_stub, has_eras, expected_favor, expected_rate,
+    favor_stub,
+    has_eras,
+    expected_favor,
+    expected_rate,
 ):
     lua = lua51.LuaRuntime()
     lines = []
