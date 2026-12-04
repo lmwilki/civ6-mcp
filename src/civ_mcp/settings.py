@@ -1,7 +1,7 @@
 """Environment-variable switches shared across the server.
 
 Anything that deletes files, kills processes or opens a network listener
-beyond loopback is opt-in. The benchmark harness sets the opt-ins it needs
+is opt-in. The benchmark harness sets the opt-ins it needs
 in ``evals/civbench.py``; an interactive user gets the conservative default.
 """
 

@@ -42,8 +42,13 @@ from civ_mcp.telemetry import (
     LocalSink,
     TelemetryEmitter,
 )
-from civ_mcp.settings import AUTO_RECOVER_ENV, auto_recover_enabled
-from civ_mcp.web_api import create_app, web_api_settings
+from civ_mcp.settings import AUTO_RECOVER_ENV, auto_recover_enabled, env_flag
+from civ_mcp.web_api import (
+    DISABLE_WEB_ENV,
+    ENABLE_WEB_ENV,
+    create_app,
+    web_api_settings,
+)
 
 log = logging.getLogger(__name__)
 
@@ -292,17 +297,22 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
 def _web_server(gs: GameState) -> uvicorn.Server | None:
     """Build (but do not start) the dashboard API server, or None if disabled.
 
-    The API is unauthenticated, so it binds to loopback by default. Set
-    CIV_MCP_WEB_HOST=0.0.0.0 to expose it to other machines on purpose.
+    The API is unauthenticated, so it only starts when CIV_MCP_ENABLE_WEB is
+    set, and then binds to loopback. Set CIV_MCP_WEB_HOST=0.0.0.0 as well to
+    expose it to other machines on purpose. CIV_MCP_DISABLE_WEB keeps it off
+    even when it is enabled.
     """
     web = web_api_settings()
     if not web.enabled:
-        log.info("Web API disabled (CIV_MCP_DISABLE_WEB)")
+        if env_flag(DISABLE_WEB_ENV):
+            log.info("Web API disabled (%s is set)", DISABLE_WEB_ENV)
+        else:
+            log.info("Web API disabled, set %s=1 to enable", ENABLE_WEB_ENV)
         return None
     uvi_config = uvicorn.Config(
         create_app(gs), host=web.host, port=web.port, log_level="info"
     )
-    log.info("Web API starting on http://%s:%d", web.host, web.port)
+    log.info("Web API listening on http://%s:%d", web.host, web.port)
     return uvicorn.Server(uvi_config)
 
 
@@ -352,8 +362,8 @@ async def lifespan(server: FastMCP) -> AsyncIterator[AppContext]:
     popup_watcher.start()
     watchdog.start()
 
-    # Start the web dashboard API as a background task (loopback:8000 unless
-    # overridden; CIV_MCP_DISABLE_WEB skips it)
+    # Start the web dashboard API as a background task, only when
+    # CIV_MCP_ENABLE_WEB is set (loopback:8000 unless overridden)
     uvi_server = _web_server(gs)
     api_task = None
     if uvi_server is not None:
