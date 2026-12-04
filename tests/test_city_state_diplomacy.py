@@ -113,6 +113,13 @@ class TestCityStatesQuery:
             assert call in lua
         assert "{SENTINEL}" not in lua
 
+    def test_free_cities_are_not_listed(self):
+        # Player 62 (Free Cities) is a non-major that is not a city-state;
+        # the op classifier rejects it, so the listing must not offer it.
+        lua = build_city_states_query()
+        assert "for i = 0, 61 do" in lua
+        assert "for i = 0, 62 do" not in lua
+
 
 # ---------------------------------------------------------------------------
 # Parsers

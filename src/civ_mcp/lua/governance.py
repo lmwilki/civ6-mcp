@@ -427,7 +427,9 @@ local function safeGet(fn, default)
     if ok and v ~= nil then return v end
     return default
 end
-for i = 0, 62 do
+-- Stop at 61: player 62 is the Free Cities, a non-major that is not a
+-- city-state (and 63 is the barbarians).
+for i = 0, 61 do
     if Players[i] and Players[i]:IsAlive() and Players[i]:IsMajor() == false and Players[i]:IsBarbarian() == false and pDiplo:HasMet(i) then
         local cfg = PlayerConfigurations[i]
         local name = Locale.Lookup(cfg:GetPlayerName())
