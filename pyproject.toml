@@ -77,6 +77,10 @@ civ-mcp = "civ_mcp.server:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/civ_mcp"]
 
+[tool.pytest.ini_options]
+# scripts/test_*.py are manual smoke tests that need a running game.
+testpaths = ["tests"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
