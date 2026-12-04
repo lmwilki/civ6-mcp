@@ -360,6 +360,19 @@ class TestResolveEndTurnSend:
         )
         assert result == (True, 97)
 
+    def test_post_timeout_resend_is_skipped_only_when_turn_is_known_inactive(self):
+        """After the poll times out, a dismissed popup triggers a re-send.
+        dismiss_popup now also closes the between-turns screen, which is up
+        while the AI processes; that must not turn into a second request."""
+        for reply, expected in (
+            (["TURN_STATE|100|0"], True),
+            (["TURN_STATE|100|1"], False),
+            (["TURN_STATE|100|?"], False),
+            (RuntimeError("timeout"), False),
+        ):
+            gs = GameState(_TurnStateConn(reply))
+            assert asyncio.run(end_turn._local_turn_inactive(gs)) is expected
+
     def test_probe_asks_the_game_for_turn_activity(self, monkeypatch):
         _, _, conn = self._run(monkeypatch, ["TURN_STATE|100|0"], age=180.0)
         assert len(conn.sent) == 1

@@ -108,6 +108,15 @@ async def _get_local_turn_state(gs: GameState) -> tuple[int | None, bool | None]
         return None, None
 
 
+async def _local_turn_inactive(gs: GameState) -> bool:
+    """True only when the game reports the local player's turn is not active.
+
+    An unknown state is not treated as inactive.
+    """
+    _, local_turn_active = await _get_local_turn_state(gs)
+    return local_turn_active is False
+
+
 async def _resolve_end_turn_send(
     gs: GameState, turn_before: int | None
 ) -> tuple[bool, int | None]:
@@ -1373,7 +1382,17 @@ async def execute_end_turn(gs: GameState) -> str:
             dismissed = await gs.dismiss_popup()
             if "Dismissed" in dismissed:
                 log.info("Post-timeout popup dismissed: %s", dismissed)
-                await gs.conn.execute_write(lua)
+                # Re-send only if the game may be waiting for us.  A popup
+                # closed while the AI is still processing (e.g. the World
+                # Congress between-turns screen) says nothing about our
+                # request, and a second one would end the next turn too.
+                if await _local_turn_inactive(gs):
+                    log.info(
+                        "Local player's turn is not active — polling "
+                        "without re-sending ACTION_ENDTURN"
+                    )
+                else:
+                    await gs.conn.execute_write(lua)
                 for _ in range(5):
                     await asyncio.sleep(2.0)
                     turn_after = await _get_turn_number(gs)
