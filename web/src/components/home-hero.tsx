@@ -59,7 +59,7 @@ class ReplayBoundary extends Component<
 }
 
 const chip =
-  "rounded-sm border border-white/15 bg-black/65 whitespace-nowrap px-1.5 py-1 text-[11px] leading-none sm:px-2 text-white/90 sm:text-[13px]";
+  "rounded-sm border border-white/15 bg-black/65 whitespace-nowrap px-1.5 py-1 text-xs leading-none sm:px-2 text-white/90 sm:text-[13px]";
 
 const secondaryButton =
   "inline-flex min-h-11 flex-1 items-center justify-center gap-2 sm:flex-none rounded-sm border border-marble-400 bg-marble-100 px-4 py-2 text-[15px] font-semibold text-marble-800 transition-colors hover:border-marble-500 hover:bg-marble-200";

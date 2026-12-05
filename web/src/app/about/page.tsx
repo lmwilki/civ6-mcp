@@ -12,7 +12,6 @@ import {
   FlaskConical,
   Flame,
   Trophy,
-  Eye,
   BookOpen,
   Terminal,
   Cpu,
@@ -30,13 +29,6 @@ const DOMAINS = [
   { label: "Diplomatic", icon: Handshake, color: CIV6_COLORS.favor },
   { label: "Spatial", icon: Map, color: CIV6_COLORS.marine },
   { label: "Temporal", icon: Trophy, color: CIV6_COLORS.goldMetal },
-];
-
-const STATS = [
-  { value: String(TOOL_COUNT), label: "tools" },
-  { value: "300+", label: "turns per game" },
-  { value: "3,000+", label: "tool calls per game" },
-  { value: "6", label: "victory conditions" },
 ];
 
 const ARCHITECTURE = [
@@ -85,25 +77,9 @@ export default function AboutPage() {
           </p>
           <p className="mt-3 text-base leading-relaxed text-marble-600">
             civ6-mcp connects any MCP-compatible model to a live game of Civ
-            VI through standard tool calls, then lets it play.
+            VI through {TOOL_COUNT} tools, then lets it play. A full game runs
+            past 300 turns and 3,000 tool calls.
           </p>
-
-          {/* Stats bar */}
-          <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {STATS.map((s) => (
-              <div
-                key={s.label}
-                className="rounded-sm border border-marble-300/50 bg-marble-50 px-3 py-2.5 text-center"
-              >
-                <div className="font-display text-2xl font-medium tracking-[-0.015em] text-marble-800">
-                  {s.value}
-                </div>
-                <div className="mt-0.5 text-sm text-marble-600">
-                  {s.label}
-                </div>
-              </div>
-            ))}
-          </div>
 
           {/* Divider */}
           <div className="my-10 border-t border-marble-300/50" />
@@ -198,25 +174,25 @@ export default function AboutPage() {
               <div className="mt-2">
                 <span className="text-marble-600">(9,22):</span> GRASS Hills
                 [WHEAT] (FARM){" "}
-                <span className="text-green-400">{"{F:4 P:1}"}</span>
+                <span className="text-[var(--code-yield)]">{"{F:4 P:1}"}</span>
               </div>
               <div>
                 <span className="text-marble-600">(10,22):</span> GRASS JUNGLE
                 [BANANAS]{" "}
-                <span className="text-green-400">{"{F:4 P:1}"}</span>{" "}
-                <span className="text-blue-400">[my: WARRIOR]</span>
+                <span className="text-[var(--code-yield)]">{"{F:4 P:1}"}</span>{" "}
+                <span className="text-[var(--code-own)]">[my: WARRIOR]</span>
               </div>
               <div>
                 <span className="text-marble-600">(13,24):</span> GRASS FOREST{" "}
-                <span className="text-green-400">{"{F:1 P:2}"}</span>{" "}
-                <span className="font-semibold text-red-400">
+                <span className="text-[var(--code-yield)]">{"{F:1 P:2}"}</span>{" "}
+                <span className="font-semibold text-[var(--code-threat)]">
                   **[Barbarian WARRIOR]**
                 </span>
               </div>
               <div>
                 <span className="text-marble-600">(14,25):</span> PLAINS Hills
                 [DIAMONDS+]{" "}
-                <span className="text-green-400">{"{F:1 P:2}"}</span>{" "}
+                <span className="text-[var(--code-yield)]">{"{F:1 P:2}"}</span>{" "}
                 <span className="text-marble-600">[fog]</span>
               </div>
             </div>
@@ -236,12 +212,9 @@ export default function AboutPage() {
 
           {/* The Sensorium Effect */}
           <section>
-            <div className="flex items-center gap-2">
-              <CivIcon icon={Eye} color={CIV6_COLORS.culture} size="md" />
-              <h2 className="section-head">
-                The sensorium effect
-              </h2>
-            </div>
+            <h2 className="section-head">
+              The sensorium effect
+            </h2>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
               The narration layer can tell the agent everything a human sees
               &mdash; but it can&apos;t replicate{" "}

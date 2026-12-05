@@ -10,19 +10,22 @@ interface CivIconProps {
 }
 
 const sizes = {
-  sm: { circle: "h-5 w-5", icon: "h-3 w-3" },
-  md: { circle: "h-6 w-6", icon: "h-3 w-3" },
+  sm: "h-3.5 w-3.5",
+  md: "h-4 w-4",
 };
 
+/**
+ * A yield/domain glyph drawn in its Civ VI hue. The hue is pulled a third of
+ * the way toward the text colour so light yields (gold, era) stay legible on
+ * both themes. Decorative: the label next to it carries the meaning.
+ */
 export function CivIcon({ icon: Icon, color, size = "md" }: CivIconProps) {
-  const s = sizes[size];
   return (
-    <div
-      className={`flex ${s.circle} shrink-0 items-center justify-center rounded-full`}
-      style={{ backgroundColor: color, opacity: 0.75 }}
-    >
-      <Icon className={`${s.icon} text-white`} />
-    </div>
+    <Icon
+      aria-hidden="true"
+      className={`${sizes[size]} shrink-0`}
+      style={{ color: `color-mix(in oklab, ${color} 68%, var(--foreground))` }}
+    />
   );
 }
 

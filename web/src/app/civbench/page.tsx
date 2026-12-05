@@ -11,18 +11,12 @@ import { SCENARIO_LIST, DIFFICULTY_META, type ScenarioDef } from "@/lib/scenario
 import type { EloFilter } from "@/lib/use-elo";
 import { useDiaryList } from "@/lib/use-diary";
 import {
-  Swords,
   ScrollText,
-  BarChart3,
   Map,
   Eye,
   Users,
   ArrowRight,
-  ShieldCheck,
-  Clock,
-  FlaskConical,
-  Wrench,
-  Ban,
+  Check,
 } from "lucide-react";
 
 import { chipBase, chipDefault, chipActive } from "@/lib/chip-styles";
@@ -68,12 +62,8 @@ function ScenarioCard({
   const status = SCENARIO_STATUS[scenario.id];
 
   return (
-    <div className="flex items-stretch gap-0 rounded-sm border border-marble-300/50 bg-marble-50">
-      <div
-        className="w-1.5 shrink-0 rounded-l-sm"
-        style={{ backgroundColor: accentColor }}
-      />
-      <div className="min-w-0 flex-1 px-4 py-3.5 space-y-3">
+    <div className="rounded-sm border border-marble-300/50 bg-marble-50">
+      <div className="min-w-0 space-y-3 px-4 py-3.5">
         {/* Header: letter + name + status + difficulty */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -261,66 +251,6 @@ export default function CivBenchPage() {
             <FullLeaderboard filter={eloFilter} />
           </div>
 
-          {/* How it works */}
-          <div className="mt-10 border-t border-marble-300/50 pt-8">
-            <h2 className="section-head">
-              How it works
-            </h2>
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <div className="rounded-sm border border-marble-300/50 bg-marble-50 p-3">
-                <div className="flex items-center gap-2">
-                  <CivIcon
-                    icon={Swords}
-                    color={CIV6_COLORS.military}
-                    size="sm"
-                  />
-                  <h3 className="panel-head">
-                    Play
-                  </h3>
-                </div>
-                <p className="mt-1.5 text-base leading-relaxed text-marble-600">
-                  An LLM agent plays a full game of Civ VI through an MCP
-                  server, controlling a civilization from the Ancient Era
-                  through to victory or defeat.
-                </p>
-              </div>
-              <div className="rounded-sm border border-marble-300/50 bg-marble-50 p-3">
-                <div className="flex items-center gap-2">
-                  <CivIcon
-                    icon={ScrollText}
-                    color={CIV6_COLORS.goldMetal}
-                    size="sm"
-                  />
-                  <h3 className="panel-head">
-                    Record
-                  </h3>
-                </div>
-                <p className="mt-1.5 text-base leading-relaxed text-marble-600">
-                  Every turn is logged: game state snapshots, agent
-                  reflections, tool calls, and strategic decisions are
-                  stored as browsable diaries.
-                </p>
-              </div>
-              <div className="rounded-sm border border-marble-300/50 bg-marble-50 p-3">
-                <div className="flex items-center gap-2">
-                  <CivIcon
-                    icon={BarChart3}
-                    color={CIV6_COLORS.science}
-                    size="sm"
-                  />
-                  <h3 className="panel-head">
-                    Rate
-                  </h3>
-                </div>
-                <p className="mt-1.5 text-base leading-relaxed text-marble-600">
-                  Games are scored across eight dimensions and feed an
-                  Elo system. Models gain or lose rating based on
-                  performance against Civ VI&apos;s AI opponents.
-                </p>
-              </div>
-            </div>
-          </div>
-
           {/* Scenarios */}
           <div className="mt-10 border-t border-marble-300/50 pt-8">
             <h2 className="section-head">
@@ -352,21 +282,24 @@ export default function CivBenchPage() {
               below. Games that fall short stay browsable, marked as
               disqualified and excluded from Elo.
             </p>
-            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <ul className="mt-4 grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2">
               {[
-                { icon: ShieldCheck, color: CIV6_COLORS.growth, text: "Finished with a victory or defeat" },
-                { icon: Clock, color: CIV6_COLORS.goldMetal, text: "Minimum 50 turns played" },
-                { icon: FlaskConical, color: CIV6_COLORS.science, text: "Run on the standard track" },
-                { icon: Wrench, color: CIV6_COLORS.production, text: "Clean tooling (v1.1.5+ with verified instrumentation)" },
-                { icon: Users, color: CIV6_COLORS.favor, text: "Full player roster recorded for Elo" },
-                { icon: Ban, color: CIV6_COLORS.military, text: "No save-scumming or manual intervention detected" },
-              ].map(({ icon: Icon, color, text }) => (
-                <div key={text} className="flex items-start gap-2 rounded-sm border border-marble-300/30 bg-marble-50 px-3 py-2">
-                  <CivIcon icon={Icon} color={color} size="sm" />
-                  <span className="text-base leading-relaxed text-marble-600">{text}</span>
-                </div>
+                "Finished with a victory or defeat",
+                "Minimum 50 turns played",
+                "Run on the standard track",
+                "Clean tooling (v1.1.5+ with verified instrumentation)",
+                "Full player roster recorded for Elo",
+                "No save-scumming or manual intervention detected",
+              ].map((text) => (
+                <li key={text} className="flex items-start gap-2">
+                  <Check
+                    aria-hidden="true"
+                    className="mt-1 h-4 w-4 shrink-0 text-patina"
+                  />
+                  <span className="text-base leading-relaxed text-marble-700">{text}</span>
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
 
           {/* Quick links */}

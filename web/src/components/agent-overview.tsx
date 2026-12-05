@@ -131,8 +131,8 @@ export function AgentOverview({
               <AnimatedNumber value={a.score} decimals={0} />
               <ScoreDelta current={a.score} prev={pa?.score} />
             </div>
-            <p className="font-mono text-xs tabular-nums text-marble-600">
-              Entry {index + 1} / {total}
+            <p className="text-xs tabular-nums text-marble-600">
+              Entry {index + 1} of {total}
             </p>
           </div>
         </div>
@@ -240,7 +240,7 @@ export function AgentOverview({
             size="sm"
           />
           <div className="flex flex-col">
-            <span className="font-mono text-sm text-marble-800">{a.age}</span>
+            <span className="text-sm text-marble-800">{cleanCivName(a.age)}</span>
             <span className="text-xs text-marble-600">
               Age
             </span>
@@ -250,7 +250,7 @@ export function AgentOverview({
           <div className="flex items-center gap-1.5 rounded-sm bg-marble-100 px-2 py-1">
             <CivIcon icon={Crown} color={CIV6_COLORS.goldMetal} size="sm" />
             <div className="flex flex-col">
-              <span className="font-mono text-sm text-marble-800">
+              <span className="text-sm text-marble-800">
                 {cleanCivName(a.government)}
               </span>
               <span className="text-xs text-marble-600">
@@ -281,8 +281,9 @@ export function AgentOverview({
                     color={meta?.color || CIV6_COLORS.normal}
                     size="sm"
                   />
-                  <span className="font-mono text-xs tabular-nums text-marble-800">
-                    {name.charAt(0) + name.slice(1).toLowerCase()}: {amt}
+                  <span className="text-xs text-marble-800">
+                    {name.charAt(0) + name.slice(1).toLowerCase()}{" "}
+                    <span className="font-mono tabular-nums">{amt}</span>
                   </span>
                 </div>
               );
@@ -309,10 +310,10 @@ export function AgentOverview({
                     className="flex items-center gap-1 rounded-sm bg-marble-100 px-2 py-0.5"
                   >
                     <CivIcon icon={meta.icon} color={meta.color} size="sm" />
-                    <span className="font-mono text-xs text-marble-700">
+                    <span className="text-xs text-marble-700">
                       {label}
                       {amt > 1 ? (
-                        <span className="text-marble-600"> x{amt}</span>
+                        <span className="font-mono tabular-nums text-marble-600"> ×{amt}</span>
                       ) : (
                         ""
                       )}
@@ -325,10 +326,10 @@ export function AgentOverview({
                   key={name}
                   className="rounded-sm bg-marble-100 px-2 py-0.5"
                 >
-                  <span className="font-mono text-xs text-marble-700">
+                  <span className="text-xs text-marble-700">
                     {label}
                     {amt > 1 ? (
-                      <span className="text-marble-600"> x{amt}</span>
+                      <span className="font-mono tabular-nums text-marble-600"> ×{amt}</span>
                     ) : (
                       ""
                     )}

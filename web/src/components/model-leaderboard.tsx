@@ -4,21 +4,12 @@ import Image from "next/image";
 import Link from "next/link";
 import { useElo, type EloFilter } from "@/lib/use-elo";
 import { getModelMeta, formatModelName } from "@/lib/model-registry";
-import { CivIcon } from "@/components/civ-icon";
-import { CIV6_COLORS } from "@/lib/civ-colors";
 import type { EloEntry } from "@/lib/elo";
 import { DimensionRadar, DIMENSIONS as SCORE_DIMS } from "@/components/dimension-radar";
-import {
-  Bot,
-  Medal,
-  Swords,
-  TrendingUp,
-} from "lucide-react";
+import { Bot } from "lucide-react";
 import { SkeletonBlock, SkeletonLine } from "./skeleton";
 
 // ─── Shared ─────────────────────────────────────────────────────────────────
-
-const MEDAL_COLORS = [CIV6_COLORS.goldMetal, "#C0C0C0", "#CD7F32"] as const;
 
 function ModelAvatar({
   entry,
@@ -54,11 +45,8 @@ function ModelAvatar({
 }
 
 function RankBadge({ rank }: { rank: number }) {
-  if (rank <= 3) {
-    return <CivIcon icon={Medal} color={MEDAL_COLORS[rank - 1]} size="sm" />;
-  }
   return (
-    <span className="flex h-5 w-5 items-center justify-center font-mono text-sm tabular-nums text-marble-600">
+    <span className="font-mono text-sm tabular-nums text-marble-600">
       {rank}
     </span>
   );
@@ -203,24 +191,12 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
     );
   }
 
-  // Elo range for proportional bars
-  const eloMin = Math.min(...models.map((e) => e.elo));
-  const eloMax = Math.max(...models.map((e) => e.elo));
-  const eloRange = eloMax - eloMin || 1;
-
   return (
     <div className="space-y-10">
       {/* Rankings Table */}
       <section>
         <div className="flex items-baseline justify-between">
-          <h2 className="flex items-center gap-1.5 section-head">
-            <CivIcon
-              icon={TrendingUp}
-              color={CIV6_COLORS.goldMetal}
-              size="sm"
-            />
-            Rankings
-          </h2>
+          <h2 className="section-head">Rankings</h2>
           <span className="text-xs tabular-nums text-marble-600">
             {gameCount} game{gameCount !== 1 ? "s" : ""} played
           </span>
@@ -250,7 +226,6 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
                   entry.games > 0
                     ? Math.round((entry.wins / entry.games) * 100)
                     : 0;
-                const eloBarWidth = ((entry.elo - eloMin) / eloRange) * 100;
 
                 return (
                   <tr
@@ -289,16 +264,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
                       </div>
                     </td>
                     <td className="px-3 py-2.5 text-right">
-                      <div className="relative inline-flex items-center">
-                        <div
-                          className="absolute inset-y-0 right-0 rounded-sm opacity-10"
-                          style={{
-                            backgroundColor: meta.color,
-                            width: `${eloBarWidth}%`,
-                          }}
-                        />
-                        <EloBadge elo={entry.elo} />
-                      </div>
+                      <EloBadge elo={entry.elo} />
                     </td>
                     <td className="px-3 py-2.5 text-right">
                       <WinLoss wins={entry.wins} losses={entry.losses} />
@@ -321,10 +287,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
 
       {/* Model Cards */}
       <section>
-        <h2 className="flex items-center gap-1.5 section-head">
-          <CivIcon icon={Swords} color={CIV6_COLORS.military} size="sm" />
-          Model profiles
-        </h2>
+        <h2 className="section-head">Model profiles</h2>
         <div className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs text-marble-700">
           {SCORE_DIMS.map((d) => {
             const Icon = d.icon;
@@ -352,13 +315,9 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
               <Link
                 key={entry.id}
                 href={`/games?model=${encodeURIComponent(entry.name)}`}
-                className="flex items-stretch gap-0 rounded-sm border border-marble-300/50 bg-marble-50 transition-colors hover:bg-marble-100/80 group"
+                className="group rounded-sm border border-marble-300/50 bg-marble-50 p-4 transition-colors hover:bg-marble-100/80"
               >
-                <div
-                  className="w-1.5 shrink-0 rounded-l-sm"
-                  style={{ backgroundColor: meta.color }}
-                />
-                <div className="flex-1 p-4">
+                <div>
                   <div className="flex items-center gap-2.5">
                     <ModelAvatar entry={entry} />
                     <div>

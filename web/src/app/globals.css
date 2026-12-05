@@ -128,6 +128,11 @@
   --status-victory-border: rgba(61,139,110,0.25);
   --status-defeat-border: rgba(192,80,58,0.25);
 
+  /* Narration sample on /about (always drawn on the dark code panel) */
+  --code-yield: #9CC45A;
+  --code-own: #6CB8E6;
+  --code-threat: #E8705F;
+
   /* Shadcn semantic tokens */
   --background: #FAFAF8;
   --foreground: #3D3832;
@@ -300,7 +305,7 @@
   color: var(--marble-800);
 }
 @utility measure {
-  max-width: 68ch;
+  max-width: 60ch;
 }
 @utility measure-lead {
   max-width: 62ch;
@@ -352,11 +357,6 @@ input[type="range"].turn-slider::-moz-range-thumb:hover {
   box-shadow: 0 0 0 4px rgba(212, 168, 83, 0.15);
 }
 
-/* Brand hover glow */
-.brand-glow:hover {
-  text-shadow: 0 0 12px rgba(212, 168, 83, 0.3);
-}
-
 /* Victory/defeat banner entrance */
 @keyframes banner-enter {
   from {
@@ -367,12 +367,6 @@ input[type="range"].turn-slider::-moz-range-thumb:hover {
     opacity: 1;
     transform: scale(1);
   }
-}
-
-/* Victory glow pulse */
-@keyframes victory-glow {
-  0%, 100% { box-shadow: 0 0 16px rgba(61, 139, 110, 0.08); }
-  50% { box-shadow: 0 0 24px rgba(61, 139, 110, 0.2); }
 }
 
 /* Skeleton shimmer sweep */
@@ -417,7 +411,7 @@ body::before {
   color: var(--marble-800);
 }
 #nd-page .prose {
-  max-width: 68ch;
+  max-width: 60ch;
 }
 #nd-page .prose h2 {
   font-family: var(--font-lora), Georgia, serif;

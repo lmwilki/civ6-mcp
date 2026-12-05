@@ -526,8 +526,25 @@ function GamesPageInner() {
                                       {cleanEnumName(game.label)}
                                     </Link>
                                   </div>
+                                  {/* Phones drop the Model column, so the model takes the leader's line */}
+                                  {game.agentModel && (
+                                    <p className="mt-0.5 flex items-center gap-1 text-xs font-medium text-marble-700 sm:hidden">
+                                      {modelMeta?.providerLogo && (
+                                        <Image
+                                          src={modelMeta.providerLogo}
+                                          alt=""
+                                          width={12}
+                                          height={12}
+                                          className="h-3 w-3"
+                                        />
+                                      )}
+                                      {formatModelName(game.agentModel)}
+                                    </p>
+                                  )}
                                   {game.leader && (
-                                    <p className="mt-0.5 max-w-[200px] text-xs text-marble-600 truncate">
+                                    <p
+                                      className={`mt-0.5 max-w-[200px] text-xs text-marble-600 truncate ${game.agentModel ? "hidden sm:block" : ""}`}
+                                    >
                                       {leaderDisplayName(game.leader)}
                                     </p>
                                   )}
