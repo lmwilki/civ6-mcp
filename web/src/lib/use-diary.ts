@@ -4,7 +4,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -130,34 +129,36 @@ export const useDiaryList = CONVEX_MODE ? useDiaryListConvex : useDiaryListFs;
 
 function useDiarySummaryFs(filename: string | null): DiarySummary {
   const [allTurns, setAllTurns] = useState<TurnData[]>([]);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const prevCount = useRef(0);
+  // Which file the data on screen belongs to. Loading is derived from it, so
+  // only the first fetch of a file shows a spinner, not every poll, and no
+  // state is set synchronously inside the effect.
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const loading = filename !== null && loadedFor !== filename;
 
   const load = useCallback(async () => {
     if (!filename) return;
-    if (prevCount.current === 0) setLoading(true);
     try {
       const grouped = await fetchDiaryData(filename);
-      prevCount.current = grouped.length;
       setAllTurns(grouped);
       setError(null);
     } catch (e) {
       setAllTurns([]);
       setError(e instanceof Error ? e.message : "Failed to load diary");
     } finally {
-      setLoading(false);
+      setLoadedFor(filename);
     }
   }, [filename]);
 
+  // Fetch now, then poll. Both run from timer callbacks, so the effect itself
+  // never sets state.
   useEffect(() => {
-    prevCount.current = 0;
-    load();
-  }, [load]);
-
-  useEffect(() => {
+    const first = setTimeout(load, 0);
     const id = setInterval(load, POLL_INTERVAL);
-    return () => clearInterval(id);
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+    };
   }, [load]);
 
   const turnSeries = useMemo(

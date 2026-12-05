@@ -1,5 +1,8 @@
 import type { MetadataRoute } from "next";
 
+// Generated once at build time for the static export.
+export const dynamic = "force-static";
+
 const BASE = "https://civ6-mcp.lwilko.com";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
