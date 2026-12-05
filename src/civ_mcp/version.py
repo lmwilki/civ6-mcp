@@ -7,7 +7,7 @@ from pathlib import Path
 
 def _get_version() -> str:
     try:
-        return importlib.metadata.version("civ-mcp")
+        return importlib.metadata.version("civ6-mcp")
     except importlib.metadata.PackageNotFoundError:
         pass
     # Fallback: read from pyproject.toml (uv run doesn't install metadata)

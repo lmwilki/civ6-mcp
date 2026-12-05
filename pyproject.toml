@@ -24,13 +24,13 @@ dependencies = [
 
 [project.optional-dependencies]
 evals = [
-    "inspect-ai>=0.3.203",
+    "inspect-ai>=0.3.252",
     "openai>=1.0",
     "google-genai>=3.3",
 ]
 scout = [
     "inspect-scout>=0.4",
-    "inspect-ai>=0.3.203",
+    "inspect-ai>=0.3.252",
 ]
 cloud = [
     "fsspec>=2024.6",
