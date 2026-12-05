@@ -158,7 +158,7 @@ export function MultiCivChart({ turnSeries, currentIndex }: MultiCivChartProps) 
           </select>
           <button
             onClick={() => setRotating((r) => !r)}
-            className={`rounded-sm p-0.5 transition-colors ${rotating ? "text-patina" : "text-marble-400 hover:text-marble-600"}`}
+            className={`rounded-sm p-0.5 transition-colors ${rotating ? "text-gain" : "text-marble-600 hover:text-marble-600"}`}
             title={rotating ? "Stop auto-rotate" : "Auto-rotate metrics"}
           >
             {rotating ? (

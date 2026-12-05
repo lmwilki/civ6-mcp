@@ -65,7 +65,7 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
                   <span className="text-xs font-medium text-marble-800">
                     {cleanCivName(agent.current_research)}
                   </span>
-                  <span className="text-xs uppercase tracking-wider text-marble-500">
+                  <span className="text-xs uppercase tracking-wider text-marble-600">
                     Researching
                   </span>
                 </div>
@@ -82,7 +82,7 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
                   <span className="text-xs font-medium text-marble-800">
                     {cleanCivName(agent.current_civic)}
                   </span>
-                  <span className="text-xs uppercase tracking-wider text-marble-500">
+                  <span className="text-xs uppercase tracking-wider text-marble-600">
                     Studying
                   </span>
                 </div>
@@ -133,7 +133,7 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
                   <span>{val}</span>
                   <ScoreDelta current={val} prev={prev} />
                 </span>
-                <span className="text-xs uppercase tracking-wider text-marble-500">
+                <span className="text-xs uppercase tracking-wider text-marble-600">
                   {label}
                 </span>
               </div>
@@ -187,12 +187,12 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
                       .replace(/_/g, " ")}
                   </span>
                   {g.city && (
-                    <span className="text-marble-500">
+                    <span className="text-marble-600">
                       in {g.city} {g.established ? "" : "(establishing)"}
                     </span>
                   )}
                   {g.promotions?.length > 0 && (
-                    <span className="text-marble-400">
+                    <span className="text-marble-600">
                       [{g.promotions.length} promo
                       {g.promotions.length !== 1 ? "s" : ""}]
                     </span>
@@ -293,10 +293,10 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
                   <span className="font-mono text-sm font-semibold tabular-nums text-marble-800">
                     {val}
                     {max ? (
-                      <span className="text-marble-400">/{max}</span>
+                      <span className="text-marble-600">/{max}</span>
                     ) : null}
                   </span>
-                  <span className="text-xs uppercase tracking-wider text-marble-500">
+                  <span className="text-xs uppercase tracking-wider text-marble-600">
                     {label}
                   </span>
                 </div>

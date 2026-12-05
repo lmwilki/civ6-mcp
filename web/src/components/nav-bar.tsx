@@ -30,7 +30,7 @@ export function NavBar({ active, turn }: NavBarProps) {
               className={`text-sm transition-colors ${
                 active === "about"
                   ? "font-semibold text-gold-dark"
-                  : "text-marble-500 hover:text-marble-700"
+                  : "text-marble-600 hover:text-marble-700"
               }`}
             >
               About
@@ -40,7 +40,7 @@ export function NavBar({ active, turn }: NavBarProps) {
               className={`text-sm transition-colors ${
                 active === "docs"
                   ? "font-semibold text-gold-dark"
-                  : "text-marble-500 hover:text-marble-700"
+                  : "text-marble-600 hover:text-marble-700"
               }`}
             >
               Docs
@@ -50,7 +50,7 @@ export function NavBar({ active, turn }: NavBarProps) {
               href={PAPER_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="order-last hidden text-sm text-marble-500 transition-colors hover:text-marble-700 sm:inline lg:order-none"
+              className="order-last hidden text-sm text-marble-600 transition-colors hover:text-marble-700 sm:inline lg:order-none"
             >
               Paper
             </a>
@@ -59,7 +59,7 @@ export function NavBar({ active, turn }: NavBarProps) {
               className={`text-sm transition-colors lg:hidden ${
                 active === "games"
                   ? "font-semibold text-gold-dark"
-                  : "text-marble-500 hover:text-marble-700"
+                  : "text-marble-600 hover:text-marble-700"
               }`}
             >
               Games
@@ -69,7 +69,7 @@ export function NavBar({ active, turn }: NavBarProps) {
               className={`text-sm transition-colors lg:hidden ${
                 active === "leaderboard"
                   ? "font-semibold text-gold-dark"
-                  : "text-marble-500 hover:text-marble-700"
+                  : "text-marble-600 hover:text-marble-700"
               }`}
             >
               CivBench
@@ -101,7 +101,7 @@ export function NavBar({ active, turn }: NavBarProps) {
               className={`text-sm transition-colors ${
                 active === "games"
                   ? "font-semibold text-gold-dark"
-                  : "text-marble-500 hover:text-marble-700"
+                  : "text-marble-600 hover:text-marble-700"
               }`}
             >
               Games
@@ -111,7 +111,7 @@ export function NavBar({ active, turn }: NavBarProps) {
               className={`text-sm transition-colors ${
                 active === "leaderboard"
                   ? "font-semibold text-gold-dark"
-                  : "text-marble-500 hover:text-marble-700"
+                  : "text-marble-600 hover:text-marble-700"
               }`}
             >
               Leaderboard
@@ -119,7 +119,7 @@ export function NavBar({ active, turn }: NavBarProps) {
           </nav>
           <div className="flex-1" />
           {turn !== null && turn !== undefined && (
-            <span className="font-mono text-xs tabular-nums text-marble-500">
+            <span className="font-mono text-xs tabular-nums text-marble-600">
               Turn {turn}
             </span>
           )}

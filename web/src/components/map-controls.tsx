@@ -52,7 +52,7 @@ export function MapControls({
       <button
         onClick={onReset}
         disabled={!!exporting}
-        className="rounded p-1.5 text-marble-500 hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30 disabled:pointer-events-none"
+        className="rounded p-1.5 text-marble-600 hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30 disabled:pointer-events-none"
         title="Reset to start"
       >
         <SkipBack className="h-4 w-4" />
@@ -61,7 +61,7 @@ export function MapControls({
       <button
         onClick={onPlay}
         disabled={!!exporting}
-        className="rounded p-1.5 text-marble-500 hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30 disabled:pointer-events-none"
+        className="rounded p-1.5 text-marble-600 hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30 disabled:pointer-events-none"
         title={playing ? "Pause" : "Play"}
       >
         {playing ? (
@@ -74,7 +74,7 @@ export function MapControls({
       <button
         onClick={onJumpEnd}
         disabled={!!exporting}
-        className="rounded p-1.5 text-marble-500 hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30 disabled:pointer-events-none"
+        className="rounded p-1.5 text-marble-600 hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30 disabled:pointer-events-none"
         title="Jump to end"
       >
         <SkipForward className="h-4 w-4" />

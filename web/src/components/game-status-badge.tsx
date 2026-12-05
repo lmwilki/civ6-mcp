@@ -14,6 +14,7 @@ import {
 import type { GameOutcome } from "@/lib/diary-types";
 import { CIV6_COLORS } from "@/lib/civ-colors";
 import { CivIcon, CivSymbol } from "./civ-icon";
+import { leaderDisplayName } from "@/lib/civ-registry";
 import { PulsingDot } from "./pulsing-dot";
 
 const STATUS_COLORS: Record<string, string> = {
@@ -87,10 +88,10 @@ export function GameStatusBadge({
       <div className="text-right">
         <div className="flex items-center justify-end gap-1.5">
           <PulsingDot />
-          <span className="font-display text-sm font-bold uppercase tracking-[0.08em] text-patina">
+          <span className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-800">
             Live
           </span>
-          <span className="font-mono text-xs tabular-nums text-marble-500">
+          <span className="font-mono text-xs tabular-nums text-marble-600">
             T{turnCount}
           </span>
         </div>
@@ -106,20 +107,22 @@ export function GameStatusBadge({
       <div className="shrink-0 text-right">
         <div className="flex items-center justify-end gap-1">
           <span
-            className="font-display text-sm font-bold uppercase tracking-[0.08em] whitespace-nowrap"
-            style={{ color: isVictory ? STATUS_COLORS.victory : STATUS_COLORS.defeat }}
-          >
+            aria-hidden="true"
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: isVictory ? STATUS_COLORS.victory : STATUS_COLORS.defeat }}
+          />
+          <span className="font-display text-sm font-bold uppercase tracking-[0.08em] whitespace-nowrap text-marble-800">
             {isVictory ? "Victory" : "Defeated"}
           </span>
           {outcome.turn != null && (
-            <span className="font-mono text-xs tabular-nums text-marble-500">
+            <span className="font-mono text-xs tabular-nums text-marble-600">
               T{outcome.turn}
             </span>
           )}
         </div>
         <div className="mt-0.5 flex items-center justify-end gap-1">
           <CivIcon icon={Icon} color={vt.color} size="sm" />
-          <span className="text-xs truncate max-w-[5rem]" style={{ color: vt.color }}>{vt.label}</span>
+          <span className="max-w-[6rem] truncate text-xs text-marble-700">{vt.label}</span>
         </div>
       </div>
     );
@@ -127,7 +130,7 @@ export function GameStatusBadge({
 
   return (
     <div className="text-right">
-      <span className="font-mono text-xs tabular-nums text-marble-500">
+      <span className="font-mono text-xs tabular-nums text-marble-600">
         T{turnCount}
       </span>
     </div>
@@ -154,12 +157,12 @@ export function OutcomeBanner({ outcome }: { outcome: GameOutcome }) {
     <div
       role="status"
       aria-label={isVictory ? `Victory: ${vt.label}` : `Defeat: ${vt.label} victory by ${outcome.winnerCiv}`}
-      className="mx-auto w-full max-w-2xl animate-[banner-enter_0.4s_ease-out] rounded-sm border px-4 py-3 motion-reduce:animate-none"
-      style={{
-        backgroundColor: bgColor,
-        borderColor,
-        ...(isVictory ? { animation: "banner-enter 0.4s ease-out, victory-glow 3s ease-in-out 0.5s infinite" } : {}),
-      }}
+      className={`mx-auto w-full max-w-2xl rounded-sm border px-4 py-3 motion-reduce:animate-none ${
+        isVictory
+          ? "animate-[banner-enter_0.4s_ease-out,victory-glow_3s_ease-in-out_0.5s_infinite]"
+          : "animate-[banner-enter_0.4s_ease-out]"
+      }`}
+      style={{ backgroundColor: bgColor, borderColor }}
     >
       <div className="flex items-center gap-3">
         <CivIcon
@@ -169,25 +172,22 @@ export function OutcomeBanner({ outcome }: { outcome: GameOutcome }) {
         />
         <div className="flex-1">
           <div className="flex items-center gap-2">
-            <span
-              className="font-display text-base font-bold uppercase tracking-[0.08em]"
-              style={{ color: headColor }}
-            >
+            <span className="font-display text-base font-bold uppercase tracking-[0.08em] text-marble-800">
               {isVictory ? "Victory" : "Defeated"}
             </span>
-            <span className="font-mono text-xs tabular-nums text-marble-500">
+            <span className="font-mono text-xs tabular-nums text-marble-600">
               Turn {outcome.turn}
             </span>
           </div>
           <div className="mt-0.5 flex items-center gap-1.5">
             <CivIcon icon={VtIcon} color={vt.color} size="sm" />
-            <span className="text-xs" style={{ color: vt.color }}>
+            <span className="text-sm text-marble-700">
               {vt.label} Victory
             </span>
-            <span className="text-xs text-marble-500">—</span>
+            <span aria-hidden="true" className="text-sm text-marble-600">—</span>
             <CivSymbol civ={outcome.winnerCiv} className="h-3.5 w-3.5" />
-            <span className="text-xs text-marble-700">
-              {outcome.winnerCiv} ({outcome.winnerLeader})
+            <span className="text-sm text-marble-700">
+              {outcome.winnerCiv} ({leaderDisplayName(outcome.winnerLeader)})
             </span>
           </div>
         </div>

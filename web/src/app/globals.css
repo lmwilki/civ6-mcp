@@ -37,6 +37,11 @@
   --color-vein: var(--vein);
   --color-vein-dark: var(--vein-dark);
 
+  /* Readable inks for up/down deltas (text); patina/terracotta stay for marks */
+  --color-gain: var(--gain);
+  --color-loss: var(--loss);
+  --color-focus: var(--focus);
+
   /* Game status — resolved via CSS vars for theme switching */
   --color-status-live: var(--status-live);
   --color-status-victory: var(--status-victory);
@@ -92,7 +97,9 @@
   --marble-300: #E0DBD3;
   --marble-400: #C8C1B7;
   --marble-500: #A39B8F;
-  --marble-600: #7A7269;
+  /* 600 is the floor for readable text: >=4.5:1 on marble-50, -100 and -200.
+     400 and 500 are for borders, separators and decoration only. */
+  --marble-600: #6F675D;
   --marble-700: #5C5549;
   --marble-800: #3D3832;
   --marble-900: #2A2521;
@@ -100,7 +107,10 @@
   /* Accent colors */
   --gold: #D4A853;
   --gold-light: #E8C97A;
-  --gold-dark: #8C6E2C;
+  --gold-dark: #7A5F22; /* gold as text: >=4.9:1 on marble surfaces and gold tints */
+  --gain: #2F7358;
+  --loss: #A8432F;
+  --focus: #7A5F22;
   --patina: #7A9B8A;
   --terracotta: #C4785C;
   --ocean: #4A90A4;
@@ -124,18 +134,18 @@
   --card-foreground: #3D3832;
   --popover: #F5F3EF;
   --popover-foreground: #3D3832;
-  --primary: #D4A853;
+  --primary: #7A5F22;
   --primary-foreground: #FAFAF8;
   --secondary: #EBE8E2;
   --secondary-foreground: #3D3832;
   --muted: #EBE8E2;
-  --muted-foreground: #7A7269;
+  --muted-foreground: #6F675D;
   --accent: #EBE8E2;
   --accent-foreground: #3D3832;
   --destructive: #C4785C;
   --border: #E0DBD3;
   --input: #E0DBD3;
-  --ring: #D4A853;
+  --ring: #7A5F22;
   --chart-1: #D4A853;
   --chart-2: #7A9B8A;
   --chart-3: #C4785C;
@@ -169,6 +179,9 @@
   --gold: #D4A853;
   --gold-light: #E8C97A;
   --gold-dark: #D4A853;
+  --gain: #8FB09E;
+  --loss: #E0957A;
+  --focus: #E8C97A;
   --patina: #8FB09E;
   --terracotta: #D4886C;
   --ocean: #6DA4B8;
@@ -221,7 +234,7 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
   }
   body {
     @apply bg-background text-foreground;
@@ -241,6 +254,11 @@
   kbd,
   samp {
     font-variant-numeric: tabular-nums;
+  }
+  /* One focus ring everywhere: solid, 2px, offset, >=3:1 in both themes. */
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
   ::selection {
     background-color: color-mix(in srgb, var(--gold) 35%, transparent);

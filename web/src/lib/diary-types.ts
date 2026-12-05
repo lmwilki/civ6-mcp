@@ -25,13 +25,13 @@ export const DIPLO_STATE_NAMES: Record<number, string> = {
 };
 
 export const DIPLO_STATE_COLORS: Record<number, string> = {
-  0: "text-blue-600",
-  1: "text-patina",
+  0: "text-blue-700 dark:text-blue-400",
+  1: "text-gain",
   2: "text-marble-600",
-  3: "text-amber-600",
-  4: "text-orange-600",
-  5: "text-terracotta",
-  6: "text-red-700 font-semibold",
+  3: "text-amber-700 dark:text-amber-400",
+  4: "text-orange-700 dark:text-orange-400",
+  5: "text-loss",
+  6: "text-red-700 dark:text-red-400 font-semibold",
 };
 
 // === Sub-types ===

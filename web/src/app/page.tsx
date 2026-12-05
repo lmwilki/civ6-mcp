@@ -143,7 +143,7 @@ export default function LandingPage() {
               <h3 className="page-title">
                 CivBench
               </h3>
-              <p className="mt-1 text-sm text-marble-500">
+              <p className="mt-1 text-sm text-marble-600">
                 ELO rankings for LLM models playing Civilization VI against the
                 built-in AI.
               </p>

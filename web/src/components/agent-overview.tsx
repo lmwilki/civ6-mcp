@@ -39,7 +39,7 @@ function ScoreDelta({
   if (delta === 0) return null;
   return (
     <span
-      className={`text-xs font-medium ${delta > 0 ? "text-patina" : "text-terracotta"}`}
+      className={`text-xs font-medium ${delta > 0 ? "text-gain" : "text-loss"}`}
     >
       {delta > 0 ? "+" : ""}
       {Math.round(delta * 10) / 10}
@@ -228,7 +228,7 @@ export function AgentOverview({
               <AnimatedNumber value={a.era_score} decimals={0} />
               <ScoreDelta current={a.era_score} prev={pa?.era_score} />
             </span>
-            <span className="text-xs uppercase tracking-wider text-marble-500">
+            <span className="text-xs uppercase tracking-wider text-marble-600">
               Era Score
             </span>
           </div>
@@ -241,7 +241,7 @@ export function AgentOverview({
           />
           <div className="flex flex-col">
             <span className="font-mono text-sm text-marble-800">{a.age}</span>
-            <span className="text-xs uppercase tracking-wider text-marble-500">
+            <span className="text-xs uppercase tracking-wider text-marble-600">
               Age
             </span>
           </div>
@@ -253,7 +253,7 @@ export function AgentOverview({
               <span className="font-mono text-sm text-marble-800">
                 {cleanCivName(a.government)}
               </span>
-              <span className="text-xs uppercase tracking-wider text-marble-500">
+              <span className="text-xs uppercase tracking-wider text-marble-600">
                 Government
               </span>
             </div>
@@ -312,7 +312,7 @@ export function AgentOverview({
                     <span className="font-mono text-xs text-marble-700">
                       {label}
                       {amt > 1 ? (
-                        <span className="text-marble-500"> x{amt}</span>
+                        <span className="text-marble-600"> x{amt}</span>
                       ) : (
                         ""
                       )}
@@ -328,7 +328,7 @@ export function AgentOverview({
                   <span className="font-mono text-xs text-marble-700">
                     {label}
                     {amt > 1 ? (
-                      <span className="text-marble-500"> x{amt}</span>
+                      <span className="text-marble-600"> x{amt}</span>
                     ) : (
                       ""
                     )}

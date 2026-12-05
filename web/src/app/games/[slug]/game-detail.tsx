@@ -30,7 +30,7 @@ function TabButton({ tab, active, label, setTab }: { tab: Tab; active: Tab; labe
       className={`border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
         active === tab
           ? "border-gold-dark text-gold-dark"
-          : "border-transparent text-marble-500 hover:text-marble-700"
+          : "border-transparent text-marble-600 hover:text-marble-700"
       }`}
     >
       {label}
@@ -69,7 +69,7 @@ export function GameDetail() {
           <div className="ml-auto flex items-center gap-2">
             {runId && (
               <TooltipProvider>
-              <span className="flex items-center gap-1 font-mono text-xs text-marble-400">
+              <span className="flex items-center gap-1 font-mono text-xs text-marble-600">
                 {runId}
                 <AdmissibilityBadge
                   admissible={admissible}
@@ -81,19 +81,19 @@ export function GameDetail() {
               </TooltipProvider>
             )}
             {evalTrack && evalTrack !== "civbench_standard" && (
-              <span className="rounded-sm bg-marble-200 px-1.5 py-0.5 text-xs font-medium uppercase tracking-wider text-marble-500">
+              <span className="rounded-sm bg-marble-200 px-1.5 py-0.5 text-xs font-medium uppercase tracking-wider text-marble-600">
                 {evalTrack === "development" ? "Dev" : evalTrack}
               </span>
             )}
             {gitDescribe && (
-              <span className="font-mono text-xs text-marble-300">{gitDescribe}</span>
+              <span className="font-mono text-xs text-marble-600">{gitDescribe}</span>
             )}
             {logUrl && (
               <a
                 href={logUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 border-b-2 border-transparent px-4 py-2 text-sm font-medium text-marble-500 transition-colors hover:text-marble-700"
+                className="inline-flex items-center gap-1.5 border-b-2 border-transparent px-4 py-2 text-sm font-medium text-marble-600 transition-colors hover:text-marble-700"
               >
                 <Download className="h-3.5 w-3.5" />
                 Turn Log
@@ -104,7 +104,7 @@ export function GameDetail() {
                 href={`${BLOB_BASE}/runs/${runId}/${evalFiles[evalFiles.length - 1]}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 border-b-2 border-transparent px-4 py-2 text-sm font-medium text-marble-500 transition-colors hover:text-marble-700"
+                className="inline-flex items-center gap-1.5 border-b-2 border-transparent px-4 py-2 text-sm font-medium text-marble-600 transition-colors hover:text-marble-700"
               >
                 <Download className="h-3.5 w-3.5" />
                 Eval Log

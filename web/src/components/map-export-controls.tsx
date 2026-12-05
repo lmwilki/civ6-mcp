@@ -41,12 +41,12 @@ export function MapExportControls({
             style={{ width: `${exportProgress * 100}%` }}
           />
         </div>
-        <span className="font-mono text-xs tabular-nums text-marble-500">
+        <span className="font-mono text-xs tabular-nums text-marble-600">
           {Math.round(exportProgress * 100)}%
         </span>
         <button
           onClick={onCancel}
-          className="rounded p-0.5 text-marble-400 hover:bg-marble-200 hover:text-marble-700"
+          className="rounded p-0.5 text-marble-600 hover:bg-marble-200 hover:text-marble-700"
           title="Cancel export"
         >
           <X className="h-3 w-3" />
@@ -59,7 +59,7 @@ export function MapExportControls({
     <div className="relative" ref={exportMenuRef}>
       <button
         onClick={onToggleMenu}
-        className="rounded p-1.5 text-marble-500 hover:bg-marble-200 hover:text-marble-700"
+        className="rounded p-1.5 text-marble-600 hover:bg-marble-200 hover:text-marble-700"
         title="Export map"
       >
         <Download className="h-4 w-4" />

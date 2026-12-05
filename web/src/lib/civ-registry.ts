@@ -628,6 +628,24 @@ export function canonicalLeaderName(leader: string): string {
   return findLeader(leader)?.leader.name ?? leader;
 }
 
+/**
+ * A leader name fit to show: the registry name when the raw value matches one
+ * ("LEADER_HOJO" → "Hojo Tokimune"), else the raw enum tidied ("LEADER_X_Y" → "X Y").
+ */
+export function leaderDisplayName(raw: string): string {
+  const found = findLeader(raw);
+  if (found) return found.leader.name;
+  const norm = normalize(raw);
+  for (const [key, entries] of leaderByNorm) {
+    if (key.startsWith(norm + " ")) return entries[0].leader.name;
+  }
+  return raw
+    .replace(/^LEADER_/i, "")
+    .replace(/_/g, " ")
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 /** Resolve a possibly-variant civ name to its canonical form. */
 export function canonicalCivName(civName: string): string {
   return findCiv(civName)?.name ?? civName;

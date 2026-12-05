@@ -34,11 +34,10 @@ function DifficultyBadge({ difficulty }: { difficulty: string }) {
   if (!meta) return null;
   return (
     <span
-      className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.08em]"
+      className="inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.08em] text-marble-800"
       style={{
-        color: meta.color,
         backgroundColor: `${meta.color}15`,
-        border: `1px solid ${meta.color}30`,
+        borderColor: `${meta.color}40`,
       }}
     >
       <span
@@ -78,20 +77,19 @@ function ScenarioCard({
         {/* Header: letter + name + status + difficulty */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="font-mono text-sm tabular-nums text-marble-400">
+            <span className="font-mono text-sm tabular-nums text-marble-600">
               {scenario.letter}
             </span>
             <span className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-800">
               {scenario.name}
             </span>
             {status && (
-              <span
-                className="rounded-sm px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wider"
-                style={{
-                  color: status.color,
-                  backgroundColor: `${status.color}18`,
-                }}
-              >
+              <span className="inline-flex items-center gap-1.5 rounded-sm bg-marble-100 px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-marble-700">
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: status.color }}
+                />
                 {status.label}
               </span>
             )}
@@ -112,7 +110,7 @@ function ScenarioCard({
               <span className="text-sm font-medium text-marble-700">
                 {scenario.civilization}
               </span>
-              <span className="text-sm text-marble-400">
+              <span className="text-sm text-marble-600">
                 ({scenario.leader})
               </span>
             </div>
@@ -139,19 +137,19 @@ function ScenarioCard({
         {/* Opponents */}
         <div className="flex items-start gap-1.5">
           <CivIcon icon={Users} color={CIV6_COLORS.normal} size="sm" />
-          <span className="text-xs leading-relaxed text-marble-500">
+          <span className="text-xs leading-relaxed text-marble-600">
             vs {scenario.opponents.join(", ")}
           </span>
         </div>
 
         {/* Footer: game count + link */}
         <div className="flex items-center justify-between pt-1 border-t border-marble-300/30">
-          <span className="font-mono text-xs tabular-nums text-marble-400">
+          <span className="font-mono text-xs tabular-nums text-marble-600">
             {gameCount} game{gameCount !== 1 ? "s" : ""} played
           </span>
           <Link
             href={`/games?scenario=${scenario.id}`}
-            className="inline-flex items-center gap-1 text-xs font-medium text-marble-500 transition-colors hover:text-gold-dark"
+            className="inline-flex items-center gap-1 text-xs font-medium text-marble-600 transition-colors hover:text-gold-dark"
           >
             View Games
             <ArrowRight className="h-2.5 w-2.5" />

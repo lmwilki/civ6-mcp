@@ -80,7 +80,7 @@ export function StrategicMap({ gameId }: StrategicMapProps) {
 
   if (resolvedMapData === undefined) {
     return (
-      <div className="flex flex-1 items-center justify-center py-20 text-marble-500">
+      <div className="flex flex-1 items-center justify-center py-20 text-marble-600">
         Loading map data...
       </div>
     );
@@ -90,10 +90,10 @@ export function StrategicMap({ gameId }: StrategicMapProps) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 py-20">
         <CivIcon icon={MapIcon} color={CIV6_COLORS.spatial} size="md" />
-        <p className="text-sm text-marble-500">
+        <p className="text-sm text-marble-600">
           No strategic map data recorded for this game.
         </p>
-        <p className="max-w-md text-center text-xs text-marble-400">
+        <p className="max-w-md text-center text-xs text-marble-600">
           Map data is captured automatically when a game runs with the latest
           MCP server. It records terrain, territory, cities, and roads for
           replay.
@@ -861,7 +861,7 @@ function MapRenderer({ gameId, mapData, spatialMap, spatialTurns }: {
               className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-opacity ${
                 showAttention
                   ? "border-purple-400/50 bg-purple-50 text-purple-700"
-                  : "border-marble-300 bg-marble-50 text-marble-400"
+                  : "border-marble-300 bg-marble-50 text-marble-600"
               }`}
               title={showAttention ? "Hide attention overlay" : "Show attention overlay"}
             >

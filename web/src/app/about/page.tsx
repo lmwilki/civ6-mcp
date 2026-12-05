@@ -99,7 +99,7 @@ export default function AboutPage() {
                 <div className="font-display text-xl font-bold tracking-wide text-marble-800">
                   {s.value}
                 </div>
-                <div className="mt-0.5 text-xs font-medium uppercase tracking-[0.08em] text-marble-500">
+                <div className="mt-0.5 text-xs font-medium uppercase tracking-[0.08em] text-marble-600">
                   {s.label}
                 </div>
               </div>
@@ -195,33 +195,33 @@ export default function AboutPage() {
               preserving the decision-relevant information a human extracts from
               the screen.
             </p>
-            <div className="mt-4 rounded-sm border border-marble-300/50 bg-marble-900 p-4 font-mono text-xs leading-relaxed text-marble-200">
-              <div className="text-marble-500">
+            <div className="dark mt-4 overflow-x-auto rounded-sm border border-marble-300 bg-marble-100 p-4 font-mono text-xs leading-relaxed text-marble-800">
+              <div className="text-marble-600">
                 {"//"} get_map_area(x=10, y=22, radius=3)
               </div>
               <div className="mt-2">
-                <span className="text-marble-400">(9,22):</span> GRASS Hills
+                <span className="text-marble-600">(9,22):</span> GRASS Hills
                 [WHEAT] (FARM){" "}
                 <span className="text-green-400">{"{F:4 P:1}"}</span>
               </div>
               <div>
-                <span className="text-marble-400">(10,22):</span> GRASS JUNGLE
+                <span className="text-marble-600">(10,22):</span> GRASS JUNGLE
                 [BANANAS]{" "}
                 <span className="text-green-400">{"{F:4 P:1}"}</span>{" "}
                 <span className="text-blue-400">[my: WARRIOR]</span>
               </div>
               <div>
-                <span className="text-marble-400">(13,24):</span> GRASS FOREST{" "}
+                <span className="text-marble-600">(13,24):</span> GRASS FOREST{" "}
                 <span className="text-green-400">{"{F:1 P:2}"}</span>{" "}
                 <span className="font-semibold text-red-400">
                   **[Barbarian WARRIOR]**
                 </span>
               </div>
               <div>
-                <span className="text-marble-400">(14,25):</span> PLAINS Hills
+                <span className="text-marble-600">(14,25):</span> PLAINS Hills
                 [DIAMONDS+]{" "}
                 <span className="text-green-400">{"{F:1 P:2}"}</span>{" "}
-                <span className="text-marble-500">[fog]</span>
+                <span className="text-marble-600">[fog]</span>
               </div>
             </div>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
@@ -315,7 +315,7 @@ export default function AboutPage() {
 
           {/* Authors */}
           <div className="mt-10 border-t border-marble-300/50 pt-6">
-            <p className="text-sm text-marble-500">
+            <p className="text-sm text-marble-600">
               Built by Liam Wilkinson, Jamie Heagherty, Harry Coppock, and
               Austin Andrews.
             </p>

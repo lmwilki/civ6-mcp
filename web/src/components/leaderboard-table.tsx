@@ -51,7 +51,7 @@ export function LeaderboardTable({
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="text-xs uppercase tracking-wider text-marble-500">
+            <tr className="text-xs uppercase tracking-wider text-marble-600">
               <th className="py-1 pr-1 text-right">#</th>
               <th className="py-1 px-1 text-left">Civ</th>
               <th className="py-1 px-1 text-left">Score</th>
@@ -75,7 +75,7 @@ export function LeaderboardTable({
                   key={p.pid}
                   className={`border-t border-marble-200/50 ${isAgent ? "bg-gold/5" : ""}`}
                 >
-                  <td className="py-1 pr-1 text-right font-mono tabular-nums text-marble-500">
+                  <td className="py-1 pr-1 text-right font-mono tabular-nums text-marble-600">
                     {rank + 1}
                   </td>
                   <td

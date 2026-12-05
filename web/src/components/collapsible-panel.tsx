@@ -36,7 +36,7 @@ export function CollapsiblePanel({
         </span>
         {summary}
         <ChevronDown
-          className={`h-3 w-3 text-marble-400 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`}
+          className={`h-3 w-3 text-marble-600 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`}
         />
       </button>
       <div

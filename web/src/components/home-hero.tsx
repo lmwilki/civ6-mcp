@@ -134,7 +134,7 @@ export function HomeHero() {
         className="text-balance text-2xl leading-snug text-marble-800 sm:text-3xl"
       >
         LLM agents playing full games of Civilization VI,{" "}
-        <span className="text-marble-500">one tool call at a time.</span>
+        <span className="text-marble-600">one tool call at a time.</span>
       </h1>
 
       {/* The frame. Its box is set by CSS alone (aspect-ratio, capped so the
@@ -179,7 +179,7 @@ export function HomeHero() {
         <Link
           href={`${FEATURED_GAME_HREF}?tab=map`}
           aria-label={`Open the interactive map replay of ${modelName} playing ${game.civ}`}
-          className="absolute inset-0 z-10 rounded-sm outline-offset-[-3px] focus-visible:outline-2 focus-visible:outline-gold"
+          className="absolute inset-0 z-10 rounded-sm outline-offset-[-3px] focus-visible:outline-2 focus-visible:outline-gold-light"
         />
 
         <div
@@ -205,7 +205,7 @@ export function HomeHero() {
               type="button"
               onClick={() => setPaused((p) => !p)}
               aria-label={paused ? "Play replay" : "Pause replay"}
-              className={`${chip} flex h-8 w-8 items-center justify-center !p-0 transition-colors hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-gold`}
+              className={`${chip} flex h-8 w-8 items-center justify-center !p-0 transition-colors hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-gold-light`}
             >
               {paused ? (
                 <Play className="h-3.5 w-3.5" aria-hidden="true" />
@@ -218,7 +218,7 @@ export function HomeHero() {
               type="button"
               onClick={() => setRequested(true)}
               disabled={loading}
-              className={`${chip} flex h-8 items-center gap-1.5 !px-2.5 transition-colors hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-gold disabled:opacity-70`}
+              className={`${chip} flex h-8 items-center gap-1.5 !px-2.5 transition-colors hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-gold-light disabled:opacity-70`}
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
               {loading ? "Loading replay" : "Play replay"}
@@ -249,7 +249,7 @@ export function HomeHero() {
           <div data-hero-caption className="min-w-0">
             <p className="flex flex-wrap items-center gap-x-1.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-800">
               {modelName}{" "}
-              <span className="font-sans text-sm font-normal normal-case tracking-normal text-marble-500">
+              <span className="font-sans text-sm font-normal normal-case tracking-normal text-marble-600">
                 playing
               </span>{" "}
               <span className="inline-flex items-center gap-1">

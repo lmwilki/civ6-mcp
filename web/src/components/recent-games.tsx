@@ -60,7 +60,7 @@ export function RecentGames() {
   if (games.length === 0) {
     return (
       <div className="flex h-32 items-center justify-center rounded-sm border border-marble-300/50 bg-marble-50">
-        <p className="text-sm text-marble-500">No games yet</p>
+        <p className="text-sm text-marble-600">No games yet</p>
       </div>
     );
   }
@@ -98,12 +98,12 @@ export function RecentGames() {
                     </span>
                   </div>
                   {game.leader && (
-                    <p className="text-xs text-marble-500 truncate">
+                    <p className="text-xs text-marble-600 truncate">
                       {cleanEnumName(game.leader)}
                     </p>
                   )}
                   {game.agentModel && (
-                    <p className="text-xs text-marble-400 truncate">
+                    <p className="text-xs text-marble-600 truncate">
                       {formatModelName(game.agentModel)}
                     </p>
                   )}

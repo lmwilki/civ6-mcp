@@ -88,10 +88,10 @@ export function GameDiaryView({ filename }: GameDiaryViewProps) {
       {/* Turn navigation */}
       <div className="shrink-0 border-b border-marble-300 bg-marble-50/50 px-3 py-2 sm:px-6">
         <div className="mx-auto flex max-w-4xl items-center justify-center gap-1">
-          <button onClick={goFirst} disabled={index === 0} aria-label="First entry" className="rounded-sm p-2.5 text-marble-500 transition-colors hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30" title="First entry (Home)">
+          <button onClick={goFirst} disabled={index === 0} aria-label="First entry" className="rounded-sm p-2.5 text-marble-600 transition-colors hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30" title="First entry (Home)">
             <ChevronsLeft className="h-5 w-5" />
           </button>
-          <button onClick={goPrev} disabled={index === 0} aria-label="Previous entry" className="rounded-sm p-2.5 text-marble-500 transition-colors hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30" title="Previous entry (Left arrow)">
+          <button onClick={goPrev} disabled={index === 0} aria-label="Previous entry" className="rounded-sm p-2.5 text-marble-600 transition-colors hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30" title="Previous entry (Left arrow)">
             <ChevronLeft className="h-5 w-5" />
           </button>
 
@@ -107,26 +107,30 @@ export function GameDiaryView({ filename }: GameDiaryViewProps) {
             />
           )}
 
-          <button onClick={goNext} disabled={index >= maxIdx} aria-label="Next entry" className="rounded-sm p-2.5 text-marble-500 transition-colors hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30" title="Next entry (Right arrow)">
+          <button onClick={goNext} disabled={index >= maxIdx} aria-label="Next entry" className="rounded-sm p-2.5 text-marble-600 transition-colors hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30" title="Next entry (Right arrow)">
             <ChevronRight className="h-5 w-5" />
           </button>
-          <button onClick={goLast} disabled={index >= maxIdx} aria-label="Last entry" className="rounded-sm p-2.5 text-marble-500 transition-colors hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30" title="Last entry (End)">
+          <button onClick={goLast} disabled={index >= maxIdx} aria-label="Last entry" className="rounded-sm p-2.5 text-marble-600 transition-colors hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30" title="Last entry (End)">
             <ChevronsRight className="h-5 w-5" />
           </button>
 
           {navTurns[index] !== undefined && (
-            <span className={`ml-2 font-mono text-xs tabular-nums transition-opacity ${isStale ? "text-marble-400 opacity-60" : "text-marble-500"}`}>
+            <span className={`ml-2 font-mono text-xs tabular-nums transition-opacity ${isStale ? "text-marble-600 opacity-60" : "text-marble-600"}`}>
               Turn {navTurns[index]}
             </span>
           )}
           {outcome && (
             <span
-              className="ml-1.5 rounded-sm px-1.5 py-0.5 font-display text-sm font-bold uppercase tracking-[0.08em]"
+              className="ml-1.5 inline-flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-800"
               style={{
-                color: statusColor(outcome.result === "victory" ? "victory" : "defeat"),
                 backgroundColor: outcome.result === "victory" ? "var(--status-victory-bg)" : "var(--status-defeat-bg)",
               }}
             >
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: statusColor(outcome.result === "victory" ? "victory" : "defeat") }}
+              />
               {outcome.result === "victory" ? "Victory" : "Defeat"} T{outcome.turn}
             </span>
           )}
@@ -177,10 +181,10 @@ export function GameDiaryView({ filename }: GameDiaryViewProps) {
             <div className="flex h-full items-center justify-center">
               <div className="flex flex-col items-center gap-3 text-center">
                 <Map className="h-8 w-8 text-marble-300" />
-                <p className="font-display text-sm font-bold tracking-[0.08em] uppercase text-marble-500">
+                <p className="font-display text-sm font-bold tracking-[0.08em] uppercase text-marble-600">
                   The scribes await
                 </p>
-                <p className="text-sm text-marble-400">
+                <p className="text-sm text-marble-600">
                   Start a game with diary enabled to record your empire&apos;s history.
                 </p>
               </div>
@@ -206,9 +210,8 @@ export function GameDiaryView({ filename }: GameDiaryViewProps) {
                     <div className="flex-1 px-3 py-2.5 space-y-1">
                       <div className="flex items-center gap-2">
                         <span
-                          className="inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-semibold uppercase tracking-[0.08em]"
+                          className="inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-semibold uppercase tracking-[0.08em] text-marble-800"
                           style={{
-                            color: DIFFICULTY_META[scenarioDef.difficulty]?.color,
                             backgroundColor: `${DIFFICULTY_META[scenarioDef.difficulty]?.color}15`,
                           }}
                         >
@@ -222,7 +225,7 @@ export function GameDiaryView({ filename }: GameDiaryViewProps) {
                           {scenarioDef.name}
                         </span>
                       </div>
-                      <div className="flex items-center gap-3 text-xs text-marble-500">
+                      <div className="flex items-center gap-3 text-xs text-marble-600">
                         <span className="flex items-center gap-1">
                           <CivSymbol civ={scenarioDef.civilization} className="h-3 w-3" />
                           {scenarioDef.civilization} ({scenarioDef.leader})
@@ -232,7 +235,7 @@ export function GameDiaryView({ filename }: GameDiaryViewProps) {
                           {mapType ?? scenarioDef.mapType}, {mapSize ?? scenarioDef.mapSize}
                         </span>
                       </div>
-                      <div className="flex items-center gap-1 text-xs text-marble-500">
+                      <div className="flex items-center gap-1 text-xs text-marble-600">
                         <Eye className="h-2.5 w-2.5" />
                         Tests: {scenarioDef.blindSpot}
                       </div>
@@ -327,7 +330,7 @@ function MobileSidebar({
       >
         <button
           onClick={onClose}
-          className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-sm text-marble-500 hover:bg-marble-200 hover:text-marble-700"
+          className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-sm text-marble-600 hover:bg-marble-200 hover:text-marble-700"
           aria-label="Close trends"
         >
           <X className="h-4 w-4" />

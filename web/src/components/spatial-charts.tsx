@@ -111,7 +111,7 @@ function ChartSection({
         {title}
       </h3>
       {description && (
-        <p className="mb-3 text-xs leading-relaxed text-marble-500">{description}</p>
+        <p className="mb-3 text-xs leading-relaxed text-marble-600">{description}</p>
       )}
       {children}
     </div>
@@ -171,7 +171,7 @@ export function SpatialStatsBar({ data }: { data: SpatialTurn[] }) {
             <div className="font-mono text-lg font-semibold tabular-nums text-marble-800">
               {s.value}
             </div>
-            <div className="text-xs font-medium uppercase tracking-wider text-marble-500">
+            <div className="text-xs font-medium uppercase tracking-wider text-marble-600">
               {s.label}
             </div>
           </div>

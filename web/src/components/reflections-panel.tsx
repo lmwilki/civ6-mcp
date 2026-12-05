@@ -91,9 +91,9 @@ export function ReflectionsPanel({ reflections }: ReflectionsPanelProps) {
                 {label}
               </span>
               {isOpen ? (
-                <ChevronUp className="h-3 w-3 text-marble-400" />
+                <ChevronUp className="h-3 w-3 text-marble-600" />
               ) : (
-                <ChevronDown className="h-3 w-3 text-marble-400" />
+                <ChevronDown className="h-3 w-3 text-marble-600" />
               )}
             </button>
             {isOpen && (
