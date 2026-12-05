@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from typing import Any
 # ---------------------------------------------------------------------------
 
 CONVEX_URL = "https://precious-lion-600.eu-west-1.convex.cloud"
-CACHE_DIR = Path("/tmp/civbench_cache")
+CACHE_DIR = Path(tempfile.gettempdir()) / "civbench_cache"
 EVALS_ENV = Path(__file__).resolve().parent.parent / "evals" / ".env"
 
 # Strategic tools worth tracking separately
