@@ -317,6 +317,11 @@ if not can then
     local classHint = ""
     pcall(function()
         local gpClass = uInfo and uInfo.GreatPersonClass or nil
+        if not gpClass and uInfo then
+            for row in GameInfo.GreatPersonClasses() do
+                if row.UnitType == uInfo.UnitType then gpClass = row.GreatPersonClassType break end
+            end
+        end
         if gpClass then
             classStr = " class=" .. gpClass
             if gpClass == "GREAT_PERSON_CLASS_WRITER" or gpClass == "GREAT_PERSON_CLASS_ARTIST" or gpClass == "GREAT_PERSON_CLASS_MUSICIAN" then
@@ -392,9 +397,16 @@ def build_gp_advisor_query(unit_index: int) -> str:
 {_lua_get_unit(unit_index)}
 local uInfo = GameInfo.Units[unit:GetType()]
 if not uInfo then {_bail("ERR:UNIT_INFO_NOT_FOUND")} end
-local gpClass = ""
+local gpClass = nil
 pcall(function() gpClass = uInfo.GreatPersonClass end)
-if gpClass == "" then {_bail("ERR:NOT_A_GREAT_PERSON")} end
+-- Units rows have no GreatPersonClass column in current game versions: the class is in
+-- GreatPersonClasses (keyed by UnitType).
+if not gpClass or gpClass == "" then
+    for row in GameInfo.GreatPersonClasses() do
+        if row.UnitType == uInfo.UnitType then gpClass = row.GreatPersonClassType break end
+    end
+end
+if not gpClass or gpClass == "" then {_bail("ERR:NOT_A_GREAT_PERSON")} end
 local classToDistrict = {{
     GREAT_PERSON_CLASS_SCIENTIST = "DISTRICT_CAMPUS",
     GREAT_PERSON_CLASS_ENGINEER = "DISTRICT_INDUSTRIAL_ZONE",
