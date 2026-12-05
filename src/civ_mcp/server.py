@@ -66,6 +66,11 @@ class AppContext:
     watchdog: GameOverWatchdog
 
 
+def _load_failed(result: str) -> bool:
+    """True when load_game_save reported that nothing is loading."""
+    return result.startswith(("FAILED", "Error"))
+
+
 async def _auto_boot(conn: GameConnection, save_name: str) -> None:
     """Launch game and load a save before MCP tools become available.
 
@@ -168,6 +173,17 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
     log.info("Auto-boot: loading save '%s'...", save_name)
     result = await load_game_save(conn, save_name)
     log.info("Auto-boot: load result: %s", result)
+    if _load_failed(result):
+        log.warning("Auto-boot: load failed, retrying once...")
+        await asyncio.sleep(5)
+        result = await load_game_save(conn, save_name)
+        log.info("Auto-boot: retry load result: %s", result)
+    if _load_failed(result):
+        # Step 4 would click whatever "CONTINUE" is on screen and then wait
+        # on a menu, so stop here.
+        log.error("Auto-boot: could not load '%s'; no game loaded", save_name)
+        heartbeat.write("error")
+        return
     heartbeat.write("loading")
 
     # 4. Wait for save to load, click through leader intro, then reconnect.
