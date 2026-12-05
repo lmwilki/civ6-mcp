@@ -1,5 +1,19 @@
 [
   {
+    "name": "get_builder_tasks",
+    "description": "Get a prioritized task board for all your builders.\n\n    Scans your territory for tiles needing improvements and matches them\n    with idle builders. Like the builder lens in the UI \u2014 shows what to\n    build where and which builder is closest.\n\n    Priority tiers:\n    - URGENT: Pillaged improvements (yield loss), unimproved strategic resources\n    - HIGH: Unimproved luxury/bonus resources\n    - NORMAL: Empty tiles that could benefit from farms/mines/lumber mills\n\n    Call this before issuing builder orders each turn.\n    ",
+    "parameters": {
+      "properties": {},
+      "title": "get_builder_tasksArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "category": "query"
+  },
+  {
     "name": "get_cities",
     "description": "List all your cities with yields, population, production, growth, and loyalty.\n\n    Each city shows its id (needed for production commands).\n    Cities losing loyalty show warnings with flip timers.\n    ",
     "parameters": {
@@ -268,6 +282,38 @@
     "parameters": {
       "properties": {},
       "title": "get_pantheon_beliefsArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "category": "query"
+  },
+  {
+    "name": "get_pathing_estimate",
+    "description": "Estimate how many turns a unit needs to reach a destination.\n\n    Args:\n        unit_id: The unit's composite ID (from get_units output)\n        target_x: Destination X coordinate\n        target_y: Destination Y coordinate\n\n    Returns estimated turns, path length, and reachable tiles this turn.\n    ",
+    "parameters": {
+      "properties": {
+        "unit_id": {
+          "title": "Unit Id",
+          "type": "integer"
+        },
+        "target_x": {
+          "title": "Target X",
+          "type": "integer"
+        },
+        "target_y": {
+          "title": "Target Y",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "unit_id",
+        "target_x",
+        "target_y"
+      ],
+      "title": "get_pathing_estimateArguments",
       "type": "object"
     },
     "annotations": {
@@ -555,7 +601,7 @@
   },
   {
     "name": "get_world_congress",
-    "description": "Get World Congress status, active resolutions, and voting options.\n\n    Shows whether congress is in session, resolutions to vote on (with options A/B\n    and possible targets), turns until next session, and your diplomatic favor.\n    When in session, use vote_world_congress to cast votes.\n    ",
+    "description": "Get World Congress status, active resolutions, and voting options.\n\n    Shows whether congress is in session, resolutions to vote on (with options A/B\n    and possible targets), turns until next session, and your diplomatic favor.\n    When in session, use queue_wc_votes to register votes before end_turn.\n    ",
     "parameters": {
       "properties": {},
       "title": "get_world_congressArguments",
@@ -569,24 +615,10 @@
   },
   {
     "name": "list_saves",
-    "description": "List available save files (normal, autosave, quicksave).\n\n    Returns indexed list of saves. Use load_save(save_index=N) to load one.\n    Call this before load_save to see what's available.\n    ",
+    "description": "List available save files (normal, autosave).\n\n    Returns indexed list of saves. Use load_save(save_index=N) to load one.\n    Call this before load_save to see what's available.\n    ",
     "parameters": {
       "properties": {},
       "title": "list_savesArguments",
-      "type": "object"
-    },
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false
-    },
-    "category": "query"
-  },
-  {
-    "name": "screenshot",
-    "description": "Capture a screenshot of the Civilization VI game window.\n\n    Returns the current game screen as an image for visual reasoning.\n    Useful for verifying game state, reading UI elements, or checking\n    map positions that are hard to describe with data alone.\n    ",
-    "parameters": {
-      "properties": {},
-      "title": "screenshotArguments",
       "type": "object"
     },
     "annotations": {
@@ -849,6 +881,28 @@
     "category": "action"
   },
   {
+    "name": "get_gp_advisor",
+    "description": "Show best cities to activate a Great Person, ranked by suitability.\n\n    Args:\n        unit_index: The Great Person unit's index (from get_units output).\n\n    Lists all cities with the matching district (e.g., campuses for Great Scientists),\n    showing which ones the GP can activate on, distance, city yield, and great work\n    slot availability for cultural GPs.\n    ",
+    "parameters": {
+      "properties": {
+        "unit_index": {
+          "title": "Unit Index",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "unit_index"
+      ],
+      "title": "get_gp_advisorArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "category": "action"
+  },
+  {
     "name": "get_religion_beliefs",
     "description": "Get religion founding status, available religions, and available beliefs.\n\n    Shows whether you've founded a religion, available religion types to choose,\n    and beliefs grouped by class (Follower, Founder, Enhancer, Worship).\n    Use found_religion to found a religion after your Great Prophet activates.\n    ",
     "parameters": {
@@ -967,7 +1021,7 @@
   },
   {
     "name": "propose_trade",
-    "description": "Propose a trade deal to another civilization.\n\n    Args:\n        other_player_id: The player ID (from get_diplomacy output)\n        offer_gold: Lump sum gold to give them\n        offer_gold_per_turn: Gold per turn to give them (30-turn duration)\n        offer_resources: Comma-separated resource types to offer, e.g. \"RESOURCE_SILK,RESOURCE_TEA\"\n        offer_favor: Diplomatic favor to offer\n        offer_open_borders: True to offer our open borders\n        request_gold: Lump sum gold to request from them\n        request_gold_per_turn: Gold per turn to request (30-turn duration)\n        request_resources: Comma-separated resource types to request\n        request_favor: Diplomatic favor to request from them\n        request_open_borders: True to request their open borders\n        joint_war_target: Player ID of a third civ to declare joint war against\n\n    Examples: Gift 100 gold: offer_gold=100. Trade silk for 3 gpt: offer_resources=\"RESOURCE_SILK\", request_gold_per_turn=3.\n    Mutual open borders: offer_open_borders=True, request_open_borders=True.\n    Trade favor for gold: offer_favor=20, request_gold=100.\n    ",
+    "description": "Propose a trade deal to another civilization.\n\n    Args:\n        other_player_id: The player ID (from get_diplomacy output)\n        offer_gold: Lump sum gold to give them\n        offer_gold_per_turn: Gold per turn to give them (30-turn duration)\n        offer_resources: Comma-separated resource types to offer, e.g. \"RESOURCE_SILK,RESOURCE_TEA\"\n        offer_favor: Diplomatic favor to offer\n        offer_open_borders: True to offer our open borders\n        request_gold: Lump sum gold to request from them\n        request_gold_per_turn: Gold per turn to request (30-turn duration)\n        request_resources: Comma-separated resource types to request\n        request_favor: Diplomatic favor to request from them\n        request_open_borders: True to request their open borders\n        joint_war_target: Player ID of a third civ to declare joint war against\n        mode: \"send\" to commit the deal, \"test\" to preview AI's counter-offer without committing\n\n    Examples: Gift 100 gold: offer_gold=100. Trade silk for 3 gpt: offer_resources=\"RESOURCE_SILK\", request_gold_per_turn=3.\n    Mutual open borders: offer_open_borders=True, request_open_borders=True.\n    Test a deal first: mode=\"test\" to see what the AI thinks is fair, then mode=\"send\" to commit.\n    ",
     "parameters": {
       "properties": {
         "other_player_id": {
@@ -1028,6 +1082,11 @@
           "default": 0,
           "title": "Joint War Target",
           "type": "integer"
+        },
+        "mode": {
+          "default": "send",
+          "title": "Mode",
+          "type": "string"
         }
       },
       "required": [
@@ -1233,7 +1292,7 @@
   },
   {
     "name": "send_diplomatic_action",
-    "description": "Send a proactive diplomatic action to another civilization.\n\n    Args:\n        other_player_id: The player ID (from get_diplomacy output)\n        action: One of: DIPLOMATIC_DELEGATION, DECLARE_FRIENDSHIP, DENOUNCE,\n                RESIDENT_EMBASSY, OPEN_BORDERS\n\n    Delegations cost 25 gold and can be rejected if the civ dislikes you.\n    Embassies require Writing tech. Use get_diplomacy to see available actions.\n    ",
+    "description": "Send a proactive diplomatic action to another civilization.\n\n    Args:\n        other_player_id: The player ID (from get_diplomacy output)\n        action: One of: DIPLOMATIC_DELEGATION, DECLARE_FRIENDSHIP, DENOUNCE,\n                RESIDENT_EMBASSY, OPEN_BORDERS,\n                DECLARE_SURPRISE_WAR, DECLARE_FORMAL_WAR, DECLARE_HOLY_WAR,\n                DECLARE_LIBERATION_WAR, DECLARE_RECONQUEST_WAR,\n                DECLARE_PROTECTORATE_WAR, DECLARE_COLONIAL_WAR,\n                DECLARE_TERRITORIAL_WAR\n\n    Delegations cost 25 gold and can be rejected if the civ dislikes you.\n    Embassies require Writing tech. Use get_diplomacy to see available actions.\n    Surprise war is always available if not allied/friends. Other war types\n    (casus belli) require specific civics and conditions.\n    ",
     "parameters": {
       "properties": {
         "other_player_id": {
@@ -1309,7 +1368,7 @@
   },
   {
     "name": "set_city_production",
-    "description": "Set what a city should produce.\n\n    Args:\n        city_id: City ID (from get_cities output)\n        item_type: UNIT, BUILDING, DISTRICT, or PROJECT\n        item_name: e.g. UNIT_WARRIOR, BUILDING_MONUMENT, DISTRICT_CAMPUS, PROJECT_LAUNCH_EARTH_SATELLITE\n        target_x: X coordinate for district placement (use get_district_advisor to find best tile)\n        target_y: Y coordinate for district placement\n\n    Tip: call get_cities first to see your cities and their IDs.\n    ",
+    "description": "Set what a city should produce.\n\n    Args:\n        city_id: City ID (from get_cities output)\n        item_type: UNIT, BUILDING, DISTRICT, or PROJECT\n        item_name: e.g. UNIT_WARRIOR, BUILDING_MONUMENT, DISTRICT_CAMPUS, PROJECT_LAUNCH_EARTH_SATELLITE\n        target_x: X coordinate for district/wonder placement (required for districts \u2014 use get_district_advisor to find best tile)\n        target_y: Y coordinate for district/wonder placement\n\n    Tip: call get_cities first to see your cities and their IDs.\n    ",
     "parameters": {
       "properties": {
         "city_id": {
@@ -1365,7 +1424,7 @@
   },
   {
     "name": "set_policies",
-    "description": "Set policy cards in government slots.\n\n    Args:\n        assignments: Comma-separated slot assignments, e.g.\n            \"0=POLICY_AGOGE,1=POLICY_URBAN_PLANNING\"\n            Slots not listed will be cleared. Use get_policies to see\n            available policies and slot indices.\n\n    Wildcard slots can accept any policy type. Military slots accept\n    military policies, economic slots accept economic policies, etc.\n    ",
+    "description": "Set policy cards in government slots.\n\n    Args:\n        assignments: Comma-separated slot assignments, e.g.\n            \"0=POLICY_AGOGE,1=POLICY_URBAN_PLANNING\"\n            Slots not listed keep their current policy. Use NONE to\n            explicitly clear a slot (e.g. \"2=NONE\"). Use get_policies to\n            see available policies and slot indices.\n\n    Wildcard slots can accept any policy type. Military slots accept\n    military policies, economic slots accept economic policies, etc.\n    ",
     "parameters": {
       "properties": {
         "assignments": {
@@ -1465,7 +1524,7 @@
   },
   {
     "name": "unit_action",
-    "description": "Issue a command to a unit.\n\n    Args:\n        unit_id: The unit's composite ID (from get_units output)\n        action: One of: move, attack, fortify, skip, found_city, improve, remove_feature, automate, heal, alert, sleep, delete, trade_route, activate, teleport, spread_religion\n        target_x: Target X coordinate (required for move/attack/trade_route/teleport)\n        target_y: Target Y coordinate (required for move/attack/trade_route/teleport)\n        improvement: Improvement type for builders (required for improve), e.g.\n            IMPROVEMENT_FARM, IMPROVEMENT_MINE, IMPROVEMENT_QUARRY,\n            IMPROVEMENT_PLANTATION, IMPROVEMENT_CAMP, IMPROVEMENT_PASTURE,\n            IMPROVEMENT_FISHING_BOATS, IMPROVEMENT_LUMBER_MILL\n\n    For move/attack: provide target_x and target_y.\n    For trade_route: provide target_x and target_y of destination city.\n    For teleport: provide target_x and target_y of destination city. Traders only, must be idle (not on active route).\n    For improve: provide improvement name. Builder must be on the tile.\n    For activate: activates a Great Person on their matching district.\n    For spread_religion: spreads religion at current tile. Missionaries/Apostles only.\n    For fortify/skip/found_city/automate/heal/alert/sleep/delete: no target needed.\n    heal = fortify until healed (auto-wake at full HP).\n    alert = sleep but auto-wake when enemy enters sight range.\n    delete = permanently disband the unit.\n    ",
+    "description": "Issue a command to a unit.\n\n    Args:\n        unit_id: The unit's composite ID (from get_units output)\n        action: One of: move, attack, fortify, skip, found_city, improve, repair, remove_improvement, remove_feature, build_route, automate, heal, alert, sleep, delete, trade_route, activate, sacrifice_charges, teleport, spread_religion\n        target_x: Target X coordinate (required for move/attack/trade_route/teleport)\n        target_y: Target Y coordinate (required for move/attack/trade_route/teleport)\n        improvement: Improvement type for builders (required for improve), e.g.\n            IMPROVEMENT_FARM, IMPROVEMENT_MINE, IMPROVEMENT_QUARRY,\n            IMPROVEMENT_PLANTATION, IMPROVEMENT_CAMP, IMPROVEMENT_PASTURE,\n            IMPROVEMENT_FISHING_BOATS, IMPROVEMENT_LUMBER_MILL\n\n    For move/attack: provide target_x and target_y.\n    For trade_route: provide target_x and target_y of destination city.\n    For teleport: provide target_x and target_y of destination city. Traders only, must be idle (not on active route).\n    For improve: provide improvement name. Builder must be on the tile.\n    For repair: repairs a pillaged improvement on the builder's current tile. No improvement name needed.\n    For remove_improvement: demolishes an intact improvement on the builder's current tile (e.g. to replace a farm with a mine). Costs one charge.\n    For activate: activates a Great Person on their matching district.\n    For sacrifice_charges: Royal Society builder sacrifice \u2014 spends ALL builder charges to boost a district project (2% of cost per charge). Builder must be on the district tile.\n    For spread_religion: spreads religion at current tile. Missionaries/Apostles only.\n    For build_route: builds road/railroad on current tile. Military Engineers only. No charges used; costs 1 Iron + 1 Coal per railroad tile.\n    For fortify/skip/found_city/automate/heal/alert/sleep/delete: no target needed.\n    heal = fortify until healed (auto-wake at full HP).\n    alert = sleep but auto-wake when enemy enters sight range.\n    delete = permanently disband the unit.\n    ",
     "parameters": {
       "properties": {
         "unit_id": {
@@ -1549,45 +1608,8 @@
     "category": "action"
   },
   {
-    "name": "vote_world_congress",
-    "description": "Vote on a World Congress resolution.\n\n    Args:\n        resolution_hash: Resolution type hash (from get_world_congress)\n        option: 1 for option A, 2 for option B\n        target_index: 0-based index into the resolution's possible targets list\n        num_votes: Number of votes (1 is free, extras cost diplomatic favor)\n\n    After voting on all resolutions, call end_turn() to submit and advance.\n    Use get_world_congress first to see available resolutions and targets.\n    ",
-    "parameters": {
-      "properties": {
-        "resolution_hash": {
-          "title": "Resolution Hash",
-          "type": "integer"
-        },
-        "option": {
-          "title": "Option",
-          "type": "integer"
-        },
-        "target_index": {
-          "title": "Target Index",
-          "type": "integer"
-        },
-        "num_votes": {
-          "default": 1,
-          "title": "Num Votes",
-          "type": "integer"
-        }
-      },
-      "required": [
-        "resolution_hash",
-        "option",
-        "target_index"
-      ],
-      "title": "vote_world_congressArguments",
-      "type": "object"
-    },
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": false
-    },
-    "category": "action"
-  },
-  {
     "name": "end_turn",
-    "description": "End the current turn.\n\n    Make sure you've moved all units, set production, and chosen research\n    before ending the turn.\n\n    All 5 reflection parameters are required and must be non-empty.\n    These form the per-turn diary \u2014 your persistent memory across sessions:\n        tactical: What happened this turn \u2014 combat, movements, improvements.\n        strategic: Current standing vs rivals \u2014 yields, city count, victory path.\n        tooling: Tool issues or observations. Write \"No issues\" if none.\n        planning: Concrete actions for the next 5-10 turns.\n        hypothesis: Predictions \u2014 enemy behavior, resource needs, timelines.\n\n    agent_model: Your model identifier (e.g. \"claude-opus-4-6\", \"gpt-5\",\n        \"o3\"). This is recorded in the game diary and used for ELO rankings\n        across games. Always pass your exact model ID string every turn.\n\n    IMPORTANT: Reflections are recorded BEFORE the AI processes its turn.\n    Anything that surfaces after end_turn (diplomacy proposals, AI movements,\n    events reported in the turn result) belongs in the NEXT turn's diary.\n    If end_turn is blocked and you call it again after resolving the blocker,\n    the diary entry from the first call is kept \u2014 do not repeat reflections.\n    ",
+    "description": "End the current turn.\n\n    Make sure you've moved all units, set production, and chosen research\n    before ending the turn.\n\n    All 5 reflection parameters are required and must be non-empty.\n    These form the per-turn diary \u2014 your persistent memory across sessions:\n        tactical: What happened this turn \u2014 combat, movements, improvements.\n        strategic: Current standing vs rivals \u2014 yields, city count, victory path.\n        tooling: Tool issues or observations. Write \"No issues\" if none.\n        planning: Concrete actions for the next 5-10 turns.\n        hypothesis: Predictions \u2014 enemy behavior, resource needs, timelines.\n\n    IMPORTANT: Reflections are recorded BEFORE the AI processes its turn.\n    Anything that surfaces after end_turn (diplomacy proposals, AI movements,\n    events reported in the turn result) belongs in the NEXT turn's diary.\n    If end_turn is blocked and you call it again after resolving the blocker,\n    the diary entry from the first call is kept \u2014 do not repeat reflections.\n    ",
     "parameters": {
       "properties": {
         "tactical": {
@@ -1613,11 +1635,6 @@
         "hypothesis": {
           "default": "",
           "title": "Hypothesis",
-          "type": "string"
-        },
-        "agent_model": {
-          "default": "",
-          "title": "Agent Model",
           "type": "string"
         }
       },
@@ -1650,6 +1667,28 @@
     "parameters": {
       "properties": {},
       "title": "launch_gameArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    },
+    "category": "system"
+  },
+  {
+    "name": "load_game_save",
+    "description": "Load a save file by name. No need to call list_saves first.\n\n    Args:\n        save_name: Save name (e.g. \"0_MCP_0079\", \"0A_GROUND_CONTROL\",\n                   \"AutoSave_0221\", \"quicksave\"). A trailing \".Civ6Save\"\n                   is accepted and ignored.\n\n    Tries Lua-based loading first (fast, ~5s; needs a game in progress).\n    If that does not load the save, verifies the file exists on disk and\n    falls back to OCR menu navigation (~90s). When a game is in progress\n    the fallback kills and relaunches the game first.\n    ",
+    "parameters": {
+      "properties": {
+        "save_name": {
+          "title": "Save Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "save_name"
+      ],
+      "title": "load_game_saveArguments",
       "type": "object"
     },
     "annotations": {
@@ -1708,20 +1747,6 @@
     "category": "system"
   },
   {
-    "name": "quicksave",
-    "description": "Quicksave the current game.\n\n    Creates a quicksave that can be loaded later with load_save.\n    ",
-    "parameters": {
-      "properties": {},
-      "title": "quicksaveArguments",
-      "type": "object"
-    },
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true
-    },
-    "category": "system"
-  },
-  {
     "name": "restart_and_load",
     "description": "Full game recovery: kill, relaunch, and load a save.\n\n    Args:\n        save_name: Autosave name (e.g. \"AutoSave_0221\"). If not provided,\n                   loads the most recent autosave.\n\n    This is the recommended tool for recovering from game hangs (e.g. AI turn\n    processing stuck in infinite loop). Takes 60-120 seconds total:\n    1. Kills the game process\n    2. Waits for Steam to deregister (~10s)\n    3. Relaunches via Steam (~15-30s for process start + main menu)\n    4. Navigates menus via OCR to load the save (~30-60s)\n\n    After completion, wait ~10 seconds then call get_game_overview to verify.\n    ",
     "parameters": {
@@ -1750,7 +1775,7 @@
   },
   {
     "name": "run_lua",
-    "description": "Run arbitrary Lua code in the game. Advanced escape hatch.\n\n    Args:\n        code: Lua code to execute. Use print() for output, end with print(\"---END---\").\n        context: \"gamecore\" for simulation state, \"ingame\" for UI commands (default: gamecore)\n\n    The code runs in the game's Lua environment with full access to the\n    Civ 6 API. Always use print() for output (not return).\n    ",
+    "description": "Run arbitrary Lua code in the game. Advanced escape hatch \u2014 prefer built-in tools.\n\n    Args:\n        code: Lua code to execute. Use print() for output, end with print(\"---END---\").\n        context: \"gamecore\" (default) for read-only state queries.\n                 \"ingame\" for commands and UI-dependent queries.\n\n    Context differences:\n      gamecore: Players[], GameInfo.*, Map.*, Game.* \u2014 safe read-only access.\n                CANNOT use: UI.*, UnitManager.*, CityManager.*, notifications.\n      ingame:   All APIs including UI.*, UnitManager.*, CityManager.*.\n                Use for: moving units, setting research, diplomacy actions.\n\n    Always use print() for output (not return).\n    ",
     "parameters": {
       "properties": {
         "code": {
