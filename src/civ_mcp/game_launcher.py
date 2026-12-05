@@ -1883,15 +1883,17 @@ def _bring_to_front_win32() -> bool:
         attached = False
         if fg_thread != our_thread:
             attached = user32.AttachThreadInput(our_thread, fg_thread, True)
-
-        # Restore if minimized, then bring to front
-        SW_RESTORE = 9
-        if win32gui.IsIconic(hwnd):
-            win32gui.ShowWindow(hwnd, SW_RESTORE)
-        win32gui.SetForegroundWindow(hwnd)
-
-        if attached:
-            user32.AttachThreadInput(our_thread, fg_thread, False)
+        try:
+            # Restore if minimized, then bring to front. Called through
+            # ctypes: pywin32's wrapper raises "handle is invalid" even when
+            # the window does come to front. The check below decides.
+            SW_RESTORE = 9
+            if win32gui.IsIconic(hwnd):
+                win32gui.ShowWindow(hwnd, SW_RESTORE)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                user32.AttachThreadInput(our_thread, fg_thread, False)
     except Exception:
         log.warning("Could not bring the game window to front", exc_info=True)
         return False
