@@ -166,7 +166,7 @@ export function GameDiaryView({ filename }: GameDiaryViewProps) {
             <div className="flex h-full items-center justify-center">
               <div className="flex flex-col items-center gap-3 text-center">
                 <Map className="h-8 w-8 text-marble-300" />
-                <p className="font-display text-sm font-bold tracking-[0.08em] uppercase text-marble-600">
+                <p className="panel-head">
                   The scribes await
                 </p>
                 <p className="text-sm text-marble-600">
@@ -195,7 +195,7 @@ export function GameDiaryView({ filename }: GameDiaryViewProps) {
                     <div className="flex-1 px-3 py-2.5 space-y-1">
                       <div className="flex items-center gap-2">
                         <span
-                          className="inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-semibold uppercase tracking-[0.08em] text-marble-800"
+                          className="inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-semibold capitalize text-marble-800"
                           style={{
                             backgroundColor: `${DIFFICULTY_META[scenarioDef.difficulty]?.color}15`,
                           }}
@@ -206,7 +206,7 @@ export function GameDiaryView({ filename }: GameDiaryViewProps) {
                           />
                           {difficulty ?? scenarioDef.difficulty}
                         </span>
-                        <span className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-800">
+                        <span className="text-sm font-semibold text-marble-800">
                           {scenarioDef.name}
                         </span>
                       </div>

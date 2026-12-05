@@ -41,13 +41,13 @@ const STATS = [
 
 const ARCHITECTURE = [
   {
-    step: "LLM Agent",
+    step: "LLM agent",
     detail: "Claude, GPT, Gemini — any model that speaks MCP",
     icon: BrainCircuit,
     color: CIV6_COLORS.science,
   },
   {
-    step: "MCP Server",
+    step: "MCP server",
     detail: `${TOOL_COUNT} tools + narration layer translating visuals to text`,
     icon: Terminal,
     color: CIV6_COLORS.production,
@@ -84,10 +84,8 @@ export default function AboutPage() {
             possible moves.
           </p>
           <p className="mt-3 text-base leading-relaxed text-marble-600">
-            civ6-mcp is the environment that makes this question testable. It
-            connects any MCP-compatible model to a live Civ VI game through the
-            same tool-calling protocol agents already use for databases, APIs,
-            and file operations &mdash; then lets them play.
+            civ6-mcp connects any MCP-compatible model to a live game of Civ
+            VI through standard tool calls, then lets it play.
           </p>
 
           {/* Stats bar */}
@@ -97,10 +95,10 @@ export default function AboutPage() {
                 key={s.label}
                 className="rounded-sm border border-marble-300/50 bg-marble-50 px-3 py-2.5 text-center"
               >
-                <div className="font-display text-xl font-bold tracking-wide text-marble-800">
+                <div className="font-display text-2xl font-medium tracking-[-0.015em] text-marble-800">
                   {s.value}
                 </div>
-                <div className="mt-0.5 text-xs font-medium uppercase tracking-[0.08em] text-marble-600">
+                <div className="mt-0.5 text-sm text-marble-600">
                   {s.label}
                 </div>
               </div>
@@ -113,12 +111,11 @@ export default function AboutPage() {
           {/* Architecture */}
           <section>
             <h2 className="section-head">
-              How It Works
+              How it works
             </h2>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
-              The agent never touches the game directly. Every command flows
-              through four layers, each translating between the world above and
-              below it.
+              Every command passes through four layers between the model and
+              the live game engine.
             </p>
             <div className="mt-5 space-y-0">
               {ARCHITECTURE.map((a, i) => (
@@ -137,7 +134,7 @@ export default function AboutPage() {
                   </div>
                   {/* Text */}
                   <div className="pb-6">
-                    <h3 className="font-display text-sm font-bold uppercase tracking-wide text-marble-800">
+                    <h3 className="panel-head">
                       {a.step}
                     </h3>
                     <p className="mt-0.5 text-base leading-relaxed text-marble-600">
@@ -155,7 +152,7 @@ export default function AboutPage() {
           {/* Seven domains */}
           <section>
             <h2 className="section-head">
-              Seven Concurrent Domains
+              Seven concurrent domains
             </h2>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
               Every turn requires reasoning across all of these simultaneously.
@@ -184,17 +181,15 @@ export default function AboutPage() {
           {/* Narration layer */}
           <section>
             <h2 className="section-head">
-              The Narration Layer
+              The narration layer
             </h2>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
-              A human player absorbs the minimap, score ticker, religion lens,
-              unit health bars, and army positions at a glance. An LLM gets
-              none of that passively. The narration layer translates Civ
-              VI&apos;s visual state into structured text &mdash; markdown hex
-              maps with terrain and threat markers, per-unit status readouts,
-              city yield summaries, diplomatic relationship graphs &mdash;
-              preserving the decision-relevant information a human extracts from
-              the screen.
+              A human player reads the minimap, score ticker, religion lens,
+              and unit health bars at a glance. An LLM gets none of that
+              passively. The narration layer turns Civ VI&apos;s visual state
+              into structured text: markdown hex maps with terrain and threat
+              markers, unit status readouts, city yield summaries, and
+              diplomatic relationship graphs.
             </p>
             <div className="dark mt-4 overflow-x-auto rounded-sm border border-marble-300 bg-marble-100 p-4 font-mono text-xs leading-relaxed text-marble-800">
               <div className="text-marble-600">
@@ -226,13 +221,13 @@ export default function AboutPage() {
               </div>
             </div>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
-              Each narration function flags urgency (bold threat markers,{" "}
+              Each readout flags urgent threats with bold markers and{" "}
               <code className="rounded bg-marble-200 px-1 py-0.5 text-xs text-marble-700">
                 !!
               </code>{" "}
-              warnings), provides context for action (valid attack targets,
-              buildable improvements), and compresses intelligently (fog tiles
-              marked rather than omitted, resources classified by type).
+              warnings, lists the moves on offer like attack targets and
+              buildable improvements, and stays compact: fog tiles are marked
+              rather than omitted, and resources are classified by type.
             </p>
           </section>
 
@@ -244,7 +239,7 @@ export default function AboutPage() {
             <div className="flex items-center gap-2">
               <CivIcon icon={Eye} color={CIV6_COLORS.culture} size="md" />
               <h2 className="section-head">
-                The Sensorium Effect
+                The sensorium effect
               </h2>
             </div>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
@@ -256,8 +251,8 @@ export default function AboutPage() {
               enter its world model.
             </p>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
-              This produces a consistent pattern: game systems that need
-              proactive monitoring go unmonitored until crisis forces attention.
+              Systems that need proactive checking get ignored until a crisis
+              hits.
               A rival converts every city to their religion over 100 turns. A
               barbarian camp spawns armies six tiles away. Gold piles up past
               2,000 while the diary says &ldquo;should spend.&rdquo; The agent
@@ -266,10 +261,9 @@ export default function AboutPage() {
               look.
             </p>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
-              This is an architectural property of any agent that perceives a
-              rich environment through text queries. It generalises well beyond
-              Civilization, and it&apos;s what makes this environment
-              interesting as a benchmark.
+              Any agent exploring a complex world through text queries runs
+              into the same wall. It generalises well beyond Civ VI, and
+              it&apos;s why Civ VI works as a benchmark.
             </p>
           </section>
 
@@ -279,10 +273,10 @@ export default function AboutPage() {
           {/* Open source + links */}
           <section>
             <h2 className="section-head">
-              Open Source
+              Open source
             </h2>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
-              The environment, all {TOOL_COUNT} tools, the narration layer, and the agent
+              The server, all {TOOL_COUNT} tools, the narration layer, and the agent
               playbook are MIT-licensed. Any model that supports MCP can play.
               Game archives with full turn-by-turn diaries, agent reflections,
               and tool call logs are browsable on this site.
@@ -309,7 +303,7 @@ export default function AboutPage() {
                 className="inline-flex items-center gap-2 rounded-sm border border-gold/40 bg-gold/10 px-4 py-2 text-sm font-medium text-gold-dark transition-colors hover:bg-gold/20"
               >
                 <ScrollText className="h-4 w-4" />
-                Browse Games
+                Browse games
               </Link>
             </div>
           </section>

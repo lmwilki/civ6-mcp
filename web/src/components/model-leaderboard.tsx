@@ -137,7 +137,7 @@ export function EloStrip() {
                   href={`/games?model=${encodeURIComponent(entry.name)}`}
                   className="group flex items-center gap-3 py-3"
                 >
-                  <span className="w-4 shrink-0 text-center font-mono text-sm text-marble-600">
+                  <span className="w-4 shrink-0 text-center text-sm tabular-nums text-marble-600">
                     {i + 1}
                   </span>
                   <ModelAvatar entry={entry} />
@@ -146,10 +146,10 @@ export function EloStrip() {
                       {formatModelName(entry.name)}
                     </span>
                     <span className="block text-[13px] leading-snug text-marble-700">
-                      <span className="font-mono font-semibold text-marble-900">{entry.elo}</span>{" "}
+                      <span className="font-semibold tabular-nums text-marble-900">{entry.elo}</span>{" "}
                       Elo
                       <span aria-hidden="true" className="mx-1.5">&middot;</span>
-                      <span className="font-mono">{entry.games}</span>{" "}
+                      <span className="tabular-nums">{entry.games}</span>{" "}
                       {entry.games === 1 ? "game" : "games"}
                     </span>
                   </span>
@@ -229,7 +229,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
         <div className="mt-3 overflow-x-auto rounded-sm border border-marble-300/50">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-marble-300/50 bg-marble-100 text-left text-xs font-semibold uppercase tracking-[0.08em] text-marble-600">
+              <tr className="border-b border-marble-300/50 bg-marble-100 text-left text-xs font-semibold text-marble-600">
                 <th className="w-10 px-3 py-2.5 text-center">#</th>
                 <th className="px-3 py-2.5">Model</th>
                 <th className="hidden px-3 py-2.5 sm:table-cell">Provider</th>
@@ -323,9 +323,9 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
       <section>
         <h2 className="flex items-center gap-1.5 section-head">
           <CivIcon icon={Swords} color={CIV6_COLORS.military} size="sm" />
-          Model Profiles
+          Model profiles
         </h2>
-        <div className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs uppercase tracking-wider text-marble-700">
+        <div className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs text-marble-700">
           {SCORE_DIMS.map((d) => {
             const Icon = d.icon;
             return (
@@ -388,7 +388,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
                       <div className="font-mono text-lg font-semibold tabular-nums">
                         <EloBadge elo={entry.elo} />
                       </div>
-                      <div className="text-xs uppercase tracking-wider text-marble-600">
+                      <div className="text-xs text-marble-600">
                         Elo
                       </div>
                     </div>
@@ -396,7 +396,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
                       <div className="font-mono text-sm font-semibold tabular-nums text-marble-700">
                         <WinLoss wins={entry.wins} losses={entry.losses} />
                       </div>
-                      <div className="text-xs uppercase tracking-wider text-marble-600">
+                      <div className="text-xs text-marble-600">
                         W-L
                       </div>
                     </div>
@@ -410,7 +410,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
                           style={{ width: `${winPct}%` }}
                         />
                       </div>
-                      <div className="mt-0.5 text-xs uppercase tracking-wider text-marble-600">
+                      <div className="mt-0.5 text-xs text-marble-600">
                         Win
                       </div>
                     </div>

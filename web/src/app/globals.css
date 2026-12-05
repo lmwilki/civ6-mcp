@@ -10,10 +10,11 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   /* Type roles. The variables are set on <html> by next/font (layout.tsx). */
-  --font-sans: var(--font-source-sans); /* text: body, UI, nav, metadata, model names */
-  --font-display: var(--font-cinzel); /* game world: wordmark, titles, section heads, civs, leaders */
-  --font-serif: var(--font-cormorant); /* the single display statement on the home page */
-  --font-mono: var(--font-jetbrains); /* numbers, IDs, turns */
+  --font-sans: var(--font-albert); /* text: body, UI, nav, labels, model, civ and leader names */
+  --font-display: var(--font-lora); /* headings, sentence case */
+  --font-serif: var(--font-lora); /* quotations */
+  --font-mono: var(--font-geist-mono); /* code, tool calls, tabular numbers */
+  --font-wordmark: var(--font-cinzel); /* the wordmark only */
 
   /* Marble surface scale — resolved via CSS vars for theme switching */
   --color-marble-50: var(--marble-50);
@@ -267,29 +268,36 @@
 }
 
 /* ── Type roles ──
-   page-title:   Cinzel 700, the one heading per page.
-   section-head: Cinzel 700 at 14px (the Cinzel floor), for headings inside a page.
-   prose:        Source Sans 3 at 16px on a ~68ch measure. */
+   page-title:   Lora 500, the one heading per page, sentence case.
+   section-head: Lora 500 at 24px, for headings that open a section of a page.
+   panel-head:   Lora 500 at 18px, for headings inside dashboard panels and cards.
+   prose:        Albert Sans at 16px on a ~68ch measure. */
 @utility page-title {
-  font-family: var(--font-cinzel), serif;
-  font-weight: 700;
-  font-size: 1.75rem;
-  line-height: 1.15;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 2.25rem;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
   color: var(--marble-800);
   @media (width >= 40rem) {
-    font-size: 2rem;
+    font-size: 2.75rem;
   }
 }
 @utility section-head {
-  font-family: var(--font-cinzel), serif;
-  font-weight: 700;
-  font-size: 0.875rem;
-  line-height: 1.4;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--marble-700);
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 1.5rem;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--marble-800);
+}
+@utility panel-head {
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 1.125rem;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--marble-800);
 }
 @utility measure {
   max-width: 68ch;
@@ -398,40 +406,39 @@ body::before {
 
 /* ── Fumadocs overrides — match marble/gold design system ── */
 
-/* Docs headings on the site's type roles: page title and h2 in Cinzel,
-   h3 in the text face; prose on the same ~68ch measure as the rest of the site. */
+/* Docs headings on the site's type roles: h1 to h3 in Lora, sentence case;
+   prose on the same ~68ch measure as the rest of the site. */
 #nd-page h1 {
-  font-family: var(--font-cinzel), serif;
-  font-weight: 700;
-  font-size: 1.75rem;
-  line-height: 1.15;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 2.25rem;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
   color: var(--marble-800);
 }
 #nd-page .prose {
   max-width: 68ch;
 }
 #nd-page .prose h2 {
-  font-family: var(--font-cinzel), serif;
-  font-weight: 700;
-  font-size: 1.125rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 1.5rem;
+  letter-spacing: -0.015em;
   color: var(--marble-800);
 }
 #nd-page .prose h3 {
-  font-weight: 600;
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 1.1875rem;
+  letter-spacing: -0.01em;
   color: var(--marble-800);
 }
 
-/* Sidebar title — use display font with civ6-style tracking */
+/* Sidebar title in the heading face */
 #nd-sidebar a[href="/docs"] {
-  font-family: var(--font-cinzel), serif;
-  font-weight: 700;
-  font-size: 0.875rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 1.0625rem;
   color: var(--marble-800);
 }
 
@@ -466,11 +473,9 @@ body::before {
   border-color: var(--marble-300);
 }
 #nd-subnav a {
-  font-family: var(--font-cinzel), serif;
-  font-weight: 700;
-  font-size: 0.875rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 1.0625rem;
   color: var(--marble-800);
 }
 

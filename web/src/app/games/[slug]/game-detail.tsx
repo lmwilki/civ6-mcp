@@ -120,14 +120,14 @@ export function GameDetail({ heading }: { heading?: GameHeading }) {
         {/* Who played, how it ended, and the run's records. */}
         <div className="shrink-0 bg-marble-50">
           <div className="mx-auto max-w-5xl px-4 pt-4 pb-2 sm:px-6 sm:pt-5">
-            <h1 className="flex flex-wrap items-baseline gap-x-2 text-xl leading-tight text-marble-900 sm:text-2xl">
+            <h1 className="flex flex-wrap items-baseline gap-x-2 font-display text-2xl font-medium leading-tight tracking-[-0.015em] text-marble-900 sm:text-3xl">
               {heading?.model ? (
                 <>
-                  <span className="font-semibold">{heading.model}</span>
+                  <span>{heading.model}</span>
                   {heading.civ && (
                     <>
                       <span className="text-marble-600">playing</span>
-                      <span className="inline-flex items-center gap-1.5 self-center font-display text-lg font-bold uppercase tracking-[0.06em] sm:text-xl">
+                      <span className="inline-flex items-center gap-1.5 self-center">
                         <CivSymbol civ={heading.civ} className="h-5 w-5" />
                         {heading.civ}
                       </span>
@@ -141,7 +141,7 @@ export function GameDetail({ heading }: { heading?: GameHeading }) {
 
             <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-sm text-marble-700">
               {heading?.leader && (
-                <span className="font-display text-sm font-bold uppercase tracking-[0.08em]">
+                <span className="font-semibold">
                   {heading.leader}
                 </span>
               )}
@@ -165,7 +165,7 @@ export function GameDetail({ heading }: { heading?: GameHeading }) {
                 </TooltipProvider>
               )}
               {evalTrack && evalTrack !== "civbench_standard" && (
-                <span className="rounded-sm bg-marble-200 px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-marble-700">
+                <span className="rounded-sm bg-marble-200 px-1.5 py-0.5 text-xs font-semibold capitalize text-marble-700">
                   {evalTrack === "development" ? "Dev" : evalTrack}
                 </span>
               )}

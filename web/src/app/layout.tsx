@@ -1,10 +1,5 @@
 import type { Metadata } from "next";
-import {
-  Cinzel,
-  Cormorant_Garamond,
-  JetBrains_Mono,
-  Source_Sans_3,
-} from "next/font/google";
+import { Albert_Sans, Cinzel, Geist_Mono, Lora } from "next/font/google";
 import { ThemeProvider } from "next-themes";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ConvexClientProvider } from "@/components/convex-provider";
@@ -13,16 +8,25 @@ import { SHARE_IMAGE } from "@/lib/site-links";
 import "./globals.css";
 
 // Type roles (see globals.css):
-// - Source Sans 3: the text face. Body, UI, nav, metadata, model names.
-// - Cinzel: the game world. Wordmark, page titles, section heads, civ,
-//   leader and victory names. Bold only, never below 14px.
-// - Cormorant Garamond: the one display statement at the top of the home page.
-// - JetBrains Mono: numbers, IDs and turns only.
-const sourceSans = Source_Sans_3({
-  variable: "--font-source-sans",
+// - Albert Sans: the text face. Body, UI, nav, labels, model, civ and leader names.
+// - Lora: every heading, in sentence case, plus quotations from the diary.
+// - Geist Mono: code, tool calls and tabular numbers. Never inside a sentence.
+// - Cinzel: the wordmark only.
+// Lora, Albert Sans and Geist Mono are variable fonts, so every weight is real.
+const albert = Albert_Sans({
+  variable: "--font-albert",
   subsets: ["latin"],
-  weight: ["400", "600"],
+});
+
+const lora = Lora({
+  variable: "--font-lora",
+  subsets: ["latin"],
   style: ["normal", "italic"],
+});
+
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
 });
 
 const cinzel = Cinzel({
@@ -31,40 +35,31 @@ const cinzel = Cinzel({
   weight: ["700"],
 });
 
-const cormorant = Cormorant_Garamond({
-  variable: "--font-cormorant",
-  subsets: ["latin"],
-  weight: ["500"],
-  style: ["normal", "italic"],
-});
-
-const jetbrains = JetBrains_Mono({
-  variable: "--font-jetbrains",
-  subsets: ["latin"],
-  weight: ["400", "600"],
-});
-
 export const metadata: Metadata = {
   metadataBase: new URL("https://civ6-mcp.lwilko.com"),
   title: {
-    default: "civ6-mcp",
-    template: "%s | civ6-mcp",
+    default: "civ6-mcp · LLM agents playing Civilization VI",
+    template: "%s · civ6-mcp",
   },
   description:
-    "An MCP environment for evaluating LLM agents in Civilization VI",
+    "An MCP server that lets LLM agents play Civilization VI.",
+  // The site has its own dark theme. This tells the Dark Reader extension to
+  // leave the page alone instead of recolouring it (and rewriting the markup
+  // before React hydrates, which shows up as a hydration error in dev).
+  other: { "darkreader-lock": "true" },
   openGraph: {
     type: "website",
     siteName: "civ6-mcp",
     title: "civ6-mcp",
     description:
-      "An MCP environment for evaluating LLM agents in Civilization VI",
+      "An MCP server that lets LLM agents play Civilization VI.",
     images: [SHARE_IMAGE],
   },
   twitter: {
     card: "summary_large_image",
     title: "civ6-mcp",
     description:
-      "An MCP environment for evaluating LLM agents in Civilization VI",
+      "An MCP server that lets LLM agents play Civilization VI.",
     images: [SHARE_IMAGE],
   },
 };
@@ -80,7 +75,7 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${sourceSans.variable} ${cinzel.variable} ${cormorant.variable} ${jetbrains.variable}`}
+      className={`${albert.variable} ${lora.variable} ${geistMono.variable} ${cinzel.variable}`}
     >
       <body className="antialiased">
         <ConvexClientProvider>

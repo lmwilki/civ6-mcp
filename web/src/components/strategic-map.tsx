@@ -851,7 +851,7 @@ function MapRenderer({ gameId, mapData, spatialMap, spatialTurns }: {
     <div className="mx-auto w-full max-w-5xl space-y-4 px-4 py-6 sm:px-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <h2 className="section-head">
+        <h2 className="panel-head">
           Map
         </h2>
         <div className="flex flex-wrap items-center gap-3">

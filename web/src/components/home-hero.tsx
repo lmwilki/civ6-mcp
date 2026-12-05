@@ -58,7 +58,7 @@ class ReplayBoundary extends Component<
 }
 
 const chip =
-  "rounded-sm border border-white/15 bg-black/65 px-2 py-1 text-xs leading-none text-white/90 sm:text-[13px]";
+  "rounded-sm border border-white/15 bg-black/65 whitespace-nowrap px-1.5 py-1 text-[11px] leading-none sm:px-2 text-white/90 sm:text-[13px]";
 
 const secondaryButton =
   "inline-flex min-h-11 flex-1 items-center justify-center gap-2 sm:flex-none rounded-sm border border-marble-400 bg-marble-100 px-4 py-2 text-[15px] font-semibold text-marble-800 transition-colors hover:border-marble-500 hover:bg-marble-200";
@@ -130,10 +130,10 @@ export function HomeHero() {
       aria-labelledby="home-hero-heading"
       className="mx-auto w-full max-w-5xl px-4 pt-6 sm:px-6 sm:pt-8"
     >
-      {/* The page's one display statement: Cormorant, full contrast. */}
+      {/* The page's one display statement, in the heading face at full contrast. */}
       <h1
         id="home-hero-heading"
-        className="max-w-[22ch] font-serif text-[clamp(2.25rem,4vw,3.25rem)] font-medium leading-[1.05] tracking-[-0.01em] text-balance text-marble-900 md:max-w-none"
+        className="max-w-[22ch] font-display text-[clamp(2.25rem,4vw,3.25rem)] font-medium leading-[1.08] tracking-[-0.02em] text-balance text-marble-900 md:max-w-none"
       >
         LLM agents playing full games of Civilization VI,{" "}
         <em className="italic">one tool call at a time.</em>
@@ -190,7 +190,7 @@ export function HomeHero() {
           className="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-start justify-between gap-2 sm:inset-x-3 sm:top-3"
         >
           <span data-hero-chip className={chip}>
-            Turn <span className="font-mono">{shownTurn}</span>
+            Turn <span className="tabular-nums">{shownTurn}</span>
             {atEnd && <span className="text-gold-light"> · {victory}</span>}
           </span>
           {/* What the light on the map means. */}
@@ -254,7 +254,7 @@ export function HomeHero() {
             <p className="flex flex-wrap items-center gap-x-1.5 text-base leading-snug text-marble-900">
               <span className="font-semibold">{modelName}</span>
               <span className="text-marble-700">playing</span>
-              <span className="inline-flex items-center gap-1 font-display text-sm font-bold uppercase tracking-[0.08em]">
+              <span className="inline-flex items-center gap-1 font-semibold">
                 <CivSymbol civ={game.civ} />
                 {game.civ}
               </span>
@@ -281,7 +281,7 @@ export function HomeHero() {
           >
             <FileText className="h-4 w-4" aria-hidden="true" />
             Paper
-            <span className="border-l border-marble-400 pl-2 text-xs font-semibold uppercase tracking-[0.08em] text-marble-700">
+            <span className="border-l border-marble-400 pl-2 text-sm font-medium text-marble-700">
               {PAPER_VENUE}
             </span>
           </a>
@@ -300,7 +300,7 @@ export function HomeHero() {
       {/* The benchmark, straight under the game it measures. */}
       <div className="mt-8 border-t border-marble-300 pt-5">
         <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <h2 className="section-head">CivBench</h2>
+          <h2 className="section-head">Which LLM plays Civ best?</h2>
           <Link
             href="/civbench"
             className="inline-flex min-h-11 items-center gap-1.5 text-[15px] font-semibold text-gold-dark underline-offset-4 hover:underline sm:min-h-0"
@@ -309,9 +309,9 @@ export function HomeHero() {
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </div>
-        <p className="text-[17px] leading-snug text-marble-800">
-          Which LLM plays Civ best? Elo ratings from full games against the
-          game&apos;s built-in AI.
+        <p className="mt-1 text-[17px] leading-snug text-marble-800">
+          CivBench Elo ratings from full games against the game&apos;s
+          built-in AI.
         </p>
         <div className="mt-2">
           <EloStrip />

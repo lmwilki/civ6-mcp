@@ -31,7 +31,7 @@ export function CollapsiblePanel({
         className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-marble-100"
       >
         {icon}
-        <span className="flex-1 section-head">
+        <span className="flex-1 panel-head">
           {title}
         </span>
         {summary}

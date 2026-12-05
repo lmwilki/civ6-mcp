@@ -34,7 +34,7 @@ function DifficultyBadge({ difficulty }: { difficulty: string }) {
   if (!meta) return null;
   return (
     <span
-      className="inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.08em] text-marble-800"
+      className="inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 text-xs font-semibold capitalize text-marble-800"
       style={{
         backgroundColor: `${meta.color}15`,
         borderColor: `${meta.color}40`,
@@ -80,11 +80,11 @@ function ScenarioCard({
             <span className="font-mono text-sm tabular-nums text-marble-600">
               {scenario.letter}
             </span>
-            <span className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-800">
+            <span className="panel-head">
               {scenario.name}
             </span>
             {status && (
-              <span className="inline-flex items-center gap-1.5 rounded-sm bg-marble-100 px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-marble-700">
+              <span className="inline-flex items-center gap-1.5 rounded-sm bg-marble-100 px-1.5 py-0.5 text-xs font-semibold capitalize text-marble-700">
                 <span
                   aria-hidden="true"
                   className="h-1.5 w-1.5 rounded-full"
@@ -122,7 +122,7 @@ function ScenarioCard({
             </div>
             <div className="flex items-center gap-1.5">
               <CivIcon icon={Eye} color={accentColor} size="sm" />
-              <span className="section-head">
+              <span className="text-sm font-semibold text-marble-800">
                 Tests: {scenario.blindSpot}
               </span>
             </div>
@@ -151,7 +151,7 @@ function ScenarioCard({
             href={`/games?scenario=${scenario.id}`}
             className="inline-flex items-center gap-1 text-xs font-medium text-marble-600 transition-colors hover:text-gold-dark"
           >
-            View Games
+            View games
             <ArrowRight className="h-2.5 w-2.5" />
           </Link>
         </div>
@@ -204,10 +204,10 @@ export default function CivBenchPage() {
             CivBench
           </h1>
           <p className="mt-3 measure text-base leading-relaxed text-marble-600">
-            A benchmark for evaluating LLM agents in Civilization VI. Three
-            scenarios at escalating difficulty test specific blind spots
-            in agent perception. Models are scored across eight dimensions
-            and ranked by Elo from completed games.
+            Three scenarios of increasing difficulty test how well LLM
+            agents play Civilization VI and what they miss. Models are
+            scored across eight dimensions and ranked by Elo from completed
+            games.
           </p>
 
           {/* Leaderboard (primary content) */}
@@ -242,7 +242,7 @@ export default function CivBenchPage() {
                 className={`${chipBase} ${!trackFilter ? chipActive : chipDefault}`}
                 onClick={() => setTrackFilter(undefined)}
               >
-                All Tracks
+                All tracks
               </button>
               <button
                 className={`${chipBase} ${trackFilter === "civbench_standard" ? chipActive : chipDefault}`}
@@ -264,7 +264,7 @@ export default function CivBenchPage() {
           {/* How it works */}
           <div className="mt-10 border-t border-marble-300/50 pt-8">
             <h2 className="section-head">
-              How It Works
+              How it works
             </h2>
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <div className="rounded-sm border border-marble-300/50 bg-marble-50 p-3">
@@ -274,7 +274,7 @@ export default function CivBenchPage() {
                     color={CIV6_COLORS.military}
                     size="sm"
                   />
-                  <h3 className="section-head">
+                  <h3 className="panel-head">
                     Play
                   </h3>
                 </div>
@@ -291,7 +291,7 @@ export default function CivBenchPage() {
                     color={CIV6_COLORS.goldMetal}
                     size="sm"
                   />
-                  <h3 className="section-head">
+                  <h3 className="panel-head">
                     Record
                   </h3>
                 </div>
@@ -308,7 +308,7 @@ export default function CivBenchPage() {
                     color={CIV6_COLORS.science}
                     size="sm"
                   />
-                  <h3 className="section-head">
+                  <h3 className="panel-head">
                     Rate
                   </h3>
                 </div>
@@ -327,9 +327,9 @@ export default function CivBenchPage() {
               Scenarios
             </h2>
             <p className="mt-2 measure text-base leading-relaxed text-marble-600">
-              Three scenarios ordered by difficulty, each isolating a
-              specific blind spot in agent perception. Every model plays
-              the same map seed per scenario for controlled comparison.
+              Ordered by difficulty, each scenario targets a different
+              blind spot. Every model plays the same map seed so runs are
+              directly comparable.
             </p>
             <div className="mt-5 space-y-3">
               {SCENARIO_LIST.map((scenario) => (
@@ -345,21 +345,21 @@ export default function CivBenchPage() {
           {/* Admissibility */}
           <div className="mt-10 border-t border-marble-300/50 pt-8">
             <h2 className="section-head">
-              Admissibility
+              Which games count
             </h2>
             <p className="mt-2 measure text-base leading-relaxed text-marble-600">
-              Games must meet all of the following criteria to be included
-              in the benchmark rankings. Games that fall short are still
-              browsable but marked as disqualified and excluded from Elo.
+              To count toward the rankings, a game must meet every rule
+              below. Games that fall short stay browsable, marked as
+              disqualified and excluded from Elo.
             </p>
             <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
               {[
-                { icon: ShieldCheck, color: CIV6_COLORS.growth, text: "Completed with a definitive outcome (victory or defeat)" },
+                { icon: ShieldCheck, color: CIV6_COLORS.growth, text: "Finished with a victory or defeat" },
                 { icon: Clock, color: CIV6_COLORS.goldMetal, text: "Minimum 50 turns played" },
-                { icon: FlaskConical, color: CIV6_COLORS.science, text: "Run on the standard evaluation track" },
+                { icon: FlaskConical, color: CIV6_COLORS.science, text: "Run on the standard track" },
                 { icon: Wrench, color: CIV6_COLORS.production, text: "Clean tooling (v1.1.5+ with verified instrumentation)" },
-                { icon: Users, color: CIV6_COLORS.favor, text: "Full player roster captured for Elo computation" },
-                { icon: Ban, color: CIV6_COLORS.military, text: "No save scumming or manual intervention detected" },
+                { icon: Users, color: CIV6_COLORS.favor, text: "Full player roster recorded for Elo" },
+                { icon: Ban, color: CIV6_COLORS.military, text: "No save-scumming or manual intervention detected" },
               ].map(({ icon: Icon, color, text }) => (
                 <div key={text} className="flex items-start gap-2 rounded-sm border border-marble-300/30 bg-marble-50 px-3 py-2">
                   <CivIcon icon={Icon} color={color} size="sm" />
@@ -380,7 +380,7 @@ export default function CivBenchPage() {
                 color={CIV6_COLORS.goldMetal}
                 size="sm"
               />
-              Browse Games
+              Browse games
             </Link>
           </div>
         </div>

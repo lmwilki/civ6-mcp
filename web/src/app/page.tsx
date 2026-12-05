@@ -17,17 +17,17 @@ function DiaryExcerpt() {
       <dl className="space-y-4">
         <div>
           <dt className="text-sm text-marble-700">
-            Turn <span className="font-mono">{plan.turn}</span>, the plan
+            Turn <span className="tabular-nums">{plan.turn}</span>, the plan
           </dt>
           <dd className="mt-1">
-            <blockquote className="text-lg leading-snug text-marble-900">
+            <blockquote className="font-serif text-xl italic leading-snug text-marble-900">
               &ldquo;{plan.text}&rdquo;
             </blockquote>
           </dd>
         </div>
         <div>
           <dt className="text-sm text-marble-700">
-            Turn <span className="font-mono">{call.turn}</span>, the move
+            Turn <span className="tabular-nums">{call.turn}</span>, the move
           </dt>
           <dd className="mt-1 overflow-x-auto rounded-sm border border-marble-300 bg-marble-100 px-3 py-2.5 font-mono text-[13px] leading-relaxed text-marble-800">
             <div className="whitespace-nowrap">

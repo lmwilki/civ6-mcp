@@ -22,7 +22,7 @@ export function CitiesPanel({ cities }: CitiesPanelProps) {
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="text-xs uppercase tracking-wider text-marble-600">
+            <tr className="text-xs text-marble-600">
               <th className="py-1 px-1 text-left">City</th>
               <th className="py-1 px-1 text-right">Pop</th>
               <th className="py-1 px-1 text-right">Food</th>

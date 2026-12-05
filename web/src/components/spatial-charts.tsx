@@ -39,7 +39,7 @@ const ATTENTION_TYPES = [
 
 // ── Shared chart styling ─────────────────────────────────────────────────
 
-const AXIS_STYLE = { fontSize: 12, fill: "var(--marble-600)", fontFamily: "var(--font-jetbrains), monospace" };
+const AXIS_STYLE = { fontSize: 12, fill: "var(--marble-600)", fontFamily: "var(--font-geist-mono), monospace" };
 const GRID_STROKE = "var(--marble-300)";
 const REFERENCE_LINE_COLOR = "var(--gold)";
 
@@ -106,7 +106,7 @@ function ChartSection({
 }) {
   return (
     <div className="rounded-sm border border-marble-300 bg-marble-50 p-4">
-      <h3 className="mb-1 flex items-center gap-1.5 section-head">
+      <h3 className="mb-1 flex items-center gap-1.5 panel-head">
         <CivIcon icon={icon} color={color} size="sm" />
         {title}
       </h3>
@@ -171,7 +171,7 @@ export function SpatialStatsBar({ data }: { data: SpatialTurn[] }) {
             <div className="font-mono text-lg font-semibold tabular-nums text-marble-800">
               {s.value}
             </div>
-            <div className="text-xs font-medium uppercase tracking-wider text-marble-600">
+            <div className="text-xs font-medium text-marble-600">
               {s.label}
             </div>
           </div>
@@ -348,7 +348,7 @@ export function SpatialCharts({ data, currentTurn }: { data: SpatialTurn[]; curr
       <SpatialStatsBar data={data} />
 
       <ChartSection
-        title="Cumulative Coverage"
+        title="Cumulative coverage"
         icon={Eye}
         color={CIV6_COLORS.spatial}
         description="Total unique tiles queried over time. Steep slopes = exploration bursts, plateaus = known territory."
@@ -357,7 +357,7 @@ export function SpatialCharts({ data, currentTurn }: { data: SpatialTurn[]; curr
       </ChartSection>
 
       <ChartSection
-        title="Tiles Observed Per Turn"
+        title="Tiles observed per turn"
         icon={ScanSearch}
         color={CIV6_COLORS.spatial}
         description="Tiles observed per turn. Spikes correlate with scouting, settling, or military activity."
@@ -366,7 +366,7 @@ export function SpatialCharts({ data, currentTurn }: { data: SpatialTurn[]; curr
       </ChartSection>
 
       <ChartSection
-        title="Attention Type Breakdown"
+        title="Attention type breakdown"
         icon={Zap}
         color={CIV6_COLORS.goldMetal}
         description="Query types by intentionality, from deliberate scans to reactive notifications."

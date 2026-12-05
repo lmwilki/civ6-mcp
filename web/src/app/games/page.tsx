@@ -248,7 +248,7 @@ function GamesPageInner() {
           {games.length === 0 ? (
             <div className="mt-16 flex flex-col items-center justify-center gap-3">
               <Globe className="h-8 w-8 text-marble-300" />
-              <p className="font-display text-sm font-bold tracking-[0.08em] uppercase text-marble-600">
+              <p className="panel-head">
                 No civilizations have risen yet
               </p>
               <p className="text-sm text-marble-600">
@@ -261,7 +261,7 @@ function GamesPageInner() {
               <div className="mt-5 flex flex-wrap items-center gap-2">
                 {/* Admissible toggle */}
                 <ToggleChip
-                  label="Admissible"
+                  label="Ranked"
                   active={admissibleOnly}
                   onClick={toggleAdmissible}
                 />
@@ -414,7 +414,7 @@ function GamesPageInner() {
 
                 {/* Sort selector — pushed right */}
                 <div className="ml-auto flex items-center gap-1.5">
-                  <span className="text-xs font-semibold uppercase tracking-[0.08em] text-marble-600">
+                  <span className="text-xs font-semibold text-marble-600">
                     Sort
                   </span>
                   {SORT_OPTIONS.map((opt) => (
@@ -437,7 +437,7 @@ function GamesPageInner() {
               {/* Table */}
               {sorted.length === 0 ? (
                 <div className="mt-8 flex flex-col items-center justify-center gap-2">
-                  <p className="font-display text-sm font-bold tracking-[0.08em] uppercase text-marble-600">
+                  <p className="panel-head">
                     No games match these filters
                   </p>
                   <button
@@ -452,7 +452,7 @@ function GamesPageInner() {
                 <div className="mt-3 overflow-x-auto rounded-sm border border-marble-300/50">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="border-b border-marble-300/50 bg-marble-100 text-left text-xs font-semibold uppercase tracking-[0.08em] text-marble-600">
+                      <tr className="border-b border-marble-300/50 bg-marble-100 text-left text-xs font-semibold text-marble-600">
                         <th className="px-3 py-2.5">Game</th>
                         <th className="hidden px-3 py-2.5 sm:table-cell">
                           Model
@@ -520,7 +520,7 @@ function GamesPageInner() {
                                     <CivSymbol civ={game.label} />
                                     <Link
                                       href={`/games/${slug}`}
-                                      className="font-display text-sm font-bold tracking-wide uppercase text-marble-800 hover:text-gold-dark"
+                                      className="text-sm font-semibold text-marble-800 hover:text-gold-dark"
                                       onClick={(e) => e.stopPropagation()}
                                     >
                                       {cleanEnumName(game.label)}

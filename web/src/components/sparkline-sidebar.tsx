@@ -34,7 +34,7 @@ export function SparklineSidebar({
 
   return (
     <>
-      <h3 className="mb-3 flex items-center gap-1.5 section-head">
+      <h3 className="mb-3 flex items-center gap-1.5 panel-head">
         <CivIcon icon={TrendingUp} color={CIV6_COLORS.goldMetal} size="sm" />
         Trends
       </h3>

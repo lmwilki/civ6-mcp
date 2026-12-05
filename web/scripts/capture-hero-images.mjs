@@ -128,29 +128,30 @@ try {
     async ({ png, caption }) => {
       const esc = (s) =>
         s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-      const display =
+      const wordmark =
         "font-family:var(--font-cinzel);font-weight:700;text-transform:uppercase;letter-spacing:0.08em";
+      const label = "font-family:var(--font-albert);font-weight:600";
       const chip =
-        "border:1px solid rgba(255,255,255,0.15);background:rgba(0,0,0,0.6);border-radius:2px;padding:7px 10px;font-family:var(--font-jetbrains);font-size:15px;line-height:1;color:rgba(255,255,255,0.9)";
+        "border:1px solid rgba(255,255,255,0.15);background:rgba(0,0,0,0.6);border-radius:2px;padding:7px 10px;font-family:var(--font-albert);font-size:15px;line-height:1;color:rgba(255,255,255,0.9)";
       const [turnChip = "", attentionChip = ""] = caption.chips;
       const [turnText, victoryText] = turnChip.split(" · ");
       const el = document.createElement("div");
       el.style.cssText =
-        "position:fixed;inset:0;z-index:2147483647;display:flex;gap:44px;padding:48px 48px 48px 56px;background:var(--marble-50);color:var(--marble-800);font-family:var(--font-cormorant)";
+        "position:fixed;inset:0;z-index:2147483647;display:flex;gap:44px;padding:48px 48px 48px 56px;background:var(--marble-50);color:var(--marble-800);font-family:var(--font-lora)";
       el.innerHTML = `
         <div style="flex:1;min-width:0;display:flex;flex-direction:column;justify-content:space-between">
-          <div style="display:flex;align-items:center;gap:18px;font-size:21px;${display}">
-            <span style="color:var(--gold-dark)">civ6-mcp</span>
+          <div style="display:flex;align-items:center;gap:18px;font-size:21px">
+            <span style="color:var(--gold-dark);${wordmark}">civ6-mcp</span>
             <span style="width:1px;height:22px;background:var(--marble-400)"></span>
-            <span>CivBench</span>
+            <span style="${label}">CivBench</span>
           </div>
-          <div style="font-size:50px;line-height:1.12;font-weight:500">
+          <div style="font-size:50px;line-height:1.12;font-weight:500;letter-spacing:-0.02em">
             ${esc(caption.heading[0] ?? "")}
             <span style="color:var(--marble-500)">${esc(caption.heading[1] ?? "")}</span>
           </div>
           <div>
-            <div style="font-size:17px;${display}">${esc(caption.lines[0] ?? "")}</div>
-            <div style="margin-top:6px;font-size:23px;line-height:1.25;color:var(--marble-600)">${esc(caption.lines[1] ?? "")}</div>
+            <div style="font-size:19px;${label}">${esc(caption.lines[0] ?? "")}</div>
+            <div style="margin-top:6px;font-size:21px;line-height:1.3;color:var(--marble-600);font-family:var(--font-albert)">${esc(caption.lines[1] ?? "")}</div>
           </div>
         </div>
         <div style="position:relative;width:640px;flex:none;overflow:hidden;border:1px solid var(--marble-300);border-radius:2px;background:#1a1a2e">

@@ -51,7 +51,7 @@ export function LeaderboardTable({
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="text-xs uppercase tracking-wider text-marble-600">
+            <tr className="text-xs text-marble-600">
               <th className="py-1 pr-1 text-right">#</th>
               <th className="py-1 px-1 text-left">Civ</th>
               <th className="py-1 px-1 text-left">Score</th>

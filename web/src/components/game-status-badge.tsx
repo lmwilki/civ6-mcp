@@ -88,7 +88,7 @@ export function GameStatusBadge({
       <div className="text-right">
         <div className="flex items-center justify-end gap-1.5">
           <PulsingDot />
-          <span className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-800">
+          <span className="text-sm font-semibold text-marble-800">
             Live
           </span>
           <span className="font-mono text-xs tabular-nums text-marble-600">
@@ -111,7 +111,7 @@ export function GameStatusBadge({
             className="h-2 w-2 shrink-0 rounded-full"
             style={{ backgroundColor: isVictory ? STATUS_COLORS.victory : STATUS_COLORS.defeat }}
           />
-          <span className="font-display text-sm font-bold uppercase tracking-[0.08em] whitespace-nowrap text-marble-800">
+          <span className="text-sm font-semibold whitespace-nowrap text-marble-800">
             {isVictory ? "Victory" : "Defeated"}
           </span>
           {outcome.turn != null && (
@@ -172,7 +172,7 @@ export function OutcomeBanner({ outcome }: { outcome: GameOutcome }) {
         />
         <div className="flex-1">
           <div className="flex items-center gap-2">
-            <span className="font-display text-base font-bold uppercase tracking-[0.08em] text-marble-800">
+            <span className="font-display text-lg font-medium text-marble-800">
               {isVictory ? "Victory" : "Defeated"}
             </span>
             <span className="font-mono text-xs tabular-nums text-marble-600">

@@ -32,7 +32,7 @@ export function NavBar({ active }: NavBarProps) {
         <Link
           href="/"
           aria-current={active === "home" ? "page" : undefined}
-          className={`brand-glow inline-flex min-h-11 items-center whitespace-nowrap font-display text-[15px] font-bold uppercase tracking-[0.08em] transition-colors hover:text-gold-dark ${
+          className={`brand-glow inline-flex min-h-11 items-center whitespace-nowrap font-wordmark text-[15px] font-bold uppercase tracking-[0.08em] transition-colors hover:text-gold-dark ${
             active === "home" ? "text-gold-dark" : "text-marble-800"
           }`}
         >

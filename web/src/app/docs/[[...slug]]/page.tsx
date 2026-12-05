@@ -56,8 +56,11 @@ export async function generateMetadata(props: {
   const { slug } = await props.params;
   const page = source.getPage(slug);
   if (!page) notFound();
+  // The docs index is titled after the project, which the title template
+  // already appends, so it is named for the section instead.
+  const isIndex = !slug || slug.length === 0;
   return {
-    title: page.data.title,
+    title: isIndex ? "Docs" : `${page.data.title} · Docs`,
     description: page.data.description,
   };
 }

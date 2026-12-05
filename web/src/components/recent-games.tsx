@@ -87,7 +87,7 @@ export function RecentGames() {
                   </span>
                   <span className="flex items-center gap-1 text-sm leading-snug text-marble-700">
                     <CivSymbol civ={game.label} />
-                    <span className="truncate font-display text-sm font-bold uppercase tracking-[0.06em]">
+                    <span className="truncate">
                       {civ}
                     </span>
                   </span>
