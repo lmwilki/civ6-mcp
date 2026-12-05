@@ -17,7 +17,7 @@
     "clsx": "^2.1.1",
     "convex": "^1.51.1",
     "fumadocs-core": "^16.19.11",
-    "fumadocs-mdx": "^14.3.2",
+    "fumadocs-mdx": "^15",
     "fumadocs-ui": "^16.19.11",
     "lucide-react": "^1.88.0",
     "modern-gif": "^2.1.0",
