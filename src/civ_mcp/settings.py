@@ -45,12 +45,13 @@ def fast_end_turn_enabled(environ: Mapping[str, str] | None = None) -> bool:
     deficit, idle trade routes, scoreboard, military; the score in the report
     header comes from the same query and is left out too).
 
-    Without those saves there is no 0_MCP save of this game to recover from:
-    a 0_MCP_<turn> file can only be left from an earlier run, possibly of
-    another game. So on Windows, with CIV_MCP_AUTO_RECOVER=1, a stuck turn
-    or a lost connection restarts nothing; the tool result says so and
-    points to list_saves / restart_and_load with one of the game's own
-    autosaves. (On Linux recovery uses the game's own autosaves anyway.)
+    Without those saves, recovery has no save it can tell is of this game:
+    a 0_MCP_<turn> file can only be left from an earlier run, and the newest
+    game autosave it would fall back to may be from another session. So on
+    Windows, with CIV_MCP_AUTO_RECOVER=1, a stuck turn or a lost connection
+    restarts nothing; the tool result says so and points to list_saves /
+    restart_and_load with one of the game's own autosaves. (On Linux
+    recovery uses the game's own autosaves in any mode.)
     """
     return env_flag(FAST_END_TURN_ENV, environ)
 

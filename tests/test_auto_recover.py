@@ -298,8 +298,9 @@ class TestFastEndTurn:
         assert "list_saves" in result
         assert "0_MCP_0057" not in result
 
-    def test_hang_still_recovers_from_the_games_own_autosave(self, harness):
+    def test_hang_on_linux_still_recovers(self, harness, monkeypatch):
         """On Linux the hang save is the game's AutoSave_NNNN, unaffected."""
+        monkeypatch.setattr("civ_mcp.autosave._IS_LINUX", True)
         harness.enable()
         harness.fast()
         (harness.tmp / "auto" / "AutoSave_0057.Civ6Save").touch()
@@ -332,3 +333,31 @@ class TestFastEndTurn:
         result = failing_read(harness, 5)[-1]
         assert harness.calls == []
         assert "0_MCP_0007" not in result
+
+    def test_connection_loss_with_only_a_game_autosave(self, harness):
+        """The newest game autosave may be from another session: not loaded."""
+        harness.enable()
+        harness.fast()
+        harness.ctx.request_context.lifespan_context.logger._turn = None
+        (harness.tmp / "auto" / "AutoSave_0007.Civ6Save").touch()
+        result = failing_read(harness, 5)[-1]
+        assert harness.calls == []
+        harness.conn.reconnect.assert_not_called()
+        assert f"{FAST_END_TURN_ENV}=1" in result
+        assert "AutoSave_0007" not in result
+
+    def test_connection_loss_with_no_save(self, harness):
+        harness.enable()
+        harness.fast()
+        harness.ctx.request_context.lifespan_context.logger._turn = None
+        result = failing_read(harness, 5)[-1]
+        assert harness.calls == []
+        harness.conn.reconnect.assert_not_called()
+        assert "list_saves" in result
+
+    def test_connection_loss_on_linux_still_recovers(self, harness, monkeypatch):
+        monkeypatch.setattr("civ_mcp.autosave._IS_LINUX", True)
+        harness.enable()
+        harness.fast()
+        failing_read(harness, 5)
+        assert harness.calls == [("restart_and_load", "AutoSave_0042")]
