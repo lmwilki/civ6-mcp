@@ -91,8 +91,10 @@ class GameConnection:
         # no command may be sent (see SETTLE_SECONDS).
         self._last_done: float = 0.0
         self._settle_until: float = 0.0
-        # Set when the last command ended without its sentinel (timeout,
-        # Lua error, cancellation): output from it may still be in flight.
+        # Set from sending a command until its reply has been read to the
+        # end. Still set when the next command starts, it means the last one
+        # was cut short (timeout, Lua error, cancellation) and output from it
+        # may still be in flight.
         self._resync: bool = False
 
     @property
@@ -261,6 +263,8 @@ class GameConnection:
         assert self._reader is not None
         assert self._writer is not None
         loop = asyncio.get_running_loop()
+        if settle is None:
+            settle = _needs_settle(lua_code)
 
         # Give the engine time to apply the previous command's state change,
         # discarding whatever the game prints meanwhile.
@@ -268,23 +272,26 @@ class GameConnection:
             await tuner_client.drain_messages_until(self._reader, self._settle_until)
         # Drop stale messages.
         if self._resync:
-            # The last command ended without its sentinel, so its output may
-            # still be on the way: wait for it as every command used to.
-            self._resync = False
+            # The last command was cut short, so its output may still be on
+            # the way: wait for it as every command used to. The flag is
+            # cleared only once a reply has been read to the end, so it
+            # survives a cancellation during this drain.
             await tuner_client.drain_messages(self._reader, timeout=0.1)
         else:
             # Normally nothing is pending; drop what has arrived, no waiting.
             await tuner_client.drain_buffered(self._reader)
 
-        await tuner_client.send_message(
-            self._writer, tuner_client.TAG_COMMAND, f"CMD:{state_index}:{lua_code}"
-        )
-
         lines: list[str] = []
-        deadline = loop.time() + timeout
         got_sentinel = False
-
+        # Set until this command's reply has been read to the end. Whatever
+        # stops it first (timeout, Lua error, lost connection, or cancellation
+        # at any await below) leaves it set for the next command.
+        self._resync = True
         try:
+            await tuner_client.send_message(
+                self._writer, tuner_client.TAG_COMMAND, f"CMD:{state_index}:{lua_code}"
+            )
+            deadline = loop.time() + timeout
             while True:
                 remaining = deadline - loop.time()
                 if remaining <= 0:
@@ -306,26 +313,23 @@ class GameConnection:
                         break
                     lines.append(text)
                 # Ignore non-output messages (e.g. tag=3 empty ack)
-        except BaseException:
-            # Lua error, lost connection or cancellation mid-reply.
-            self._resync = True
+        finally:
+            # Recorded before the next await, so neither a Lua error nor a
+            # cancellation can skip it: a command that was sent may have
+            # changed state even if it was cut short.
             self._last_done = loop.time()
-            raise
+            if settle:
+                self.require_settle()
 
         if got_sentinel:
             # The sentinel is the snippet's last output: drop anything that
             # came with it (e.g. the empty ack) without waiting for more.
             await tuner_client.drain_buffered(self._reader)
+            self._resync = False
         else:
             # No sentinel (timeout): late output may follow, drain as before.
+            # _resync stays set, so the next command drains again.
             await tuner_client.drain_messages(self._reader, timeout=0.2)
-            self._resync = True
-
-        self._last_done = loop.time()
-        if settle is None:
-            settle = _needs_settle(lua_code)
-        if settle:
-            self.require_settle()
         return lines
 
 

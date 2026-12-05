@@ -390,6 +390,109 @@ class TestRoundTrips:
 
 
 # ---------------------------------------------------------------------------
+# Cancellation
+# ---------------------------------------------------------------------------
+
+
+async def cancel_at(monkeypatch, name: str, nth: int, call) -> None:
+    """Run ``call()`` and cancel it while it awaits the nth tuner_client.<name>()."""
+    real = getattr(tuner_client, name)
+    reached = asyncio.Event()
+    count = 0
+
+    async def stall(*args, **kwargs):
+        nonlocal count
+        count += 1
+        if count == nth:
+            reached.set()
+            await asyncio.Event().wait()  # until cancelled
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(tuner_client, name, stall)
+    task = asyncio.create_task(call())
+    await reached.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    monkeypatch.setattr(tuner_client, name, real)
+
+
+class TestCancellation:
+    """A cancelled tool call stops at whatever it is awaiting, so what keeps
+    the next command safe must already be recorded by then."""
+
+    def test_after_the_sentinel_the_settle_and_resync_stay(self, monkeypatch):
+        async def go():
+            conn, game = make_conn(lambda lua: reply("OK"))
+            # drain_buffered: 1st call before sending, 2nd after the sentinel
+            await cancel_at(
+                monkeypatch, "drain_buffered", 2, lambda: conn.execute_write(MOVE)
+            )
+            done, resync = conn._last_done, conn._resync
+            assert await conn.execute_read(READ) == ["OK"]
+            return resync, game.sent[1][0] - done
+
+        resync, gap = asyncio.run(go())
+        assert resync
+        assert gap >= SETTLE_SECONDS - TICK
+
+    def test_after_a_timeout_the_resync_stays(self, monkeypatch):
+        """The timed-out command's late reply must not answer the next one."""
+
+        def script(lua):
+            if "slow" in lua:
+                return [(0.15, out("slow")), (0.15, out(SENTINEL))]
+            return [(0.1, out("fresh")), (0.1, out(SENTINEL))]
+
+        async def go():
+            conn, _game = make_conn(script)
+            slow = f'print("slow"); print("{SENTINEL}")'
+            # drain_messages: 1st call is the drain after the timeout
+            await cancel_at(
+                monkeypatch,
+                "drain_messages",
+                1,
+                lambda: conn.execute_read(slow, timeout=0.1),
+            )
+            return conn._resync, await conn.execute_read(READ)
+
+        assert asyncio.run(go()) == (True, ["fresh"])
+
+    def test_during_the_resync_drain_the_resync_stays(self, monkeypatch):
+        async def go():
+            conn, game = make_conn()
+            conn._resync = True  # the previous command was cut short
+            await cancel_at(
+                monkeypatch, "drain_messages", 1, lambda: conn.execute_read(READ)
+            )
+            return conn._resync, game.sent
+
+        assert asyncio.run(go()) == (True, [])
+
+    def test_mid_reply_a_state_change_still_settles(self, monkeypatch):
+        def script(lua):
+            if "RequestOperation" in lua:
+                return [(0.5, out("OK")), (0.5, out(SENTINEL))]
+            return reply("42")
+
+        async def go():
+            conn, game = make_conn(script)
+            await cancel_at(
+                monkeypatch,
+                "recv_message_timeout",
+                1,
+                lambda: conn.execute_write(MOVE),
+            )
+            done, resync = conn._last_done, conn._resync
+            assert await conn.execute_read(READ) == ["42"]
+            return resync, game.sent[1][0] - done
+
+        resync, gap = asyncio.run(go())
+        assert resync
+        assert gap >= SETTLE_SECONDS - TICK
+
+
+# ---------------------------------------------------------------------------
 # end_turn polling
 # ---------------------------------------------------------------------------
 
