@@ -10,11 +10,36 @@ import civ_mcp.narrate as nr
 from civ_mcp import lua as lq
 from civ_mcp.connection import LuaError
 from civ_mcp.game_lifecycle import cleanup_old_autosaves, save_game
+from civ_mcp.settings import fast_end_turn_enabled
 
 if TYPE_CHECKING:
     from civ_mcp.game_state import GameState
 
 log = logging.getLogger(__name__)
+
+# Turn-advance polling after ACTION_ENDTURN. Only the GameCore turn query
+# runs at these intervals (see the CRITICAL note in execute_end_turn).
+#
+# Phase 1: the first 4 s, polled every 0.25 s (was 8 x 0.5 s).
+PHASE1_POLL_SECONDS = 0.25
+PHASE1_POLLS = 16
+# Phase 2: waits after Phase 1 (~9 min in all). The InGame checks — game-over
+# when a wait is 10 s or more, and the one-off diplomacy probe — run at the
+# end of each of these waits, exactly as before; within a wait the turn
+# query is repeated in up to 5 shorter steps (see _phase2_steps).
+PHASE2_WAITS = (
+    [2.0, 2.0, 3.0, 3.0, 5.0, 5.0]  # 20 s: catch fast turns
+    + [10.0] * 6  # 80 s: mid wait
+    + [15.0] * 4  # 140 s
+    + [20.0] * 4  # 220 s
+    + [30.0] * 11  # 550 s (~9 min)
+)
+
+
+def _phase2_steps(wait: float) -> list[float]:
+    """Split a Phase 2 wait into up to 5 equal turn-poll steps of >= 1 s."""
+    n = max(1, min(5, int(wait)))
+    return [wait / n] * n
 
 
 async def _check_mid_turn_diplomacy(
@@ -40,7 +65,9 @@ async def _check_mid_turn_diplomacy(
         # DiplomacyActionView text can take 1-2s to populate after session
         # opens during AI processing. If text is empty, retry once.
         if any(not s.dialogue_text for s in mid_sessions):
-            await asyncio.sleep(2.0)
+            # settle(x): x seconds on top of the ~0.3 s every round trip used
+            # to spend draining, so these waits keep their old length.
+            await gs.conn.settle(2.0)
             mid_sessions = await gs.get_diplomacy_sessions()
 
         # Auto-dismiss war declarations — these are informational only
@@ -64,7 +91,7 @@ async def _check_mid_turn_diplomacy(
                 war_msg = ", ".join(war_names)
                 advanced = False
                 for _ in range(10):
-                    await asyncio.sleep(2.0)
+                    await gs.conn.settle(2.0)
                     turn_after = await _get_turn_number(gs)
                     if (
                         turn_after is not None
@@ -1164,8 +1191,8 @@ async def execute_end_turn(gs: GameState) -> str:
     advanced = False
 
     # Phase 1: Quick check (4s) — turn sometimes advances within 1-2s
-    for _ in range(8):
-        await asyncio.sleep(0.5)
+    for _ in range(PHASE1_POLLS):
+        await asyncio.sleep(PHASE1_POLL_SECONDS)
         turn_after = await _get_turn_number(gs)
         if (
             turn_after is not None
@@ -1182,48 +1209,19 @@ async def execute_end_turn(gs: GameState) -> str:
         # Quick polls early (catch fast turns), then escalate to 30s intervals.
         diplomacy_probed = False
         cumulative_wait = 4.0  # Phase 1 already waited ~4s
-        for delay in [
-            2.0,
-            2.0,
-            3.0,
-            3.0,
-            5.0,
-            5.0,  # 20s: catch fast turns
-            10.0,
-            10.0,
-            10.0,
-            10.0,
-            10.0,
-            10.0,  # 80s: mid wait
-            15.0,
-            15.0,
-            15.0,
-            15.0,  # 140s
-            20.0,
-            20.0,
-            20.0,
-            20.0,  # 220s
-            30.0,
-            30.0,
-            30.0,
-            30.0,
-            30.0,
-            30.0,
-            30.0,  # 430s
-            30.0,
-            30.0,
-            30.0,
-            30.0,  # 550s (~9 min)
-        ]:
-            await asyncio.sleep(delay)
-            cumulative_wait += delay
-            turn_after = await _get_turn_number(gs)
-            if (
-                turn_after is not None
-                and turn_before is not None
-                and turn_after > turn_before
-            ):
-                advanced = True
+        for delay in PHASE2_WAITS:
+            for step in _phase2_steps(delay):
+                await asyncio.sleep(step)
+                cumulative_wait += step
+                turn_after = await _get_turn_number(gs)
+                if (
+                    turn_after is not None
+                    and turn_before is not None
+                    and turn_after > turn_before
+                ):
+                    advanced = True
+                    break
+            if advanced:
                 break
             # Check for game-over during longer polling intervals.
             # An opponent victory (Science, Culture, etc.) fires during
@@ -1301,7 +1299,7 @@ async def execute_end_turn(gs: GameState) -> str:
                 log.info("Post-timeout popup dismissed: %s", dismissed)
                 await gs.conn.execute_write(lua)
                 for _ in range(5):
-                    await asyncio.sleep(2.0)
+                    await gs.conn.settle(2.0)  # old 2 s + drain time
                     turn_after = await _get_turn_number(gs)
                     if (
                         turn_after is not None
@@ -1315,7 +1313,7 @@ async def execute_end_turn(gs: GameState) -> str:
 
     if not advanced:
         # Final verification — turn may have slipped through
-        await asyncio.sleep(2.0)
+        await gs.conn.settle(2.0)  # old 2 s + drain time
         turn_after = await _get_turn_number(gs)
         if (
             turn_after is not None
@@ -1405,6 +1403,10 @@ async def execute_end_turn(gs: GameState) -> str:
     # Turn advanced — clear the pending flag
     gs._pending_end_turn = False
     gs._pending_end_turn_from = None
+    # The post-turn InGame queries below used to start ~0.3 s after the turn
+    # was seen to advance (per-command drain time); keep that margin.
+    await gs.conn.settle()
+    fast = fast_end_turn_enabled()
 
     # Turn regression detection — catch accidental wrong-save loads
     if turn_after is not None and gs._high_water_turn > 0:
@@ -1462,9 +1464,10 @@ async def execute_end_turn(gs: GameState) -> str:
     # MCP per-turn autosave — fire-and-forget after successful turn advance.
     # On Linux (Aspyr port), Network.SaveGame silently fails for custom names.
     # We rely on the game's own AutoSave_NNNN instead.
+    # Skipped with CIV_MCP_FAST_END_TURN=1 (see settings.fast_end_turn_enabled).
     from .autosave import saves_work_on_this_platform
 
-    if turn_after is not None and saves_work_on_this_platform():
+    if turn_after is not None and saves_work_on_this_platform() and not fast:
         try:
             await save_game(gs.conn, f"0_MCP_{turn_after:04d}")
             cleanup_old_autosaves(keep=8)
@@ -1547,15 +1550,18 @@ async def execute_end_turn(gs: GameState) -> str:
 
     events.sort(key=lambda e: e.priority)
 
-    # Victory proximity check (every turn — lightweight)
-    try:
-        victory_events = await _check_victory_proximity(gs)
-        events.extend(victory_events)
-    except Exception:
-        log.warning("Victory proximity check failed", exc_info=True)
+    # Victory proximity check (every turn — lightweight).
+    # This, the 10-turn snapshot and the empire warnings below are skipped
+    # with CIV_MCP_FAST_END_TURN=1.
+    if not fast:
+        try:
+            victory_events = await _check_victory_proximity(gs)
+            events.extend(victory_events)
+        except Exception:
+            log.warning("Victory proximity check failed", exc_info=True)
 
     # Every 10 turns: full victory progress snapshot
-    if turn_after is not None and turn_after % 10 == 0:
+    if not fast and turn_after is not None and turn_after % 10 == 0:
         try:
             vp = await gs.get_victory_progress()
             summary = nr.narrate_victory_progress(vp)
@@ -1599,11 +1605,12 @@ async def execute_end_turn(gs: GameState) -> str:
 
     # Empire-wide warnings (scoreboard, idle trade, loyalty, military, gold)
     game_score = None
-    try:
-        warning_events, game_score = await _check_empire_warnings(gs, snap_after)
-        events.extend(warning_events)
-    except Exception:
-        log.debug("Empire warnings failed", exc_info=True)
+    if not fast:
+        try:
+            warning_events, game_score = await _check_empire_warnings(gs, snap_after)
+            events.extend(warning_events)
+        except Exception:
+            log.debug("Empire warnings failed", exc_info=True)
 
     # Save scumming detection
     try:

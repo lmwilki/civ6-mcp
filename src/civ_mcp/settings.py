@@ -33,6 +33,29 @@ def auto_recover_enabled(environ: Mapping[str, str] | None = None) -> bool:
     return env_flag(AUTO_RECOVER_ENV, environ)
 
 
+FAST_END_TURN_ENV = "CIV_MCP_FAST_END_TURN"
+
+
+def fast_end_turn_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether end_turn skips its optional per-turn extras to return sooner.
+
+    Off by default. On, end_turn does not write the per-turn 0_MCP_NNNN save
+    after the turn advances, and its report leaves out the victory proximity
+    alerts, the 10-turn victory snapshot and the empire warnings (gold
+    deficit, idle trade routes, scoreboard, military; the score in the report
+    header comes from the same query and is left out too).
+
+    Without those saves, recovery has no save it can tell is of this game:
+    a 0_MCP_<turn> file can only be left from an earlier run, and the newest
+    game autosave it would fall back to may be from another session. So on
+    Windows, with CIV_MCP_AUTO_RECOVER=1, a stuck turn or a lost connection
+    restarts nothing; the tool result says so and points to list_saves /
+    restart_and_load with one of the game's own autosaves. (On Linux
+    recovery uses the game's own autosaves in any mode.)
+    """
+    return env_flag(FAST_END_TURN_ENV, environ)
+
+
 PRUNE_OLD_SAVES_ENV = "CIV_MCP_PRUNE_OLD_SAVES"
 
 

@@ -34,6 +34,7 @@ from civ_mcp.diary import (
 from civ_mcp.game_state import GameState
 from civ_mcp.logger import GameLogger
 from civ_mcp.map_capture import MapCapture
+from civ_mcp.settings import FAST_END_TURN_ENV, fast_end_turn_enabled
 from civ_mcp.spatial import SpatialTracker
 from civ_mcp.spectator import CameraController, PopupWatcher
 from civ_mcp.telemetry import (
@@ -502,27 +503,66 @@ _NOT_RESTARTED = (
     "Nothing was restarted: the server only kills and relaunches the game "
     f"by itself when {AUTO_RECOVER_ENV}=1 is set."
 )
+_NO_TURN_SAVE = (
+    f"Nothing was restarted: with {FAST_END_TURN_ENV}=1, end_turn writes no "
+    "per-turn 0_MCP saves, so the server has none of this game to reload."
+)
+_PICK_OWN_AUTOSAVE = (
+    "call list_saves and pass one of the game's own autosaves to "
+    "restart_and_load, which kills the game, relaunches it and loads that save"
+)
 
 
-def _connection_lost_help(error: str, failures: int, turn: Any) -> str:
-    """What to do when the game stays unreachable and auto-recovery is off."""
-    save = None
+def _fast_mode_skips_recovery() -> bool:
+    """Whether fast end-turn mode rules out automatic recovery.
+
+    With CIV_MCP_FAST_END_TURN=1, end_turn writes no 0_MCP_NNNN saves where
+    it would otherwise (Windows). Recovery then has no save it can tell is
+    of this game: a 0_MCP file is left from an earlier run, and the newest
+    game autosave it falls back to may be from another session as well. So
+    nothing is restarted, and the advice names no save. On Linux, recovery
+    uses the game's own per-turn autosaves in any mode, so this is False.
+    """
+    from civ_mcp.autosave import saves_work_on_this_platform
+
+    return fast_end_turn_enabled() and saves_work_on_this_platform()
+
+
+def _not_restarted() -> str:
+    """Why nothing was restarted: auto-recovery is off, or (when it is on)
+    fast end-turn mode left no save of this turn to reload."""
+    return _NO_TURN_SAVE if auto_recover_enabled() else _NOT_RESTARTED
+
+
+def _recovery_save(turn: Any) -> str | None:
+    """The save connection-loss recovery loads: the autosave for ``turn``, or
+    the latest one when the turn is unknown. None if it cannot be worked out."""
     try:
         from civ_mcp.autosave import get_autosave_for_turn, get_latest_autosave
 
-        save = get_autosave_for_turn(int(turn)) if turn else get_latest_autosave()
+        return get_autosave_for_turn(int(turn)) if turn else get_latest_autosave()
     except Exception:
         log.debug("Could not work out a recovery save", exc_info=True)
-    restart = (
-        f'restart_and_load("{save}") kills it, relaunches it and loads that save'
-        if save
-        else "restart_and_load() kills it, relaunches it and loads the most "
-        "recent autosave"
-    )
+        return None
+
+
+def _connection_lost_help(error: str, failures: int, turn: Any) -> str:
+    """What to do when the game stays unreachable and is not restarted."""
+    if _fast_mode_skips_recovery():
+        restart = _PICK_OWN_AUTOSAVE
+    elif save := _recovery_save(turn):
+        restart = (
+            f'restart_and_load("{save}") kills it, relaunches it and loads that save'
+        )
+    else:
+        restart = (
+            "restart_and_load() kills it, relaunches it and loads the most "
+            "recent autosave"
+        )
     return (
         f"{error}\n\n"
         f"The game has not answered {failures} tool calls in a row. "
-        f"{_NOT_RESTARTED}\n"
+        f"{_not_restarted()}\n"
         "To reconnect: check that Civilization VI is running with "
         "EnableTuner=1 and that a game is loaded (not the main menu), then "
         "call any tool again — the connection is retried on every call.\n"
@@ -533,22 +573,27 @@ def _connection_lost_help(error: str, failures: int, turn: Any) -> str:
 
 def _hang_help(hang_result: str, save_exists: bool) -> str:
     """Turn end_turn's internal ``HANG:{turn}:{save}|...`` marker into advice
-    for when auto-recovery is off."""
+    for when the game is not restarted."""
     marker = hang_result.split("|", 1)[0]
     _, turn, save = marker.split(":")
-    missing = (
-        ""
-        if save_exists
-        else " That save file was not found — call list_saves to pick another."
-    )
+    if _fast_mode_skips_recovery():
+        restart = f"If the game is frozen: {_PICK_OWN_AUTOSAVE}."
+    else:
+        missing = (
+            ""
+            if save_exists
+            else " That save file was not found — call list_saves to pick another."
+        )
+        restart = (
+            f'If the game is frozen: restart_and_load("{save}") kills it, '
+            "relaunches it and loads the autosave for this turn." + missing
+        )
     return (
         f"End turn requested, but the turn is still {turn} and nothing is "
         "blocking it: AI turn processing appears stuck. "
-        f"{_NOT_RESTARTED}\n"
+        f"{_not_restarted()}\n"
         "A long AI turn can look like this. Call end_turn again to keep "
-        "waiting, and check get_pending_diplomacy and dismiss_popup.\n"
-        f'If the game is frozen: restart_and_load("{save}") kills it, '
-        "relaunches it and loads the autosave for this turn." + missing
+        "waiting, and check get_pending_diplomacy and dismiss_popup.\n" + restart
     )
 
 
@@ -603,10 +648,12 @@ async def _logged(
         # Connection-loss recovery: after consecutive failures,
         # the game has likely crashed. With CIV_MCP_AUTO_RECOVER set,
         # auto-restart from autosave; otherwise say how to recover and
-        # leave the game process alone.
+        # leave the game process alone. Fast end-turn mode leaves no save
+        # known to be of this game, so there it also only says how
+        # (_fast_mode_skips_recovery).
         _logged._conn_errors = getattr(_logged, "_conn_errors", 0) + 1
         if _logged._conn_errors >= _CONN_ERROR_THRESHOLD:
-            if not auto_recover_enabled():
+            if not auto_recover_enabled() or _fast_mode_skips_recovery():
                 return _connection_lost_help(result, _logged._conn_errors, logger._turn)
             log.error(
                 "CONNECTION RECOVERY: %d consecutive connection failures "
@@ -2101,7 +2148,8 @@ async def end_turn(
     # stuck after ~39s of polling with no blockers found.
     # Recovery: restart_and_load the MCP autosave, reconnect, retry
     # up to _MAX_HANG_RETRIES times with escalating waits.
-    # Only with CIV_MCP_AUTO_RECOVER set; otherwise the game is left
+    # Only with CIV_MCP_AUTO_RECOVER set, and not in fast end-turn mode
+    # on Windows (_fast_mode_skips_recovery); otherwise the game is left
     # alone and the agent is told how to recover (hang_advice, applied
     # after the game-over recheck below, which keys on the HANG marker).
     # ---------------------------------------------------------------
@@ -2109,7 +2157,9 @@ async def end_turn(
     _HANG_EXTRA_WAIT = [0, 15, 30]  # extra seconds before retry per attempt
 
     hang_advice: str | None = None
-    if result.startswith("HANG:") and not auto_recover_enabled():
+    if result.startswith("HANG:") and (
+        not auto_recover_enabled() or _fast_mode_skips_recovery()
+    ):
         hang_advice = _hang_help(
             result, _hang_save_exists(result.split("|", 1)[0].split(":")[2])
         )
