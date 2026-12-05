@@ -4,6 +4,7 @@ import Link from "next/link";
 import { PageShell } from "@/components/page-shell";
 import { CivIcon } from "@/components/civ-icon";
 import { CIV6_COLORS } from "@/lib/civ-colors";
+import { TOOL_COUNT } from "@/lib/site-links";
 import {
   Github,
   Swords,
@@ -32,7 +33,7 @@ const DOMAINS = [
 ];
 
 const STATS = [
-  { value: "76", label: "tools" },
+  { value: String(TOOL_COUNT), label: "tools" },
   { value: "300+", label: "turns per game" },
   { value: "3,000+", label: "tool calls per game" },
   { value: "6", label: "victory conditions" },
@@ -47,7 +48,7 @@ const ARCHITECTURE = [
   },
   {
     step: "MCP Server",
-    detail: "76 tools + narration layer translating visuals to text",
+    detail: `${TOOL_COUNT} tools + narration layer translating visuals to text`,
     icon: Terminal,
     color: CIV6_COLORS.production,
   },
@@ -281,7 +282,7 @@ export default function AboutPage() {
               Open Source
             </h2>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
-              The environment, all 76 tools, the narration layer, and the agent
+              The environment, all {TOOL_COUNT} tools, the narration layer, and the agent
               playbook are MIT-licensed. Any model that supports MCP can play.
               Game archives with full turn-by-turn diaries, agent reflections,
               and tool call logs are browsable on this site.

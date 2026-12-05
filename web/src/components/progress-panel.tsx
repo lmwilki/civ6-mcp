@@ -263,7 +263,7 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
                       />
                       <span className="font-mono text-xs text-marble-700">
                         {cleanCivName(type)}{" "}
-                        <span className="font-extrabold text-marble-800">
+                        <span className="font-semibold text-marble-800">
                           {pts}
                         </span>
                       </span>

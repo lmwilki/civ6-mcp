@@ -164,7 +164,7 @@ export function AgentOverview({
           icon={<CivIcon icon={Coins} color={CIV6_COLORS.gold} />}
           value={a.gold_per_turn}
           prev={pa?.gold_per_turn}
-          label="GPT"
+          label="Gold/t"
           suffix="/t"
         />
         <YieldPill

@@ -34,7 +34,7 @@ export function LeaderboardTable({
   };
 
   const b = (val: number, bestVal: number) =>
-    val >= bestVal ? "font-extrabold text-marble-900" : "text-marble-600";
+    val >= bestVal ? "font-semibold text-marble-900" : "text-marble-600";
 
   function findPrev(pid: number): PlayerRow | undefined {
     if (!prevTurnData) return undefined;
