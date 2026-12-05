@@ -17,7 +17,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "mcp>=1.20,<2",
+    "mcp>=2.3,<3",
     "fastapi[standard]>=0.128",
     "anthropic>=0.84.0",
 ]
