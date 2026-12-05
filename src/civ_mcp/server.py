@@ -206,7 +206,7 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
         # Menu navigation already clicked CONTINUE GAME. Hunting for it again
         # would end in blind positional clicks on the live map, landing on
         # whatever window is in front. If the click was swallowed, the
-        # check below finds no GameCore and looks for the button then.
+        # check below finds no GameCore and looks for the button by OCR.
         log.info("Auto-boot: leader screen already dismissed by the loader")
         clicked = True
     else:
@@ -238,12 +238,14 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
         # Retry positional click every 10s in case the first click missed
         if attempt > 0 and attempt % 10 == 0:
             heartbeat.write("loading")  # keep heartbeat fresh during retry
-            if loader_clicked and attempt == 10:
-                # No game after the loader's click: it may have been swallowed.
-                # Look for the button; if OCR misses it, positional clicks
-                # follow on later attempts.
+            if loader_clicked:
+                # No game yet after the loader's click: it may have been
+                # swallowed. OCR found the button once, so look again. Never
+                # fall back to positional clicks here: a failed reconnect
+                # does not mean the leader screen is still up, and on a live
+                # map those clicks hit whatever is in front.
                 log.info("Auto-boot: no game yet after the loader's click")
-                clicked = await asyncio.to_thread(
+                await asyncio.to_thread(
                     lambda: game_launcher._click_text(
                         "CONTINUE", timeout=5, post_delay=1
                     ),

@@ -234,8 +234,9 @@ def test_auto_boot_skips_continue_the_loader_already_clicked(boot):
     assert boot["run"]() == []
 
 
-def test_a_swallowed_loader_click_falls_back_to_the_search(boot):
-    """No game 10s after the loader's click: look for CONTINUE, then fall
-    back to positional clicks if OCR misses it."""
-    boot["ready_after"] = 25
-    assert boot["run"]() == ["CONTINUE", "grid"]
+def test_a_swallowed_loader_click_is_retried_by_ocr_only(boot):
+    """No game after the loader's click: look for CONTINUE every 10s. A
+    failed reconnect is not evidence of the leader screen, so no positional
+    clicks, which on a live map would hit whatever is in front."""
+    boot["ready_after"] = 35
+    assert boot["run"]() == ["CONTINUE", "CONTINUE", "CONTINUE"]
