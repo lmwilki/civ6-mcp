@@ -1,0 +1,356 @@
+"""Round-trip timing of GameConnection, and the end_turn polling schedule.
+
+No game is involved: the connection reads from an asyncio.StreamReader that
+a fake writer feeds with the replies it scripts for each command.
+"""
+
+import asyncio
+import struct
+
+import pytest
+
+from civ_mcp import lua as lq
+from civ_mcp import tuner_client
+from civ_mcp.connection import SETTLE_SECONDS, GameConnection, LuaError, _needs_settle
+from civ_mcp.end_turn import (
+    PHASE1_POLL_SECONDS,
+    PHASE1_POLLS,
+    PHASE2_WAITS,
+    _phase2_steps,
+)
+from civ_mcp.lua._helpers import SENTINEL
+
+# Windows' monotonic clock ticks every ~15.6 ms, and asyncio may fire a timer
+# up to one tick early.
+TICK = 0.03
+
+READ = f'print(Game.GetCurrentGameTurn()); print("{SENTINEL}")'
+MOVE = (
+    f'UnitManager.RequestOperation(unit, op, params); print("OK"); print("{SENTINEL}")'
+)
+
+
+def frame(payload: str, tag: int = tuner_client.TAG_COMMAND) -> bytes:
+    data = payload.encode("utf-8") + b"\x00"
+    return struct.pack(tuner_client.HEADER_FMT, len(data), tag) + data
+
+
+def out(value: str) -> bytes:
+    """A print() line as the game sends it."""
+    return frame(f"O\x00InGame: {value}")
+
+
+def reply(*lines: str) -> list[tuple[float, bytes]]:
+    """Immediate reply: the lines, the sentinel and the trailing empty ack."""
+    return [(0, out(line)) for line in lines] + [(0, out(SENTINEL)), (0, frame(""))]
+
+
+class FakeGame:
+    """The writer half: answers each CMD by feeding the connection's reader.
+
+    ``script(lua)`` returns [(delay, frame bytes), ...]. Frames with no delay
+    are buffered before the command's reply is read.
+    """
+
+    def __init__(self, script):
+        self.reader = asyncio.StreamReader()
+        self.script = script
+        self.sent: list[tuple[float, str]] = []  # (loop time, lua)
+
+    def write(self, data: bytes) -> None:
+        loop = asyncio.get_running_loop()
+        length, _tag = struct.unpack_from(tuner_client.HEADER_FMT, data)
+        body = data[tuner_client.HEADER_SIZE : tuner_client.HEADER_SIZE + length]
+        _, _state, lua = body.rstrip(b"\x00").decode("utf-8").split(":", 2)
+        self.sent.append((loop.time(), lua))
+        for delay, chunk in self.script(lua):
+            if delay > 0:
+                loop.call_later(delay, self.reader.feed_data, chunk)
+            else:
+                self.reader.feed_data(chunk)
+
+    async def drain(self) -> None:
+        pass
+
+    def is_closing(self) -> bool:
+        return False
+
+
+def make_conn(script=lambda lua: reply("42")) -> tuple[GameConnection, FakeGame]:
+    game = FakeGame(script)
+    conn = GameConnection()
+    conn._reader = game.reader
+    conn._writer = game
+    conn.gamecore_index = 1
+    conn.ingame_index = 2
+    return conn, game
+
+
+def now() -> float:
+    return asyncio.get_running_loop().time()
+
+
+# ---------------------------------------------------------------------------
+# Which Lua opens a settle window
+# ---------------------------------------------------------------------------
+
+
+class TestNeedsSettle:
+    @pytest.mark.parametrize(
+        "lua",
+        [
+            MOVE,
+            "UI.RequestPlayerOperation(me, PlayerOperations.RESEARCH, t)",
+            "CityManager.RequestOperation(city, op, params)",
+            "DiplomacyManager.AddResponse(sid, me, 'POSITIVE')",
+            "Network.SaveGame(gf)",
+            "pPlayer:GetTechs():SetResearchingTech(idx)",
+            "ContextPtr:LookUpControl('/InGame/X'):SetHide(true)",
+            "local ok = pcall(Close); if not ok then pcall(OnClose) end",
+            "LuaEvents.ExclusivePopupManager_Close()",
+            "NotificationManager.Dismiss(me, nID)",
+            "UI.SetInterfaceMode(InterfaceModeTypes.SELECTION)",
+            lq.build_end_turn(),
+            lq.build_sleep_unit(3),
+        ],
+    )
+    def test_state_changes(self, lua):
+        assert _needs_settle(lua)
+
+    @pytest.mark.parametrize(
+        "lua",
+        [
+            READ,
+            "local c = ContextPtr:LookUpControl('/InGame/X') "
+            f"if c and not c:IsHidden() then print('Y') end print('{SENTINEL}')",
+            "print(p:GetDiplomacy():GetCloseness(other))",  # 'Close' inside a word
+            lq.build_units_query(),
+            lq.build_cities_query(),
+            lq.build_overview_query(),
+            lq.build_tech_civics_query(),
+            lq.build_notifications_query(),
+            lq.build_threat_scan_query(),
+        ],
+    )
+    def test_reads(self, lua):
+        assert not _needs_settle(lua)
+
+    def test_code_after_the_sentinel(self):
+        assert _needs_settle(f'print("{SENTINEL}") print("late")')
+        assert _needs_settle(f'print("{SENTINEL}"); foo()')
+
+    def test_harmless_tail(self):
+        assert not _needs_settle(f'if x then print("{SENTINEL}") end\n')
+        assert not _needs_settle(f'print("{SENTINEL}"); return -- done')
+
+
+# ---------------------------------------------------------------------------
+# tuner_client reads
+# ---------------------------------------------------------------------------
+
+
+class TestTunerReads:
+    def test_drain_buffered_takes_only_complete_messages(self):
+        async def go():
+            reader = asyncio.StreamReader()
+            third = out("c")
+            reader.feed_data(out("a") + out("b") + third[:5])
+            drained = await tuner_client.drain_buffered(reader)
+            reader.feed_data(third[5:])
+            rest = await tuner_client.recv_message(reader)
+            return [m.payload for m in drained], rest.payload
+
+        drained, rest = asyncio.run(go())
+        assert drained == ["O\x00InGame: a", "O\x00InGame: b"]
+        assert rest == "O\x00InGame: c"
+
+    def test_drain_buffered_does_not_wait(self):
+        async def go():
+            reader = asyncio.StreamReader()
+            start = now()
+            assert await tuner_client.drain_buffered(reader) == []
+            return now() - start
+
+        assert asyncio.run(go()) < 0.05
+
+    def test_short_timeout_does_not_split_a_message(self):
+        """A header that arrives in time is read together with its body."""
+
+        async def go():
+            reader = asyncio.StreamReader()
+            msg = out("whole")
+            reader.feed_data(msg[: tuner_client.HEADER_SIZE])
+            asyncio.get_running_loop().call_later(
+                0.1, reader.feed_data, msg[tuner_client.HEADER_SIZE :] + out("next")
+            )
+            first = await tuner_client.recv_message_timeout(reader, timeout=0.02)
+            second = await tuner_client.recv_message_timeout(reader, timeout=0.5)
+            return first.payload, second.payload
+
+        assert asyncio.run(go()) == ("O\x00InGame: whole", "O\x00InGame: next")
+
+    def test_timeout_without_data(self):
+        async def go():
+            reader = asyncio.StreamReader()
+            return await tuner_client.recv_message_timeout(reader, timeout=0.05)
+
+        assert asyncio.run(go()) is None
+
+
+# ---------------------------------------------------------------------------
+# GameConnection round trips
+# ---------------------------------------------------------------------------
+
+
+class TestRoundTrips:
+    def test_reads_do_not_wait(self):
+        """Each round trip used to spend >= 0.3 s in drain timeouts."""
+
+        async def go():
+            conn, _game = make_conn()
+            start = now()
+            for _ in range(5):
+                assert await conn.execute_read(READ) == ["42"]
+            return now() - start
+
+        assert asyncio.run(go()) < 0.25
+
+    def test_late_ack_is_ignored(self):
+        """An ack that trails the sentinel lands in the next read and is skipped."""
+        replies = iter(
+            [
+                [(0, out("42")), (0, out(SENTINEL)), (0.02, frame(""))],
+                [(0.05, out("43")), (0.05, out(SENTINEL))],
+            ]
+        )
+
+        async def go():
+            conn, _game = make_conn(lambda lua: next(replies))
+            return await conn.execute_read(READ), await conn.execute_read(READ)
+
+        assert asyncio.run(go()) == (["42"], ["43"])
+
+    def test_state_change_delays_the_next_command(self):
+        async def go():
+            conn, game = make_conn(lambda lua: reply("OK"))
+            assert await conn.execute_write(MOVE) == ["OK"]
+            done = conn._last_done
+            await conn.execute_read(READ)
+            await conn.execute_read(READ)
+            return game.sent[1][0] - done, game.sent[2][0] - game.sent[1][0]
+
+        after_move, after_read = asyncio.run(go())
+        assert after_move >= SETTLE_SECONDS - TICK
+        assert after_read < 0.1
+
+    def test_settle_override(self):
+        async def go():
+            conn, game = make_conn(lambda lua: reply("OK"))
+            await conn.execute_write(MOVE, settle=False)
+            await conn.execute_read(READ, settle=True)
+            done = conn._last_done
+            await conn.execute_read(READ)
+            return game.sent[1][0] - game.sent[0][0], game.sent[2][0] - done
+
+        after_unsettled_write, after_settled_read = asyncio.run(go())
+        assert after_unsettled_write < 0.1
+        assert after_settled_read >= SETTLE_SECONDS - TICK
+
+    def test_require_settle_after_the_fact(self):
+        """dismiss_popup runs its checks unsettled and settles if it closed something."""
+
+        async def go():
+            conn, game = make_conn(lambda lua: reply("DISMISSED|X"))
+            await conn.execute_write("print('x')", settle=False)
+            conn.require_settle()
+            done = conn._last_done
+            await conn.execute_read(READ)
+            return game.sent[1][0] - done
+
+        assert asyncio.run(go()) >= SETTLE_SECONDS - TICK
+
+    def test_settle_extra_keeps_the_old_total(self):
+        """settle(x) = x on top of the window, and the next send adds nothing."""
+
+        async def go():
+            conn, game = make_conn(lambda lua: reply("OK"))
+            await conn.execute_write(MOVE)
+            done = conn._last_done
+            await conn.settle(0.2)
+            waited = now() - done
+            await conn.execute_read(READ)
+            return waited, game.sent[1][0] - done
+
+        waited, sent_after = asyncio.run(go())
+        assert waited >= SETTLE_SECONDS + 0.2 - TICK
+        assert sent_after < SETTLE_SECONDS + 0.2 + 0.1
+
+    def test_output_after_the_sentinel_is_drained(self):
+        def script(lua):
+            if "late" in lua:
+                return [(0, out(SENTINEL)), (0.1, out("late"))]
+            return reply("fresh")
+
+        async def go():
+            conn, _game = make_conn(script)
+            assert await conn.execute_write(f'print("{SENTINEL}") print("late")') == []
+            return await conn.execute_read(READ)
+
+        assert asyncio.run(go()) == ["fresh"]
+
+    def test_timeout_drains_late_output(self):
+        def script(lua):
+            if "slow" in lua:
+                return [(0.3, out("slow")), (0.3, out(SENTINEL))]
+            return reply("fresh")
+
+        async def go():
+            conn, _game = make_conn(script)
+            lines = await conn.execute_write(
+                f'print("slow"); print("{SENTINEL}")', timeout=0.2
+            )
+            resync = conn._resync
+            return lines, resync, await conn.execute_read(READ)
+
+        assert asyncio.run(go()) == ([], True, ["fresh"])
+
+    def test_lua_error_resyncs_before_the_next_command(self):
+        def script(lua):
+            if "boom" in lua:
+                return [(0, frame("ERR:Runtime Error: boom")), (0.05, out("stale"))]
+            return reply("fresh")
+
+        async def go():
+            conn, _game = make_conn(script)
+            with pytest.raises(LuaError):
+                await conn.execute_write(f'boom(); print("{SENTINEL}")')
+            assert conn._resync
+            return await conn.execute_read(READ), conn._resync
+
+        assert asyncio.run(go()) == (["fresh"], False)
+
+
+# ---------------------------------------------------------------------------
+# end_turn polling
+# ---------------------------------------------------------------------------
+
+# The Phase 2 waits before this change; the InGame checks run after each one.
+OLD_PHASE2_WAITS = (
+    [2.0, 2.0, 3.0, 3.0, 5.0, 5.0] + [10.0] * 6 + [15.0] * 4 + [20.0] * 4 + [30.0] * 11
+)
+
+
+class TestEndTurnPolling:
+    def test_phase1_covers_the_same_four_seconds(self):
+        assert PHASE1_POLLS * PHASE1_POLL_SECONDS == pytest.approx(4.0)
+
+    def test_phase2_ingame_checks_keep_their_schedule(self):
+        assert list(PHASE2_WAITS) == OLD_PHASE2_WAITS
+        assert sum(PHASE2_WAITS) == pytest.approx(550.0)
+
+    @pytest.mark.parametrize("wait", sorted(set(OLD_PHASE2_WAITS)))
+    def test_phase2_steps(self, wait):
+        steps = _phase2_steps(wait)
+        assert sum(steps) == pytest.approx(wait)
+        assert 1 <= len(steps) <= 5
+        assert min(steps) >= 1.0  # the GameCore turn query at most once a second

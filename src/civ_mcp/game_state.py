@@ -345,8 +345,9 @@ class GameState:
             est_dmg = est.est_damage_to_defender if est else None
             local_id = self._local_player_id
 
-            # Brief delay then check if target still exists on the tile
-            await asyncio.sleep(0.3 if not is_melee else 0.5)
+            # Brief delay (on top of the post-action settle) then check if
+            # target still exists on the tile
+            await self.conn.settle(0.3 if not is_melee else 0.5)
             followup: list[str] = []
             try:
                 followup = await self.conn.execute_write(
@@ -403,7 +404,7 @@ class GameState:
         result = _action_result(lines)
         if result.startswith("CITY_RANGE_ATTACK"):
             pre_hp = _extract_pre_hp(result)
-            await asyncio.sleep(0.3)
+            await self.conn.settle(0.3)
             followup: list[str] = []
             try:
                 followup = await self.conn.execute_write(
@@ -782,7 +783,7 @@ class GameState:
         # Phase 2: Give engine ~9 frames (0.3s at 30fps) to process the
         # response and transition/close the session, then check state in
         # a separate TCP round-trip (same-frame checks see stale state).
-        await asyncio.sleep(0.3)
+        await self.conn.settle(0.3)
         check_lines = await self.conn.execute_write(
             lq.build_check_diplomacy_session_state(other_player_id)
         )
@@ -855,14 +856,14 @@ class GameState:
         1. CloseSession — view transitions to OVERVIEW_MODE
         2. NaturalWonderPopup trick — forces Close() from OVERVIEW_MODE
         """
-        await asyncio.sleep(8)
+        await self.conn.settle(8)
         try:
             # Phase 1: close session → view goes to OVERVIEW_MODE
             lua1 = lq.build_war_close_session(other_player_id)
             await self.conn.execute_write(lua1)
 
             # Let engine process OnDiplomacySessionClosed
-            await asyncio.sleep(1)
+            await self.conn.settle(1)
 
             # Phase 2: force-dismiss the OVERVIEW_MODE view
             lua2 = lq.build_war_dismiss_view()
@@ -902,7 +903,7 @@ class GameState:
         # After CloseSession, the game transitions DiplomacyActionView to
         # OVERVIEW_MODE (intel screen). Need a brief delay for the C++ UI
         # state machine to settle, then dismiss it in a separate call.
-        await asyncio.sleep(0.3)
+        await self.conn.settle(0.3)
         try:
             await self.conn.execute_write(
                 'pcall(function() ContextPtr:LookUpControl("/InGame/DiplomacyActionView"):SetHide(true) end) '
@@ -1124,7 +1125,7 @@ class GameState:
         result = _action_result(lines)
         if result.startswith("OK:ENVOY_SENT"):
             # Verify token actually decremented (async race condition workaround)
-            await asyncio.sleep(0.1)
+            await self.conn.settle(0.1)
             try:
                 verify_lines = await self.conn.execute_write(
                     f"local me = Game.GetLocalPlayer(); "

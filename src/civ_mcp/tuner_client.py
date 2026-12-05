@@ -27,6 +27,9 @@ TAG_HELP = 1
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 4318
 
+# Upper bound on the wait for a message body once its header has arrived.
+BODY_TIMEOUT_SECONDS = 5.0
+
 
 @dataclass
 class Message:
@@ -42,24 +45,44 @@ async def send_message(writer: asyncio.StreamWriter, tag: int, payload: str) -> 
     await writer.drain()
 
 
-async def recv_message(reader: asyncio.StreamReader) -> Message:
-    """Read a single framed message from the game."""
-    header = await reader.readexactly(HEADER_SIZE)
-    length, tag = struct.unpack(HEADER_FMT, header)
-    data = await reader.readexactly(length)
+def _decode(tag: int, data: bytes) -> Message:
     # Strip trailing null bytes and decode
     payload = data.rstrip(b"\x00").decode("utf-8", errors="replace")
     return Message(tag=tag, payload=payload)
 
 
+async def recv_message(reader: asyncio.StreamReader) -> Message:
+    """Read a single framed message from the game."""
+    header = await reader.readexactly(HEADER_SIZE)
+    length, tag = struct.unpack(HEADER_FMT, header)
+    data = await reader.readexactly(length)
+    return _decode(tag, data)
+
+
 async def recv_message_timeout(
     reader: asyncio.StreamReader, timeout: float = 2.0
 ) -> Message | None:
-    """Read a message with a timeout. Returns None on timeout."""
+    """Read a message with a timeout. Returns None on timeout.
+
+    The timeout applies to the wait for the message to start (its header).
+    Once the header is in, the body is read with at least
+    BODY_TIMEOUT_SECONDS, so a short timeout cannot leave the stream between
+    a header and its body (readexactly only consumes complete reads).
+    """
     try:
-        return await asyncio.wait_for(recv_message(reader), timeout=timeout)
+        header = await asyncio.wait_for(
+            reader.readexactly(HEADER_SIZE), timeout=timeout
+        )
     except asyncio.TimeoutError:
         return None
+    length, tag = struct.unpack(HEADER_FMT, header)
+    try:
+        data = await asyncio.wait_for(
+            reader.readexactly(length), timeout=max(timeout, BODY_TIMEOUT_SECONDS)
+        )
+    except asyncio.TimeoutError:
+        return None
+    return _decode(tag, data)
 
 
 async def drain_messages(
@@ -72,6 +95,46 @@ async def drain_messages(
         if msg is None:
             break
         messages.append(msg)
+    return messages
+
+
+async def drain_messages_until(
+    reader: asyncio.StreamReader, deadline: float
+) -> list[Message]:
+    """Read and return messages until the event loop clock reaches ``deadline``."""
+    loop = asyncio.get_running_loop()
+    messages = []
+    while (remaining := deadline - loop.time()) > 0:
+        msg = await recv_message_timeout(reader, timeout=remaining)
+        if msg is None:
+            break
+        messages.append(msg)
+    return messages
+
+
+def _complete_message_buffered(reader: asyncio.StreamReader) -> bool:
+    """True if the reader's buffer already holds at least one whole message."""
+    buf = reader._buffer  # CPython StreamReader internal (bytearray)
+    if len(buf) < HEADER_SIZE:
+        return False
+    length, _tag = struct.unpack_from(HEADER_FMT, buf)
+    return len(buf) >= HEADER_SIZE + length
+
+
+async def drain_buffered(reader: asyncio.StreamReader) -> list[Message]:
+    """Read and return the messages that have already arrived, without waiting.
+
+    Unlike drain_messages() this never waits for a timeout, so it costs
+    nothing when there is nothing to drain.
+    """
+    if not isinstance(getattr(reader, "_buffer", None), bytearray):
+        # Not CPython's StreamReader: fall back to a short timed drain.
+        return await drain_messages(reader, timeout=0.01)
+    # One loop pass so data the socket already holds reaches the buffer.
+    await asyncio.sleep(0)
+    messages = []
+    while _complete_message_buffered(reader):
+        messages.append(await recv_message(reader))
     return messages
 
 

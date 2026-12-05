@@ -3,7 +3,7 @@
 Two asyncio tasks that run alongside the agent and share the GameConnection:
 
 CameraController — hops the in-game camera to key locations as the agent acts.
-  Tools push (x, y) events; the controller replays them at 1-second intervals.
+  Tools push (x, y) events; the controller replays them every CAMERA_DWELL seconds.
   Pauses automatically when a diplomacy screen is active.
 
 PopupWatcher — polls for non-critical popups and auto-dismisses them after 1 second,
@@ -24,14 +24,25 @@ log = logging.getLogger(__name__)
 
 SENTINEL = "---END---"
 
+# The waits below include ~0.3 s per Lua round trip that every command used
+# to spend in fixed drain timeouts (removed from connection.py). They keep the
+# old effective cadence, so these tasks send InGame queries no more often
+# than before — they also run while AI turns are processing (see end_turn.py).
+
 # How long (seconds) the camera dwells at each location before the next hop.
-CAMERA_DWELL = 1.0
+# Was 1.0 s plus two round trips (~0.6 s).
+CAMERA_DWELL = 1.6
+
+# How often (seconds) the camera re-checks while a diplomacy screen is up.
+# Was 0.5 s plus one round trip.
+CAMERA_DIPLOMACY_RECHECK = 0.8
 
 # Maximum queued camera events — oldest dropped when full.
 CAMERA_QUEUE_MAX = 6
 
 # How often (seconds) the popup watcher polls for visible non-critical popups.
-POPUP_POLL_INTERVAL = 0.5
+# Was 0.5 s plus one round trip.
+POPUP_POLL_INTERVAL = 0.8
 
 # How long (seconds) a popup must be visible before it is auto-dismissed.
 POPUP_DISMISS_DELAY = 1.0
@@ -173,7 +184,7 @@ class CameraController:
                         break
                 except Exception:
                     break
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(CAMERA_DIPLOMACY_RECHECK)
             await self._look_at(event.x, event.y)
             await asyncio.sleep(CAMERA_DWELL)
 

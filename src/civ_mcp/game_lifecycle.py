@@ -12,6 +12,12 @@ from civ_mcp.settings import env_flag, prune_old_saves_enabled
 
 log = logging.getLogger(__name__)
 
+# Poll interval while waiting for the game's async save-list query. It was
+# 0.25 s plus ~0.3 s of fixed drain time per command (removed from
+# connection.py); 0.55 s keeps the old cadence and the ~11 s window of the
+# 20 polls, after which the callers fall back (filesystem list / menu load).
+_SAVE_QUERY_POLL_SECONDS = 0.55
+
 
 async def dismiss_popup(conn: GameConnection) -> str:
     """Dismiss any blocking popup or UI overlay in the game.
@@ -101,7 +107,9 @@ async def dismiss_popup(conn: GameConnection) -> str:
     pending_diplomacy = False
     try:
         lua = " ".join(checks) + f' print("{lq.SENTINEL}")'
-        lines = await conn.execute_write(lua)
+        # Every change this call can make prints DISMISSED|, so it only
+        # needs the post-write settle when something was dismissed.
+        lines = await conn.execute_write(lua, settle=False)
         for line in lines:
             if line.startswith("DISMISSED|"):
                 dismissed.append(line.split("|", 1)[1])
@@ -110,6 +118,8 @@ async def dismiss_popup(conn: GameConnection) -> str:
                     pending_deal = True
                 elif "DiplomacyActionView" in line:
                     pending_diplomacy = True
+        if dismissed:
+            conn.require_settle()
     except Exception as e:
         log.debug("Phase 1 dismiss failed: %s", e)
 
@@ -164,6 +174,11 @@ async def dismiss_popup(conn: GameConnection) -> str:
             # the popup stays hidden (max 20 to avoid infinite loops).
             for _drain in range(20):
                 try:
+                    # Close() only runs when DISMISSED is printed. Until
+                    # something has been dismissed, nothing can be pending in
+                    # the engine, so the checks skip the post-write settle;
+                    # after that they keep it (closing one popup can show the
+                    # next queued one a few frames later).
                     lines = await conn.execute_in_state(
                         state_idx,
                         "pcall(function() if m_kQueuedPopups then m_kQueuedPopups = {} end end); "
@@ -173,8 +188,10 @@ async def dismiss_popup(conn: GameConnection) -> str:
                         '  print("DISMISSED") '
                         "end; "
                         'print("---END---")',
+                        settle=None if dismissed else False,
                     )
                     if any("DISMISSED" in l for l in lines):
+                        conn.require_settle()
                         dismissed.append(name)
                     else:
                         break  # popup stayed hidden, queue drained
@@ -412,7 +429,7 @@ async def _list_saves_lua(conn: GameConnection) -> str | None:
         import asyncio
 
         for _ in range(20):
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(_SAVE_QUERY_POLL_SECONDS)
             check_lines = await conn.execute_write(
                 f"if ExposedMembers.MCPSaveQueryDone then "
                 f"  local fl = ExposedMembers.MCPSaveList; "
@@ -527,7 +544,7 @@ def _load_marker_alive(lines: list[str]) -> bool:
 
 
 async def _lua_load_left_session(
-    conn: GameConnection, polls: int = 12, interval: float = 0.5
+    conn: GameConnection, polls: int = 12, interval: float = 0.8
 ) -> bool:
     """After a load request, did the game leave the current session?
 
@@ -536,6 +553,9 @@ async def _lua_load_left_session(
     or a fresh Lua state all count as having left. This cannot tell a load in
     progress from a game that dropped to the main menu without loading: both
     simply have no InGame state.
+
+    ``interval`` was 0.5 s plus ~0.3 s of per-command drain time (since
+    removed); 0.8 s keeps the window at ~10 s.
     """
     import asyncio
 
@@ -599,7 +619,7 @@ async def _request_lua_load(conn: GameConnection, name: str) -> str | None:
         )
 
         for _ in range(20):
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(_SAVE_QUERY_POLL_SECONDS)
             check = await conn.execute_write(
                 f"if ExposedMembers.MCPLoadDone then "
                 f'  print("RESULT|" .. tostring(ExposedMembers.MCPLoadResult)) '
