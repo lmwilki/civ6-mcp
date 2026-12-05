@@ -1,6 +1,6 @@
 """MCP server for Civilization VI — lets LLM agents read game state and play.
 
-Uses FastMCP with the lifespan pattern to maintain a persistent TCP connection
+Uses MCPServer (MCP Python SDK 2) with the lifespan pattern to maintain a persistent TCP connection
 to the running game via FireTuner protocol.
 """
 
@@ -17,11 +17,13 @@ from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 
 import uvicorn
-from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.types import ToolAnnotations
 
 from civ_mcp import game_launcher, heartbeat
 from civ_mcp.game_over_watchdog import GameOverWatchdog
 from civ_mcp import narrate as nr
+from civ_mcp.version import VERSION
 from civ_mcp.connection import GameConnection, LuaError
 from civ_mcp.diary import (
     diary_path as _diary_path,
@@ -317,7 +319,7 @@ def _web_server(gs: GameState) -> uvicorn.Server | None:
 
 
 @asynccontextmanager
-async def lifespan(server: FastMCP) -> AsyncIterator[AppContext]:
+async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
     conn = GameConnection()
 
     # Telemetry emitter — routes events to local JSONL + optional cloud sink
@@ -390,11 +392,17 @@ async def lifespan(server: FastMCP) -> AsyncIterator[AppContext]:
         await conn.disconnect()
 
 
-mcp = FastMCP(
+mcp = MCPServer(
     "Civilization VI",
     instructions="Read game state and issue commands to a running Civ 6 game. Call get_game_overview first to orient yourself.",
+    version=VERSION,
     lifespan=lifespan,
 )
+
+# Tool hints for clients: queries only read game state; destructive tools
+# restart, load or kill the game.
+READ_ONLY = ToolAnnotations(read_only_hint=True)
+DESTRUCTIVE = ToolAnnotations(destructive_hint=True)
 
 
 def _get_game(ctx: Context) -> GameState:
@@ -610,7 +618,7 @@ async def _logged(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_game_overview(ctx: Context) -> str:
     """Get a high-level summary of the current game state.
 
@@ -677,7 +685,7 @@ async def get_game_overview(ctx: Context) -> str:
     return await _logged(ctx, "get_game_overview", {}, _run)
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_units(ctx: Context) -> str:
     """List all your units with position, type, movement, and health.
 
@@ -704,7 +712,7 @@ async def get_units(ctx: Context) -> str:
     return await _logged(ctx, "get_units", {}, _run, tiles=unit_tiles)
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_spies(ctx: Context) -> str:
     """List all your spy units with position, rank, city, and available missions.
 
@@ -773,7 +781,7 @@ async def spy_action(
     return result
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_cities(ctx: Context) -> str:
     """List all your cities with yields, population, production, growth, and loyalty.
 
@@ -789,7 +797,7 @@ async def get_cities(ctx: Context) -> str:
     return await _logged(ctx, "get_cities", {}, _run)
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_city_production(ctx: Context, city_id: int) -> str:
     """List what a city can produce right now.
 
@@ -808,7 +816,7 @@ async def get_city_production(ctx: Context, city_id: int) -> str:
     return await _logged(ctx, "get_city_production", {"city_id": city_id}, _run)
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_map_area(
     ctx: Context, center_x: int, center_y: int, radius: int = 2
 ) -> str:
@@ -839,7 +847,7 @@ async def get_map_area(
     return result
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_settle_advisor(ctx: Context, unit_id: int) -> str:
     """List best settle locations near a settler unit.
 
@@ -859,7 +867,7 @@ async def get_settle_advisor(ctx: Context, unit_id: int) -> str:
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_pathing_estimate(
     ctx: Context, unit_id: int, target_x: int, target_y: int
 ) -> str:
@@ -887,7 +895,7 @@ async def get_pathing_estimate(
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_global_settle_advisor(ctx: Context) -> str:
     """Find the best settle locations across the entire revealed map.
 
@@ -906,7 +914,7 @@ async def get_global_settle_advisor(ctx: Context) -> str:
     return await _logged(ctx, "get_global_settle_advisor", {}, _run)
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_builder_tasks(ctx: Context) -> str:
     """Get a prioritized task board for all your builders.
 
@@ -930,7 +938,7 @@ async def get_builder_tasks(ctx: Context) -> str:
     return await _logged(ctx, "get_builder_tasks", {}, _run)
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_empire_resources(ctx: Context) -> str:
     """Get a summary of all resources in and near your empire.
 
@@ -946,7 +954,7 @@ async def get_empire_resources(ctx: Context) -> str:
     return await _logged(ctx, "get_empire_resources", {}, _run)
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_strategic_map(ctx: Context) -> str:
     """Get fog-of-war boundaries and unclaimed resources across the map.
 
@@ -963,7 +971,7 @@ async def get_strategic_map(ctx: Context) -> str:
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_diplomacy(ctx: Context) -> str:
     """Get diplomatic status with all known civilizations.
 
@@ -981,7 +989,7 @@ async def get_diplomacy(ctx: Context) -> str:
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_tech_civics(ctx: Context) -> str:
     """Get technology and civic research status.
 
@@ -997,7 +1005,7 @@ async def get_tech_civics(ctx: Context) -> str:
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_pending_trades(ctx: Context) -> str:
     """Check for pending trade deal offers from other civilizations.
 
@@ -1013,7 +1021,7 @@ async def get_pending_trades(ctx: Context) -> str:
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_policies(ctx: Context) -> str:
     """Get current government, policy slots, and available policies.
 
@@ -1027,7 +1035,7 @@ async def get_policies(ctx: Context) -> str:
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_notifications(ctx: Context) -> str:
     """Get all active game notifications.
 
@@ -1045,7 +1053,7 @@ async def get_notifications(ctx: Context) -> str:
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_pending_diplomacy(ctx: Context) -> str:
     """Check for pending diplomacy encounters (e.g. first meeting with a civ).
 
@@ -1067,7 +1075,7 @@ async def get_pending_diplomacy(ctx: Context) -> str:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_governors(ctx: Context) -> str:
     """Get governor status, appointed governors, and available types.
 
@@ -1141,7 +1149,7 @@ async def promote_governor(
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_unit_promotions(ctx: Context, unit_id: int) -> str:
     """List available promotions for a unit.
 
@@ -1179,7 +1187,7 @@ async def promote_unit(ctx: Context, unit_id: int, promotion_type: str) -> str:
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_city_states(ctx: Context) -> str:
     """List known city-states with envoy counts and types.
 
@@ -1211,7 +1219,7 @@ async def send_envoy(ctx: Context, player_id: int) -> str:
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_pantheon_beliefs(ctx: Context) -> str:
     """Get pantheon status and available beliefs for selection.
 
@@ -1342,7 +1350,7 @@ async def choose_dedication(ctx: Context, dedication_index: int) -> str:
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_trade_options(ctx: Context, other_player_id: int) -> str:
     """See what both sides can trade — like opening the trade screen.
 
@@ -1875,7 +1883,7 @@ async def set_research(ctx: Context, tech_or_civic: str, category: str = "tech")
     )
 
 
-@mcp.tool(annotations={"destructiveHint": True})
+@mcp.tool(annotations=DESTRUCTIVE)
 async def end_turn(
     ctx: Context,
     tactical: str = "",
@@ -1988,7 +1996,7 @@ async def end_turn(
             agent_client = ""
             agent_client_ver = ""
             try:
-                ci = ctx.session.client_params.clientInfo
+                ci = ctx.session.client_params.client_info
                 agent_client = ci.name or ""
                 agent_client_ver = ci.version or ""
             except Exception:
@@ -2328,7 +2336,7 @@ async def end_turn(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_diary(
     ctx: Context,
     last_n: int = 5,
@@ -2392,7 +2400,7 @@ async def get_diary(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_trade_routes(ctx: Context) -> str:
     """Get trade route capacity, active routes, and trader status.
 
@@ -2408,7 +2416,7 @@ async def get_trade_routes(ctx: Context) -> str:
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_trade_destinations(ctx: Context, unit_id: int) -> str:
     """List valid trade route destinations for a trader unit.
 
@@ -2433,7 +2441,7 @@ async def get_trade_destinations(ctx: Context, unit_id: int) -> str:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_district_advisor(ctx: Context, city_id: int, district_type: str) -> str:
     """Show best tiles to place a district with adjacency bonuses.
 
@@ -2465,7 +2473,7 @@ async def get_district_advisor(ctx: Context, city_id: int, district_type: str) -
     )
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_wonder_advisor(ctx: Context, city_id: int, wonder_name: str) -> str:
     """Show best tiles to place a wonder with displacement cost analysis.
 
@@ -2505,7 +2513,7 @@ async def get_wonder_advisor(ctx: Context, city_id: int, wonder_name: str) -> st
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_purchasable_tiles(ctx: Context, city_id: int) -> str:
     """List tiles a city can purchase with gold.
 
@@ -2575,7 +2583,7 @@ async def change_government(ctx: Context, government_type: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_great_people(ctx: Context) -> str:
     """See available Great People and recruitment progress.
 
@@ -2678,7 +2686,7 @@ async def reject_great_person(ctx: Context, individual_id: int) -> str:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_world_congress(ctx: Context) -> str:
     """Get World Congress status, active resolutions, and voting options.
 
@@ -2731,7 +2739,7 @@ async def queue_wc_votes(ctx: Context, votes: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_victory_progress(ctx: Context) -> str:
     """Get victory condition progress for all civilizations.
 
@@ -2754,7 +2762,7 @@ async def get_victory_progress(ctx: Context) -> str:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def get_religion_spread(ctx: Context) -> str:
     """Get per-city religion breakdown across all visible cities.
 
@@ -2812,7 +2820,7 @@ async def dismiss_popup(ctx: Context) -> str:
     return await _logged(ctx, "dismiss_popup", {}, gs.dismiss_popup)
 
 
-@mcp.tool(annotations={"destructiveHint": True})
+@mcp.tool(annotations=DESTRUCTIVE)
 async def run_lua(ctx: Context, code: str, context: str = "gamecore") -> str:
     """Run arbitrary Lua code in the game. Advanced escape hatch — prefer built-in tools.
 
@@ -2840,7 +2848,7 @@ async def run_lua(ctx: Context, code: str, context: str = "gamecore") -> str:
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool(annotations={"readOnlyHint": True})
+@mcp.tool(annotations=READ_ONLY)
 async def list_saves(ctx: Context) -> str:
     """List available save files (normal, autosave).
 
@@ -2851,7 +2859,7 @@ async def list_saves(ctx: Context) -> str:
     return await _logged(ctx, "list_saves", {}, gs.list_saves)
 
 
-@mcp.tool(annotations={"destructiveHint": True})
+@mcp.tool(annotations=DESTRUCTIVE)
 async def load_save(ctx: Context, save_index: int) -> str:
     """Load a save file by index from the most recent list_saves() result.
 
@@ -2867,7 +2875,7 @@ async def load_save(ctx: Context, save_index: int) -> str:
     )
 
 
-@mcp.tool(annotations={"destructiveHint": True})
+@mcp.tool(annotations=DESTRUCTIVE)
 async def load_game_save(ctx: Context, save_name: str) -> str:
     """Load a save file by name. No need to call list_saves first.
 
@@ -2897,7 +2905,7 @@ async def load_game_save(ctx: Context, save_name: str) -> str:
 # process itself. Hardcoded to Civ 6 only (no arbitrary system commands).
 
 
-@mcp.tool(annotations={"destructiveHint": True})
+@mcp.tool(annotations=DESTRUCTIVE)
 async def kill_game(ctx: Context) -> str:
     """Kill the Civ 6 game process and wait for Steam to deregister.
 
@@ -2907,7 +2915,7 @@ async def kill_game(ctx: Context) -> str:
     return await game_launcher.kill_game()
 
 
-@mcp.tool(annotations={"destructiveHint": True})
+@mcp.tool(annotations=DESTRUCTIVE)
 async def launch_game(ctx: Context) -> str:
     """Launch Civ 6 via Steam.
 
@@ -2921,7 +2929,7 @@ async def launch_game(ctx: Context) -> str:
     return await game_launcher.launch_game()
 
 
-@mcp.tool(annotations={"destructiveHint": True})
+@mcp.tool(annotations=DESTRUCTIVE)
 async def load_save_from_menu(ctx: Context, save_name: str | None = None) -> str:
     """Navigate the main menu to load a save via OCR-guided clicking.
 
@@ -2939,7 +2947,7 @@ async def load_save_from_menu(ctx: Context, save_name: str | None = None) -> str
     return await game_launcher.load_save_from_menu(save_name)
 
 
-@mcp.tool(annotations={"destructiveHint": True})
+@mcp.tool(annotations=DESTRUCTIVE)
 async def restart_and_load(ctx: Context, save_name: str | None = None) -> str:
     """Full game recovery: kill, relaunch, and load a save.
 
