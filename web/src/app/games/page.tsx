@@ -13,6 +13,7 @@ import { useDiaryList } from "@/lib/use-diary";
 import { slugFromFilename } from "@/lib/diary-types";
 import { getCivColors } from "@/lib/civ-colors";
 import { CivSymbol } from "@/components/civ-icon";
+import { leaderDisplayName } from "@/lib/civ-registry";
 import { getModelMeta, formatModelName } from "@/lib/model-registry";
 import { LeaderPortrait } from "@/components/leader-portrait";
 import {
@@ -126,7 +127,7 @@ function DropdownFilter({
                 placeholder="Search..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="w-full bg-transparent text-xs text-marble-700 placeholder-marble-400 outline-none"
+                className="w-full bg-transparent text-xs text-marble-700 placeholder-marble-600 outline-none"
                 aria-label={`Search ${label} options`}
                 autoFocus
               />
@@ -142,7 +143,7 @@ function DropdownFilter({
                 onClick={() => onToggle(opt)}
               >
                 <span
-                  className={`inline-flex h-3 w-3 shrink-0 items-center justify-center rounded-sm border text-[9px] ${
+                  className={`inline-flex h-3 w-3 shrink-0 items-center justify-center rounded-sm border text-xs ${
                     selected.has(opt)
                       ? "border-gold-dark bg-gold-dark/20 text-gold-dark"
                       : "border-marble-400"
@@ -154,7 +155,7 @@ function DropdownFilter({
               </button>
             ))}
             {filtered.length === 0 && (
-              <p className="px-2 py-1.5 text-xs text-marble-400">
+              <p className="px-2 py-1.5 text-xs text-marble-600">
                 No matches
               </p>
             )}
@@ -235,22 +236,22 @@ function GamesPageInner() {
 
   return (
     <PageShell active="games">
-      <main className="flex-1 px-3 py-6 sm:px-6 sm:py-10">
-        <div className="mx-auto max-w-5xl">
-          <h1 className="font-display text-3xl font-bold tracking-[0.08em] uppercase text-marble-800">
+      <main className="flex-1 py-6 sm:py-10">
+        <div className="mx-auto max-w-5xl px-4 sm:px-6">
+          <h1 className="page-title">
             Games
           </h1>
-          <p className="mt-1 text-base text-marble-500">
+          <p className="mt-1 text-base text-marble-600">
             Turn-by-turn diaries, agent reflections, and strategic maps.
           </p>
 
           {games.length === 0 ? (
             <div className="mt-16 flex flex-col items-center justify-center gap-3">
               <Globe className="h-8 w-8 text-marble-300" />
-              <p className="font-display text-sm tracking-[0.08em] uppercase text-marble-500">
+              <p className="panel-head">
                 No civilizations have risen yet
               </p>
-              <p className="text-sm text-marble-400">
+              <p className="text-sm text-marble-600">
                 Games will appear here once an agent begins its first turn.
               </p>
             </div>
@@ -260,7 +261,7 @@ function GamesPageInner() {
               <div className="mt-5 flex flex-wrap items-center gap-2">
                 {/* Admissible toggle */}
                 <ToggleChip
-                  label="Admissible"
+                  label="Ranked"
                   active={admissibleOnly}
                   onClick={toggleAdmissible}
                 />
@@ -403,7 +404,7 @@ function GamesPageInner() {
 
                 {active && (
                   <button
-                    className="inline-flex items-center gap-0.5 text-xs font-medium text-marble-500 transition-colors hover:text-marble-700"
+                    className="inline-flex items-center gap-0.5 text-xs font-medium text-marble-600 transition-colors hover:text-marble-700"
                     onClick={clearFilters}
                   >
                     <X className="h-2.5 w-2.5" />
@@ -413,7 +414,7 @@ function GamesPageInner() {
 
                 {/* Sort selector — pushed right */}
                 <div className="ml-auto flex items-center gap-1.5">
-                  <span className="text-xs font-bold uppercase tracking-[0.08em] text-marble-400">
+                  <span className="text-xs font-semibold text-marble-600">
                     Sort
                   </span>
                   {SORT_OPTIONS.map((opt) => (
@@ -424,7 +425,7 @@ function GamesPageInner() {
                     >
                       {opt.label}
                       {sortKey === opt.key && (
-                        <span className="text-[9px]">
+                        <span className="text-xs">
                           {sortDir === "desc" ? "▼" : "▲"}
                         </span>
                       )}
@@ -436,12 +437,12 @@ function GamesPageInner() {
               {/* Table */}
               {sorted.length === 0 ? (
                 <div className="mt-8 flex flex-col items-center justify-center gap-2">
-                  <p className="font-display text-sm tracking-[0.08em] uppercase text-marble-500">
+                  <p className="panel-head">
                     No games match these filters
                   </p>
                   <button
                     onClick={clearFilters}
-                    className="text-xs text-marble-500 underline transition-colors hover:text-marble-700"
+                    className="text-xs text-marble-600 underline transition-colors hover:text-marble-700"
                   >
                     Clear filters
                   </button>
@@ -451,7 +452,7 @@ function GamesPageInner() {
                 <div className="mt-3 overflow-x-auto rounded-sm border border-marble-300/50">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="border-b border-marble-300/50 bg-marble-100 text-left text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+                      <tr className="border-b border-marble-300/50 bg-marble-100 text-left text-xs font-semibold text-marble-600">
                         <th className="px-3 py-2.5">Game</th>
                         <th className="hidden px-3 py-2.5 sm:table-cell">
                           Model
@@ -519,33 +520,33 @@ function GamesPageInner() {
                                     <CivSymbol civ={game.label} />
                                     <Link
                                       href={`/games/${slug}`}
-                                      className="font-display text-sm font-bold tracking-wide uppercase text-marble-800 hover:text-gold-dark focus:outline-none focus-visible:ring-1 focus-visible:ring-gold-dark"
+                                      className="text-sm font-semibold text-marble-800 hover:text-gold-dark"
                                       onClick={(e) => e.stopPropagation()}
                                     >
                                       {cleanEnumName(game.label)}
                                     </Link>
                                   </div>
                                   {game.leader && (
-                                    <p className="mt-0.5 max-w-[200px] text-xs text-marble-500 truncate">
-                                      {cleanEnumName(game.leader)}
+                                    <p className="mt-0.5 max-w-[200px] text-xs text-marble-600 truncate">
+                                      {leaderDisplayName(game.leader)}
                                     </p>
                                   )}
                                   {game.scenarioId && SCENARIOS[game.scenarioId] && (
-                                    <p className="mt-0.5 flex items-center gap-1 text-xs text-marble-400">
+                                    <p className="mt-0.5 flex items-center gap-1 text-xs text-marble-600">
                                       <span
                                         className="inline-block h-1.5 w-1.5 rounded-full"
                                         style={{ backgroundColor: DIFFICULTY_META[game.difficulty ?? ""]?.color }}
                                       />
                                       {SCENARIOS[game.scenarioId].name}
                                       {game.difficulty && (
-                                        <span className="text-marble-400">
+                                        <span className="text-marble-600">
                                           &middot; {game.difficulty}
                                         </span>
                                       )}
                                     </p>
                                   )}
                                   {game.runId && (
-                                    <p className="mt-0.5 flex items-center gap-1 font-mono text-[10px] text-marble-400">
+                                    <p className="mt-0.5 flex items-center gap-1 font-mono text-xs text-marble-600">
                                       {game.runId}
                                       <AdmissibilityBadge
                                         admissible={game.admissible}
@@ -577,7 +578,7 @@ function GamesPageInner() {
                                   </span>
                                 </div>
                               ) : (
-                                <span className="text-xs text-marble-400">
+                                <span className="text-xs text-marble-600">
                                   &mdash;
                                 </span>
                               )}
@@ -590,7 +591,7 @@ function GamesPageInner() {
                                   {game.score}
                                 </span>
                               ) : (
-                                <span className="text-xs text-marble-400">
+                                <span className="text-xs text-marble-600">
                                   &mdash;
                                 </span>
                               )}
@@ -599,11 +600,11 @@ function GamesPageInner() {
                             {/* Updated */}
                             <td className="hidden px-3 py-2 text-right md:table-cell">
                               {game.lastUpdated ? (
-                                <span className="text-sm text-marble-500">
+                                <span className="text-sm text-marble-600">
                                   {formatTimeAgo(game.lastUpdated)}
                                 </span>
                               ) : (
-                                <span className="text-xs text-marble-400">
+                                <span className="text-xs text-marble-600">
                                   &mdash;
                                 </span>
                               )}
@@ -617,8 +618,8 @@ function GamesPageInner() {
                                 turnCount={game.count}
                               />
                               {game.outcome?.winnerLeader && (
-                                <p className="mt-0.5 text-right text-xs text-marble-400">
-                                  {game.outcome.winnerLeader}
+                                <p className="mt-0.5 text-right text-xs text-marble-600">
+                                  {leaderDisplayName(game.outcome.winnerLeader)}
                                 </p>
                               )}
                             </td>

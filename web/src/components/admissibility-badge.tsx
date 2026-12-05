@@ -33,7 +33,7 @@ export function AdmissibilityBadge({
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <Clock className="h-3.5 w-3.5 text-marble-400" aria-label="In progress" />
+          <Clock className="h-3.5 w-3.5 text-marble-600" aria-label="In progress" />
         </TooltipTrigger>
         <TooltipContent>Game in progress</TooltipContent>
       </Tooltip>
@@ -43,9 +43,9 @@ export function AdmissibilityBadge({
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <ShieldCheck className="h-3.5 w-3.5 text-patina" aria-label="Admissible" />
+          <ShieldCheck className="h-3.5 w-3.5 text-gain" aria-label="Ranked" />
         </TooltipTrigger>
-        <TooltipContent>Admissible for benchmark rankings</TooltipContent>
+        <TooltipContent>Counts toward the rankings</TooltipContent>
       </Tooltip>
     );
   }
@@ -54,11 +54,11 @@ export function AdmissibilityBadge({
       ? EXCLUDE_LABELS[excludeReason] ?? excludeReason.replace(/_/g, " ")
       : evalTrack === "development"
         ? "Development track"
-        : "Does not meet admissibility criteria";
+        : "Doesn't meet the ranking rules";
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <ShieldX className="h-3.5 w-3.5 text-marble-400" aria-label="Not admissible" />
+        <ShieldX className="h-3.5 w-3.5 text-marble-600" aria-label="Not ranked" />
       </TooltipTrigger>
       <TooltipContent>{reason}</TooltipContent>
     </Tooltip>

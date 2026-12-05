@@ -80,7 +80,7 @@ export function StrategicMap({ gameId }: StrategicMapProps) {
 
   if (resolvedMapData === undefined) {
     return (
-      <div className="flex flex-1 items-center justify-center py-20 text-marble-500">
+      <div className="flex flex-1 items-center justify-center py-20 text-marble-600">
         Loading map data...
       </div>
     );
@@ -90,10 +90,10 @@ export function StrategicMap({ gameId }: StrategicMapProps) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 py-20">
         <CivIcon icon={MapIcon} color={CIV6_COLORS.spatial} size="md" />
-        <p className="text-sm text-marble-500">
+        <p className="text-sm text-marble-600">
           No strategic map data recorded for this game.
         </p>
-        <p className="max-w-md text-center text-xs text-marble-400">
+        <p className="max-w-md text-center text-xs text-marble-600">
           Map data is captured automatically when a game runs with the latest
           MCP server. It records terrain, territory, cities, and roads for
           replay.
@@ -585,7 +585,7 @@ function MapRenderer({ gameId, mapData, spatialMap, spatialTurns }: {
           if (hist && hist.length > 1) {
             const histSpan = document.createElement("span");
             histSpan.style.opacity = "0.5";
-            histSpan.style.fontSize = "10px";
+            histSpan.style.fontSize = "12px";
             histSpan.textContent = hist.map((h) => {
               const p = players.find((pp) => pp.pid === h.pid);
               const cn = p ? canonicalCivName(cleanCivName(p.civ)) : `P${h.pid}`;
@@ -682,7 +682,8 @@ function MapRenderer({ gameId, mapData, spatialMap, spatialTurns }: {
       appRef.current = null;
       hoverGfxRef.current = null;
       const el = containerRef.current;
-      if (el?.contains(app.canvas)) {
+      // app.canvas throws until app.init() has resolved (no renderer yet).
+      if (app.renderer && el?.contains(app.canvas)) {
         el.removeChild(app.canvas);
       }
       try {
@@ -847,20 +848,20 @@ function MapRenderer({ gameId, mapData, spatialMap, spatialTurns }: {
   // ── UI ────────────────────────────────────────────────────────────────
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4 px-3 py-6 sm:px-6">
+    <div className="mx-auto w-full max-w-5xl space-y-4 px-4 py-6 sm:px-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <h2 className="font-display text-lg font-semibold text-marble-800">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h2 className="panel-head">
           Map
         </h2>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {attentionData && (
             <button
               onClick={() => setShowAttention((s) => !s)}
               className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-opacity ${
                 showAttention
                   ? "border-purple-400/50 bg-purple-50 text-purple-700"
-                  : "border-marble-300 bg-marble-50 text-marble-400"
+                  : "border-marble-300 bg-marble-50 text-marble-600"
               }`}
               title={showAttention ? "Hide attention overlay" : "Show attention overlay"}
             >

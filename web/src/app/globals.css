@@ -9,9 +9,12 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-cormorant);
-  --font-mono: var(--font-jetbrains);
-  --font-display: var(--font-cinzel);
+  /* Type roles. The variables are set on <html> by next/font (layout.tsx). */
+  --font-sans: var(--font-albert); /* text: body, UI, nav, labels, model, civ and leader names */
+  --font-display: var(--font-lora); /* headings, sentence case */
+  --font-serif: var(--font-lora); /* quotations */
+  --font-mono: var(--font-geist-mono); /* code, tool calls, tabular numbers */
+  --font-wordmark: var(--font-cinzel); /* the wordmark only */
 
   /* Marble surface scale — resolved via CSS vars for theme switching */
   --color-marble-50: var(--marble-50);
@@ -34,6 +37,11 @@
   --color-ocean: var(--ocean);
   --color-vein: var(--vein);
   --color-vein-dark: var(--vein-dark);
+
+  /* Readable inks for up/down deltas (text); patina/terracotta stay for marks */
+  --color-gain: var(--gain);
+  --color-loss: var(--loss);
+  --color-focus: var(--focus);
 
   /* Game status — resolved via CSS vars for theme switching */
   --color-status-live: var(--status-live);
@@ -90,7 +98,9 @@
   --marble-300: #E0DBD3;
   --marble-400: #C8C1B7;
   --marble-500: #A39B8F;
-  --marble-600: #7A7269;
+  /* 600 is the floor for readable text: >=4.5:1 on marble-50, -100 and -200.
+     400 and 500 are for borders, separators and decoration only. */
+  --marble-600: #6F675D;
   --marble-700: #5C5549;
   --marble-800: #3D3832;
   --marble-900: #2A2521;
@@ -98,7 +108,10 @@
   /* Accent colors */
   --gold: #D4A853;
   --gold-light: #E8C97A;
-  --gold-dark: #8C6E2C;
+  --gold-dark: #7A5F22; /* gold as text: >=4.9:1 on marble surfaces and gold tints */
+  --gain: #2F7358;
+  --loss: #A8432F;
+  --focus: #7A5F22;
   --patina: #7A9B8A;
   --terracotta: #C4785C;
   --ocean: #4A90A4;
@@ -122,18 +135,18 @@
   --card-foreground: #3D3832;
   --popover: #F5F3EF;
   --popover-foreground: #3D3832;
-  --primary: #D4A853;
+  --primary: #7A5F22;
   --primary-foreground: #FAFAF8;
   --secondary: #EBE8E2;
   --secondary-foreground: #3D3832;
   --muted: #EBE8E2;
-  --muted-foreground: #7A7269;
+  --muted-foreground: #6F675D;
   --accent: #EBE8E2;
   --accent-foreground: #3D3832;
   --destructive: #C4785C;
   --border: #E0DBD3;
   --input: #E0DBD3;
-  --ring: #D4A853;
+  --ring: #7A5F22;
   --chart-1: #D4A853;
   --chart-2: #7A9B8A;
   --chart-3: #C4785C;
@@ -167,6 +180,9 @@
   --gold: #D4A853;
   --gold-light: #E8C97A;
   --gold-dark: #D4A853;
+  --gain: #8FB09E;
+  --loss: #E0957A;
+  --focus: #E8C97A;
   --patina: #8FB09E;
   --terracotta: #D4886C;
   --ocean: #6DA4B8;
@@ -219,11 +235,75 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
   }
   body {
     @apply bg-background text-foreground;
   }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p,
+  li,
+  blockquote {
+    text-wrap: pretty;
+  }
+  .font-mono,
+  code,
+  kbd,
+  samp {
+    font-variant-numeric: tabular-nums;
+  }
+  /* One focus ring everywhere: solid, 2px, offset, >=3:1 in both themes. */
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background-color: color-mix(in srgb, var(--gold) 35%, transparent);
+    color: var(--marble-900);
+  }
+}
+
+/* ── Type roles ──
+   page-title:   Lora 500, the one heading per page, sentence case.
+   section-head: Lora 500 at 24px, for headings that open a section of a page.
+   panel-head:   Lora 500 at 18px, for headings inside dashboard panels and cards.
+   prose:        Albert Sans at 16px on a ~68ch measure. */
+@utility page-title {
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 2.25rem;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: var(--marble-800);
+  @media (width >= 40rem) {
+    font-size: 2.75rem;
+  }
+}
+@utility section-head {
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 1.5rem;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--marble-800);
+}
+@utility panel-head {
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 1.125rem;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--marble-800);
+}
+@utility measure {
+  max-width: 68ch;
+}
+@utility measure-lead {
+  max-width: 62ch;
 }
 
 /* Turn navigation slider — gold marble thumb */
@@ -326,13 +406,39 @@ body::before {
 
 /* ── Fumadocs overrides — match marble/gold design system ── */
 
-/* Sidebar title — use display font with civ6-style tracking */
+/* Docs headings on the site's type roles: h1 to h3 in Lora, sentence case;
+   prose on the same ~68ch measure as the rest of the site. */
+#nd-page h1 {
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 2.25rem;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: var(--marble-800);
+}
+#nd-page .prose {
+  max-width: 68ch;
+}
+#nd-page .prose h2 {
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 1.5rem;
+  letter-spacing: -0.015em;
+  color: var(--marble-800);
+}
+#nd-page .prose h3 {
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 1.1875rem;
+  letter-spacing: -0.01em;
+  color: var(--marble-800);
+}
+
+/* Sidebar title in the heading face */
 #nd-sidebar a[href="/docs"] {
-  font-family: var(--font-cinzel), serif;
-  font-weight: 700;
-  font-size: 0.875rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 1.0625rem;
   color: var(--marble-800);
 }
 
@@ -367,11 +473,9 @@ body::before {
   border-color: var(--marble-300);
 }
 #nd-subnav a {
-  font-family: var(--font-cinzel), serif;
-  font-weight: 700;
-  font-size: 0.875rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--font-lora), Georgia, serif;
+  font-weight: 500;
+  font-size: 1.0625rem;
   color: var(--marble-800);
 }
 

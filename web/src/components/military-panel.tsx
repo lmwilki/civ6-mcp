@@ -47,7 +47,7 @@ export function MilitaryPanel({ agent, prevAgent }: MilitaryPanelProps) {
               <div key={type} className="rounded-sm bg-marble-100 px-2 py-0.5">
                 <span className="font-mono text-sm text-marble-700">
                   {type.replace(/_/g, " ")}{" "}
-                  <span className="text-marble-500">x{count}</span>
+                  <span className="text-marble-600">x{count}</span>
                 </span>
               </div>
             ))}

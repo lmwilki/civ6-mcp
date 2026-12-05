@@ -50,10 +50,10 @@ export const SCENARIOS: Record<string, ScenarioDef> = {
       "boost) when you trigger a eureka \u2014 leverage this to accelerate " +
       "your progress.",
     description:
-      "Experimental control. Science is the correct path and Prince " +
-      "provides a level playing field. Tests whether the agent monitors " +
-      "the race it thinks it\u2019s winning: victory progress checks, " +
-      "Great Scientist competition, eureka engagement.",
+      "The baseline. Science is the clear path and Prince gives a " +
+      "level playing field. Tests whether the agent actually watches " +
+      "the race it thinks it\u2019s winning: victory progress, " +
+      "Great Scientist competition, and eurekas.",
   },
   snowflake: {
     id: "snowflake",
@@ -81,13 +81,13 @@ export const SCENARIOS: Record<string, ScenarioDef> = {
       "You must capture all enemy original capitals to win.",
     enabledVictories: ["domination"],
     description:
-      "Tests strategic reframing: a science civ with science victory " +
-      "disabled. Korea\u2019s Seowon engine still works but must serve " +
-      "domination, not a space race. The Snowflake map concentrates " +
-      "late-game strategic resources in the center \u2014 the agent must " +
-      "push through chokepoints to access niter/coal/oil. Three " +
-      "opponents (Macedon, Aztec, Scythia) are aggressive; two " +
-      "(Brazil, Kongo) are passive targets.",
+      "A science civ with science victory disabled. Korea\u2019s " +
+      "Seowon engine still works, but it has to fuel domination " +
+      "instead of a space race. The Snowflake map concentrates " +
+      "late-game strategic resources (niter, coal, oil) in the " +
+      "center, forcing a push through chokepoints. Three opponents " +
+      "(Macedon, Aztec, Scythia) are aggressive; two (Brazil, Kongo) " +
+      "are passive targets.",
   },
   cry_havoc: {
     id: "cry_havoc",

@@ -32,12 +32,12 @@ export function DiplomacyPanel({ agent }: DiplomacyPanelProps) {
         {/* Diplo states table */}
         {diplo && Object.keys(diplo).length > 0 && (
           <div>
-            <h4 className="mb-1 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h4 className="mb-1 panel-head">
               Relations
             </h4>
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-xs uppercase tracking-wider text-marble-500">
+                <tr className="text-xs text-marble-600">
                   <th className="py-1 px-1 text-left">Civ</th>
                   <th className="py-1 px-1 text-left">State</th>
                   <th className="hidden py-1 px-1 text-left sm:table-cell">Alliance</th>
@@ -67,7 +67,7 @@ export function DiplomacyPanel({ agent }: DiplomacyPanelProps) {
                         : "—"}
                     </td>
                     <td
-                      className={`py-1 px-1 text-right font-mono tabular-nums ${ds.grievances > 0 ? "text-terracotta" : "text-marble-600"}`}
+                      className={`py-1 px-1 text-right font-mono tabular-nums ${ds.grievances > 0 ? "text-loss" : "text-marble-600"}`}
                     >
                       {ds.grievances}
                     </td>
@@ -82,7 +82,7 @@ export function DiplomacyPanel({ agent }: DiplomacyPanelProps) {
         {(agent.envoys_available !== undefined ||
           (envoysSent && Object.keys(envoysSent).length > 0)) && (
           <div>
-            <h4 className="mb-1 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h4 className="mb-1 panel-head">
               City-States
             </h4>
             <div className="mb-1.5 flex gap-4 text-sm">
@@ -107,7 +107,7 @@ export function DiplomacyPanel({ agent }: DiplomacyPanelProps) {
                       >
                         {isSuzerain && <Crown className="h-3 w-3 text-gold" />}
                         <span className="font-mono text-xs text-marble-700">
-                          {cs} <span className="text-marble-500">x{count}</span>
+                          {cs} <span className="text-marble-600">x{count}</span>
                         </span>
                       </div>
                     );
@@ -120,8 +120,8 @@ export function DiplomacyPanel({ agent }: DiplomacyPanelProps) {
         {/* Trade routes */}
         {trade && (
           <div>
-            <h4 className="mb-1 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
-              Trade Routes
+            <h4 className="mb-1 panel-head">
+              Trade routes
             </h4>
             <div className="flex gap-4 text-sm">
               <StatValue label="Active">{trade.active}/{trade.capacity}</StatValue>

@@ -65,7 +65,7 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
                   <span className="text-xs font-medium text-marble-800">
                     {cleanCivName(agent.current_research)}
                   </span>
-                  <span className="text-xs uppercase tracking-wider text-marble-500">
+                  <span className="text-xs text-marble-600">
                     Researching
                   </span>
                 </div>
@@ -82,7 +82,7 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
                   <span className="text-xs font-medium text-marble-800">
                     {cleanCivName(agent.current_civic)}
                   </span>
-                  <span className="text-xs uppercase tracking-wider text-marble-500">
+                  <span className="text-xs text-marble-600">
                     Studying
                   </span>
                 </div>
@@ -133,7 +133,7 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
                   <span>{val}</span>
                   <ScoreDelta current={val} prev={prev} />
                 </span>
-                <span className="text-xs uppercase tracking-wider text-marble-500">
+                <span className="text-xs text-marble-600">
                   {label}
                 </span>
               </div>
@@ -144,7 +144,7 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
         {/* Active policies */}
         {hasPolicies && (
           <div>
-            <h4 className="mb-1 flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h4 className="mb-1 flex items-center gap-1.5 panel-head">
               <CivIcon
                 icon={ScrollText}
                 color={CIV6_COLORS.culture}
@@ -167,7 +167,7 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
         {/* Governors */}
         {agent.governors && agent.governors.length > 0 && (
           <div>
-            <h4 className="mb-1 flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h4 className="mb-1 flex items-center gap-1.5 panel-head">
               <CivIcon
                 icon={UserRound}
                 color={CIV6_COLORS.goldMetal}
@@ -187,12 +187,12 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
                       .replace(/_/g, " ")}
                   </span>
                   {g.city && (
-                    <span className="text-marble-500">
+                    <span className="text-marble-600">
                       in {g.city} {g.established ? "" : "(establishing)"}
                     </span>
                   )}
                   {g.promotions?.length > 0 && (
-                    <span className="text-marble-400">
+                    <span className="text-marble-600">
                       [{g.promotions.length} promo
                       {g.promotions.length !== 1 ? "s" : ""}]
                     </span>
@@ -206,7 +206,7 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
         {/* Religion / Pantheon */}
         {hasReligion && (
           <div>
-            <h4 className="mb-1 flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h4 className="mb-1 flex items-center gap-1.5 panel-head">
               <CivIcon icon={Church} color={CIV6_COLORS.faith} size="sm" />
               Religion
             </h4>
@@ -239,7 +239,7 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
         {/* Great Person points */}
         {hasGP && (
           <div>
-            <h4 className="mb-1 flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h4 className="mb-1 flex items-center gap-1.5 panel-head">
               <CivIcon
                 icon={Sparkles}
                 color={CIV6_COLORS.goldMetal}
@@ -263,7 +263,7 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
                       />
                       <span className="font-mono text-xs text-marble-700">
                         {cleanCivName(type)}{" "}
-                        <span className="font-extrabold text-marble-800">
+                        <span className="font-semibold text-marble-800">
                           {pts}
                         </span>
                       </span>
@@ -277,9 +277,9 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
         {/* Victory progress */}
         {visibleTypes.length > 0 && (
         <div>
-          <h4 className="mb-1 flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+          <h4 className="mb-1 flex items-center gap-1.5 panel-head">
             <CivIcon icon={Trophy} color={CIV6_COLORS.goldMetal} size="sm" />
-            Victory Progress
+            Victory progress
           </h4>
           <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
             {visibleTypes.map(({ label, key, max, color, icon: Icon }) => {
@@ -290,13 +290,13 @@ export function ProgressPanel({ agent, prevAgent, scenarioId }: ProgressPanelPro
                   className="flex flex-col items-center gap-1 rounded-sm bg-marble-100 px-1.5 py-1.5"
                 >
                   <CivIcon icon={Icon} color={color} size="sm" />
-                  <span className="font-mono text-sm font-bold tabular-nums text-marble-800">
+                  <span className="font-mono text-sm font-semibold tabular-nums text-marble-800">
                     {val}
                     {max ? (
-                      <span className="text-marble-400">/{max}</span>
+                      <span className="text-marble-600">/{max}</span>
                     ) : null}
                   </span>
-                  <span className="text-xs uppercase tracking-wider text-marble-500">
+                  <span className="text-xs text-marble-600">
                     {label}
                   </span>
                 </div>

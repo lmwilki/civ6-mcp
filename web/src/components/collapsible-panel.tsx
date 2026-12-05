@@ -31,12 +31,12 @@ export function CollapsiblePanel({
         className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-marble-100"
       >
         {icon}
-        <span className="flex-1 font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-700">
+        <span className="flex-1 panel-head">
           {title}
         </span>
         {summary}
         <ChevronDown
-          className={`h-3 w-3 text-marble-400 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`}
+          className={`h-3 w-3 text-marble-600 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`}
         />
       </button>
       <div

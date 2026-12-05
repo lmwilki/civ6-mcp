@@ -136,7 +136,7 @@ export function MultiCivChart({ turnSeries, currentIndex }: MultiCivChartProps) 
   return (
     <div>
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+        <h3 className="flex items-center gap-1.5 panel-head">
           <CivIcon icon={BarChart3} color={CIV6_COLORS.marine} size="sm" />
           Comparison
         </h3>
@@ -158,7 +158,7 @@ export function MultiCivChart({ turnSeries, currentIndex }: MultiCivChartProps) 
           </select>
           <button
             onClick={() => setRotating((r) => !r)}
-            className={`rounded-sm p-0.5 transition-colors ${rotating ? "text-patina" : "text-marble-400 hover:text-marble-600"}`}
+            className={`rounded-sm p-0.5 transition-colors ${rotating ? "text-gain" : "text-marble-600 hover:text-marble-600"}`}
             title={rotating ? "Stop auto-rotate" : "Auto-rotate metrics"}
           >
             {rotating ? (

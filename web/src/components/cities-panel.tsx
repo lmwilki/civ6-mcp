@@ -22,7 +22,7 @@ export function CitiesPanel({ cities }: CitiesPanelProps) {
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="text-xs uppercase tracking-wider text-marble-500">
+            <tr className="text-xs text-marble-600">
               <th className="py-1 px-1 text-left">City</th>
               <th className="py-1 px-1 text-right">Pop</th>
               <th className="py-1 px-1 text-right">Food</th>
@@ -66,7 +66,7 @@ export function CitiesPanel({ cities }: CitiesPanelProps) {
                     {c.housing}
                   </td>
                   <td
-                    className={`hidden py-1 px-1 text-right font-mono tabular-nums sm:table-cell ${amenitySurplus < 0 ? "text-terracotta" : "text-marble-700"}`}
+                    className={`hidden py-1 px-1 text-right font-mono tabular-nums sm:table-cell ${amenitySurplus < 0 ? "text-loss" : "text-marble-700"}`}
                   >
                     {amenitySurplus >= 0 ? "+" : ""}
                     {amenitySurplus}
@@ -80,12 +80,12 @@ export function CitiesPanel({ cities }: CitiesPanelProps) {
                       : "—"}
                   </td>
                   <td
-                    className={`hidden py-1 px-1 text-right font-mono tabular-nums sm:table-cell ${c.loyalty < 50 ? "text-terracotta font-semibold" : "text-marble-700"}`}
+                    className={`hidden py-1 px-1 text-right font-mono tabular-nums sm:table-cell ${c.loyalty < 50 ? "text-loss font-semibold" : "text-marble-700"}`}
                   >
                     {Math.round(c.loyalty)}
                     {c.loyalty_per_turn !== 0 && (
                       <span
-                        className={`ml-0.5 text-xs ${c.loyalty_per_turn > 0 ? "text-patina" : "text-terracotta"}`}
+                        className={`ml-0.5 text-xs ${c.loyalty_per_turn > 0 ? "text-gain" : "text-loss"}`}
                       >
                         {c.loyalty_per_turn > 0 ? "+" : ""}
                         {c.loyalty_per_turn.toFixed(1)}

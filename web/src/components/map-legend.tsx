@@ -26,7 +26,7 @@ export function MapLegend({ players, playerColors }: MapLegendProps) {
                 {civName}
               </span>
               {leader && (
-                <span className="text-xs text-marble-400">{leader}</span>
+                <span className="text-xs text-marble-600">{leader}</span>
               )}
             </div>
           );
@@ -35,7 +35,7 @@ export function MapLegend({ players, playerColors }: MapLegendProps) {
       {/* City-states */}
       {players.some((p) => p.csType) && (
         <>
-          <span className="self-center text-xs text-marble-400">|</span>
+          <span className="self-center text-xs text-marble-600">|</span>
           {players
             .filter((p) => p.csType)
             .map((p) => {
@@ -52,7 +52,7 @@ export function MapLegend({ players, playerColors }: MapLegendProps) {
                       border: `1.5px solid ${colors?.secondary ?? "#888"}`,
                     }}
                   />
-                  <span className="text-xs font-medium text-marble-400">
+                  <span className="text-xs font-medium text-marble-600">
                     {canonicalCivName(cleanCivName(p.civ))}
                   </span>
                 </div>
