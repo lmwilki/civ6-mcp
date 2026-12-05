@@ -174,19 +174,39 @@ class TestTunerReads:
         assert drained == ["O\x00InGame: a", "O\x00InGame: b", "O\x00InGame: c"]
         assert left == b""
 
-    def test_drain_buffered_gives_up_on_a_stalled_message(self, monkeypatch):
+    @pytest.mark.parametrize("cut", [5, tuner_client.HEADER_SIZE + 3])
+    def test_drain_buffered_leaves_a_stalled_message_untouched(self, monkeypatch, cut):
+        """The header and body share one timeout, and a timeout consumes nothing."""
         monkeypatch.setattr(tuner_client, "PARTIAL_MESSAGE_TIMEOUT_SECONDS", 0.05)
+        stalled = out("b")[:cut]
 
         async def go():
             reader = asyncio.StreamReader()
-            reader.feed_data(out("a") + out("b")[:5])
+            reader.feed_data(out("a") + stalled)
             start = now()
             drained = await tuner_client.drain_buffered(reader)
-            return [m.payload for m in drained], now() - start
+            took = now() - start
+            return [m.payload for m in drained], took, reader
 
-        drained, took = asyncio.run(go())
+        drained, took, reader = asyncio.run(go())
         assert drained == ["O\x00InGame: a"]
         assert took < 0.5
+        assert bytes(reader._buffer) == stalled
+        assert tuner_client.mid_message(reader)
+
+    def test_mid_message(self):
+        async def go():
+            reader = asyncio.StreamReader()
+            seen = [tuner_client.mid_message(reader)]  # empty
+            reader.feed_data(out("a"))
+            seen.append(tuner_client.mid_message(reader))  # a whole message
+            reader.feed_data(out("b")[:5])
+            seen.append(tuner_client.mid_message(reader))  # starts with a whole one
+            await tuner_client.recv_message(reader)
+            seen.append(tuner_client.mid_message(reader))  # only the cut one left
+            return seen
+
+        assert asyncio.run(go()) == [False, False, False, True]
 
     def test_drain_buffered_stops_at_a_closed_connection(self):
         """EOF mid-message ends the drain instead of raising after a sentinel."""
@@ -387,6 +407,56 @@ class TestRoundTrips:
             return await conn.execute_read(READ), conn._resync
 
         assert asyncio.run(go()) == (["fresh"], False)
+
+
+class TestStuckStream:
+    """A stale message that stops arriving partway must not reach a reply."""
+
+    def test_reconnects_before_sending_and_runs_nothing_twice(self, monkeypatch):
+        monkeypatch.setattr(tuner_client, "PARTIAL_MESSAGE_TIMEOUT_SECONDS", 0.05)
+        stale = out("stale")
+        cut = tuner_client.HEADER_SIZE + 3
+
+        def old_script(lua):
+            # The reply, then a stale message whose rest comes far too late.
+            return reply("first") + [(0, stale[:cut]), (0.3, stale[cut:])]
+
+        first_lua = f'print("first"); print("{SENTINEL}")'  # read-only: no settle
+
+        async def go():
+            conn, old = make_conn(old_script)
+            fresh = FakeGame(lambda lua: reply("second"))
+            reconnects = 0
+
+            async def reconnect():
+                nonlocal reconnects
+                reconnects += 1
+                conn._reader, conn._writer = fresh.reader, fresh
+                conn._resync = False
+
+            conn.reconnect = reconnect
+            first = await conn.execute_read(first_lua)
+            second = await conn.execute_read(READ)
+            await asyncio.sleep(0.35)  # the stale rest lands on the old stream
+            return first, second, reconnects, old.sent, fresh.sent
+
+        first, second, reconnects, old_sent, fresh_sent = asyncio.run(go())
+        assert (first, second) == (["first"], ["second"])
+        assert reconnects == 1
+        assert [lua for _, lua in old_sent] == [first_lua]
+        assert [lua for _, lua in fresh_sent] == [READ]
+
+    def test_no_reconnect_when_the_stream_is_clean(self):
+        async def go():
+            conn, _game = make_conn()
+
+            async def reconnect():
+                raise AssertionError("reconnected")
+
+            conn.reconnect = reconnect
+            return [await conn.execute_read(READ) for _ in range(3)]
+
+        assert asyncio.run(go()) == [["42"]] * 3
 
 
 # ---------------------------------------------------------------------------

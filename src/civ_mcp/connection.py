@@ -280,6 +280,13 @@ class GameConnection:
         else:
             # Normally nothing is pending; drop what has arrived, no waiting.
             await tuner_client.drain_buffered(self._reader)
+        if tuner_client.mid_message(self._reader):
+            # An old message stopped arriving partway, and its rest would be
+            # read as the start of this command's reply. This command has not
+            # been sent, so start over on a fresh connection; nothing runs
+            # twice.
+            log.warning("Tuner stream stuck mid-message; reconnecting before sending")
+            await self.reconnect()
 
         lines: list[str] = []
         got_sentinel = False

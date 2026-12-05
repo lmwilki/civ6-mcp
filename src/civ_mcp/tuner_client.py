@@ -31,7 +31,8 @@ DEFAULT_PORT = 4318
 BODY_TIMEOUT_SECONDS = 5.0
 
 # How long drain_buffered waits for the rest of a message that has started
-# to arrive. The rest is normally only microseconds behind.
+# to arrive (header and body together). The rest is normally only
+# microseconds behind.
 PARTIAL_MESSAGE_TIMEOUT_SECONDS = 0.5
 
 # Event loop passes drain_buffered yields for. On both asyncio event loops
@@ -122,14 +123,64 @@ async def drain_messages_until(
     return messages
 
 
+def _complete_message_buffered(reader: asyncio.StreamReader) -> bool:
+    """True if the reader's buffer starts with at least one whole message."""
+    buf = reader._buffer  # CPython StreamReader internal (bytearray)
+    if len(buf) < HEADER_SIZE:
+        return False
+    length, _tag = struct.unpack_from(HEADER_FMT, buf)
+    return len(buf) >= HEADER_SIZE + length
+
+
+def mid_message(reader: asyncio.StreamReader) -> bool:
+    """True if the stream holds the start of a message whose rest is missing.
+
+    After drain_buffered() this means a message stopped arriving partway:
+    whatever is read next would continue it.
+    """
+    buf = getattr(reader, "_buffer", None)  # CPython StreamReader internal
+    return (
+        isinstance(buf, bytearray)
+        and len(buf) > 0
+        and not _complete_message_buffered(reader)
+    )
+
+
+async def _read_whole_message(
+    reader: asyncio.StreamReader, timeout: float
+) -> Message | None:
+    """Read the message at the start of the buffer once all of it is in.
+
+    Nothing is consumed unless the whole message arrives within ``timeout``,
+    so on a timeout (None) the stream still starts at that message.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while len(reader._buffer) < HEADER_SIZE:  # rare: the header itself is split
+        if loop.time() >= deadline:
+            return None
+        await asyncio.sleep(0.005)
+    length, tag = struct.unpack_from(HEADER_FMT, reader._buffer)
+    try:
+        # readexactly consumes nothing until all the bytes are there.
+        data = await asyncio.wait_for(
+            reader.readexactly(HEADER_SIZE + length),
+            timeout=max(deadline - loop.time(), 0),
+        )
+    except asyncio.TimeoutError:
+        return None
+    return _decode(tag, data[HEADER_SIZE:])
+
+
 async def drain_buffered(reader: asyncio.StreamReader) -> list[Message]:
     """Read and return the messages that have already arrived, without waiting.
 
     Unlike drain_messages() this does not wait for a timeout when nothing is
     pending, so it costs nothing when there is nothing to drain. Data the OS
     has already received counts as arrived. A message that has started to
-    arrive is read to its end (for up to PARTIAL_MESSAGE_TIMEOUT_SECONDS), so
-    the reply to the next command cannot start with the rest of it.
+    arrive is read once the rest is in, waiting up to
+    PARTIAL_MESSAGE_TIMEOUT_SECONDS in all. If the rest does not come, the
+    message is left in the buffer untouched and mid_message() reports it.
     """
     if not isinstance(getattr(reader, "_buffer", None), bytearray):
         # Not CPython's StreamReader: fall back to a short timed drain.
@@ -142,16 +193,14 @@ async def drain_buffered(reader: asyncio.StreamReader) -> list[Message]:
             return messages
         while reader._buffer:
             try:
-                msg = await recv_message_timeout(
-                    reader, timeout=PARTIAL_MESSAGE_TIMEOUT_SECONDS
-                )
+                msg = await _read_whole_message(reader, PARTIAL_MESSAGE_TIMEOUT_SECONDS)
             except asyncio.IncompleteReadError:
                 # The game closed the connection mid-message. Leave that to
                 # the next read: raising here, after a command's sentinel,
                 # would make execute() reconnect and run the command again.
                 return messages
             if msg is None:
-                return messages  # the rest of a message never came
+                return messages  # the rest never came: see mid_message()
             messages.append(msg)
 
 
