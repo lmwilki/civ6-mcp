@@ -175,11 +175,35 @@ Add to `.gemini/settings.json` in the project root:
 <details>
 <summary><strong>Other MCP clients</strong></summary>
 
-The server speaks stdio JSON-RPC:
+The server speaks stdio JSON-RPC by default:
 
 ```bash
 uv run civ-mcp
 ```
+
+or streamable HTTP when `CIV_MCP_TRANSPORT=http` is set (see the next section).
+</details>
+
+<details>
+<summary><strong>Several clients sharing one server (HTTP)</strong></summary>
+
+Over stdio every client starts its own server process, and each one opens its own connection to the game's tuner port, which accepts only one. To share one server and one game connection between several clients (two Claude Code sessions, a script and an agent, ...), start the server yourself with the HTTP transport:
+
+```bash
+CIV_MCP_TRANSPORT=http uv run civ-mcp              # macOS / Linux
+```
+
+```powershell
+$env:CIV_MCP_TRANSPORT = "http"; uv run civ-mcp     # Windows PowerShell
+```
+
+It logs the address it listens on, by default `http://127.0.0.1:8001/mcp`. Point each client at that URL instead of a command, for example in Claude Code:
+
+```bash
+claude mcp add --transport http civ6 http://127.0.0.1:8001/mcp
+```
+
+The clients share the game and act for the same player. The one connection sends their Lua commands one at a time, but tool calls from different clients can interleave, so let one client act at a time (for example, one plays while the others only read). Set the other variables from the table below in the environment of the `civ-mcp` process, since there is no client server entry to put them in.
 </details>
 
 ### 5. Play
@@ -203,6 +227,9 @@ The server is configured through environment variables set in your MCP client's 
 | `CIV_MCP_WEB_HOST` | `127.0.0.1` | Bind address for the dashboard API when it is enabled. The routes are unauthenticated — only set `0.0.0.0` on a network you trust. |
 | `CIV_MCP_WEB_PORT` | `8000` | Port for the dashboard API when it is enabled. |
 | `CIV_MCP_DISABLE_WEB` | unset | Set to `1` to keep the dashboard API off even when `CIV_MCP_ENABLE_WEB` is set. |
+| `CIV_MCP_TRANSPORT` | `stdio` | Set to `http` to serve MCP over streamable HTTP instead of stdio, so several clients can share one server and one game connection (see *Several clients sharing one server* above). Any other value stops the server with an error. |
+| `CIV_MCP_HTTP_HOST` | `127.0.0.1` | Bind address for the HTTP transport. The tools are unauthenticated and include `run_lua` and `kill_game`: anything other than loopback lets every machine that can reach the port drive the game, and the server logs a warning. On `127.0.0.1`, `localhost` or `::1` the SDK also rejects requests whose `Host` or `Origin` header is not local, so web pages cannot reach it. |
+| `CIV_MCP_HTTP_PORT` | `8001` | Port for the HTTP transport (the dashboard API defaults to 8000). The server stops with an error if it is not a number from 1 to 65535. |
 | `CIV_MCP_DISABLE_LUA` | unset | Set to remove the `run_lua` tool. |
 | `CIV_MCP_AUTO_RECOVER` | unset | Set to `1` to let the server force-kill, relaunch and reload the game by itself: after 5 consecutive tool calls that cannot reach the game, and when `end_turn` detects a stuck AI turn. Unset, those cases return an explanation and leave the game alone; `restart_and_load` remains available as an explicit tool. The benchmark harness sets it. |
 | `CIV_MCP_PRUNE_OLD_SAVES` | unset | `end_turn` writes a `0_MCP_NNNN` save each turn and keeps the newest eight. Unset, only saves written by the running server process are rotated; `0_MCP_*` saves from earlier sessions are left alone (delete them yourself when you no longer want them). Set to `1` to rotate across every `0_MCP_*` save in the save folder, and to delete them all when the server auto-boots a scenario (`CIV_MCP_SAVE_FILE`). The benchmark harness sets it. |
