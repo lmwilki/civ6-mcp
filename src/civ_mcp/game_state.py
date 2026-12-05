@@ -824,6 +824,31 @@ class GameState:
         return f"OK:RESPONDED|{response.upper()}|SESSION_CONTINUES{dialogue_note}"
 
     async def send_diplomatic_action(self, other_player_id: int, action: str) -> str:
+        # City-states take no diplomacy session (RequestSession returns nil
+        # for them): the game sends a plain player operation, and a surprise
+        # war is the only kind of war they can be given. Only a positive
+        # CITY_STATE classification diverts; everything else falls through
+        # to the session path below.
+        act = action.upper()
+        kind, detail = await self._player_kind(other_player_id)
+        if kind == "CITY_STATE":
+            if act == "DECLARE_SURPRISE_WAR":
+                return await self._city_state_war(other_player_id)
+            if act == "LEVY_MILITARY":
+                return await self.levy_military(other_player_id)
+            return (
+                f"Error: NOT_FOR_CITY_STATES|{act} cannot be used on a "
+                f"city-state ({detail}). Toward a city-state you can use "
+                "send_diplomatic_action with DECLARE_SURPRISE_WAR or "
+                "LEVY_MILITARY, propose_peace, and send_envoy."
+            )
+        if act == "LEVY_MILITARY":
+            return (
+                f"Error: NOT_A_CITY_STATE|LEVY_MILITARY only applies to "
+                f"city-states (player IDs from get_city_states); player "
+                f"{other_player_id} is not one" + (f": {detail}" if detail else "")
+            )
+
         if action.upper() == "OPEN_BORDERS":
             # Session-based OPEN_BORDERS causes AI turn hang.
             # Route through the trade deal API instead (mutual open borders).
@@ -926,6 +951,11 @@ class GameState:
         return narrate_test_trade(result)
 
     async def propose_peace(self, other_player_id: int) -> str:
+        # A city-state takes a DIPLOMACY_MAKE_PEACE player operation, not a
+        # peace-deal session, and peace takes effect at once.
+        kind, _ = await self._player_kind(other_player_id)
+        if kind == "CITY_STATE":
+            return await self._city_state_peace(other_player_id)
         lua = lq.build_propose_peace(other_player_id)
         lines = await self.conn.execute_write(lua)
         result = _action_result(lines)
@@ -1137,6 +1167,134 @@ class GameState:
             except Exception:
                 log.debug("Envoy verification failed", exc_info=True)
         return result
+
+    # ------------------------------------------------------------------
+    # City-state war / peace / levy (InGame context). City-states take plain
+    # player operations, not diplomacy sessions. A request's effect only
+    # shows on a later round-trip, so each one is confirmed by polling.
+    # ------------------------------------------------------------------
+
+    async def _player_kind(self, player_id: int) -> tuple[str, str]:
+        """Classify a player: ``("MAJOR", "")``, ``("CITY_STATE", name)`` or
+        ``("OTHER", reason)`` (unknown, unmet, ourselves, free cities,
+        barbarians, or the classification itself failed)."""
+        try:
+            lines = await self.conn.execute_write(
+                lq.build_city_state_op(player_id, "KIND")
+            )
+        except Exception:
+            log.warning("player kind query failed", exc_info=True)
+            return "OTHER", f"could not classify player {player_id}"
+        for line in lines:
+            if line.startswith("KIND|"):
+                parts = line.split("|", 2)
+                return parts[1], parts[2] if len(parts) > 2 else ""
+        log.warning("player kind query returned no KIND line: %r", lines)
+        return "OTHER", f"could not classify player {player_id}"
+
+    async def _city_state_request(self, player_id: int, op: str) -> str:
+        """Send one city-state operation. Returns ``"<OP>_REQUESTED|name|..."``
+        or ``"Error: ..."``."""
+        lines = await self.conn.execute_write(lq.build_city_state_op(player_id, op))
+        for line in lines:
+            if line.startswith("KIND|"):
+                # The op was sent for a player that is not a city-state.
+                parts = line.split("|", 2)
+                why = parts[2] if len(parts) > 2 else "it is a major civilization"
+                return f"Error: NOT_A_CITY_STATE|Player {player_id}: {why}"
+        return _action_result(lines)
+
+    async def _await_city_state(
+        self, player_id: int, done
+    ) -> lq.CityStateOpStatus | None:
+        """Poll the city-state's state until ``done(status)`` holds.
+
+        Returns the last status read (the caller re-checks it with ``done``),
+        or None when no read succeeded.
+        """
+        last = None
+        for _ in range(8):
+            await asyncio.sleep(0.25)
+            try:
+                lines = await self.conn.execute_write(
+                    lq.build_city_state_status(player_id)
+                )
+            except Exception:
+                log.warning("city-state status read failed", exc_info=True)
+                continue
+            status = lq.parse_city_state_status(lines)
+            if status is None:
+                log.warning("city-state status query returned: %r", lines)
+                continue
+            last = status
+            if done(status):
+                break
+        return last
+
+    async def levy_military(self, city_state_player_id: int) -> str:
+        """Levy a city-state's military: pay gold to control its military
+        units for a number of turns. Only its suzerain can."""
+        result = await self._city_state_request(city_state_player_id, "LEVY")
+        if not result.startswith("LEVY_REQUESTED|"):
+            return result
+        parts = result.split("|")
+        name = parts[1] if len(parts) > 1 else f"player {city_state_player_id}"
+        cost = parts[2] if len(parts) > 2 else "?"
+        turns = parts[3] if len(parts) > 3 else "?"
+        status = await self._await_city_state(
+            city_state_player_id, lambda s: s.levy_turn_counter >= 0
+        )
+        if status is None:
+            return (
+                f"Error: LEVY_UNCONFIRMED|The levy of {name} was requested but "
+                "its state could not be read back. Check get_city_states."
+            )
+        if status.levy_turn_counter < 0:
+            return (
+                f"Error: LEVY_FAILED|The game did not start the levy of {name} "
+                f"(gold now {status.gold}). Check get_city_states."
+            )
+        units = "".join(
+            f"\n  {utype} [id:{uid}] at ({x},{y})"
+            for uid, utype, x, y in status.levied_units
+        )
+        return (
+            f"LEVIED|{name}'s military is yours for {turns} turns, for {cost} "
+            f"gold (gold now {status.gold}). The units return to {name} when "
+            f"the levy ends and cannot move on the turn they are levied. "
+            f"{len(status.levied_units)} unit(s):{units}"
+        )
+
+    async def _city_state_war(self, city_state_player_id: int) -> str:
+        result = await self._city_state_request(city_state_player_id, "WAR")
+        if not result.startswith("WAR_REQUESTED|"):
+            return result
+        name = result.split("|", 1)[1]
+        status = await self._await_city_state(city_state_player_id, lambda s: s.at_war)
+        if status is not None and status.at_war:
+            return (
+                f"WAR_DECLARED|DECLARE_SURPRISE_WAR on the city-state {name} — "
+                "now at war. Envoys you had sent to it are lost."
+            )
+        return (
+            f"Error: WAR_NOT_CONFIRMED|War on {name} was requested but the game "
+            "does not report a state of war yet. Check get_city_states."
+        )
+
+    async def _city_state_peace(self, city_state_player_id: int) -> str:
+        result = await self._city_state_request(city_state_player_id, "PEACE")
+        if not result.startswith("PEACE_REQUESTED|"):
+            return result
+        name = result.split("|", 1)[1]
+        status = await self._await_city_state(
+            city_state_player_id, lambda s: not s.at_war
+        )
+        if status is not None and not status.at_war:
+            return f"ACCEPTED|Peace established with the city-state {name}"
+        return (
+            f"Error: PEACE_NOT_CONFIRMED|Peace with {name} was requested but the "
+            "game still reports a state of war. Check get_city_states."
+        )
 
     # ------------------------------------------------------------------
     # Pantheon methods (InGame context)

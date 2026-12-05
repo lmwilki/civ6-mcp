@@ -922,6 +922,30 @@ class CityStateInfo:
     suzerain_id: int  # player ID of suzerain (-1 = none)
     suzerain_name: str  # "None" or civ name
     can_send_envoy: bool
+    # War / levy state, read the way the game's City-States screen reads it.
+    at_war: bool = False  # we are at war with it
+    can_declare_war: bool = True  # False only when the game refuses a war now
+    can_make_peace: bool = False  # CanMakePeaceWith (only meaningful at war)
+    can_levy: bool = False  # CanLevyMilitary — the Levy Military button is enabled
+    levy_cost: int = -1  # gold cost of levying its military, -1 = unknown
+    levy_turn_limit: int = -1  # how many turns a levy lasts, -1 = unknown
+    levy_turns_left: int = -1  # turns left on a running levy, -1 = none running
+
+
+@dataclass
+class CityStateOpStatus:
+    """Read-back after a city-state operation (war / peace / levy).
+
+    Player operations land on a later frame, so the request is confirmed
+    by polling this state.
+    """
+
+    at_war: bool = False
+    levy_turn_counter: int = -1  # -1 = no levy running
+    levy_turn_limit: int = 0
+    gold: int = 0
+    # (unit id, unit type, x, y) of our units whose original owner is the city-state
+    levied_units: list[tuple[int, str, int, int]] = field(default_factory=list)
 
 
 @dataclass

@@ -1185,7 +1185,11 @@ async def get_city_states(ctx: Context) -> str:
 
     Shows envoy tokens available, each city-state's type (Scientific,
     Industrial, etc.), how many envoys you've sent, and who is suzerain.
-    Use send_envoy to send an envoy.
+    Also shows whether you are at war with it, and whether you can levy
+    its military (suzerain only) with the gold cost and duration.
+    Use send_envoy to send an envoy. War, peace and levy go through
+    send_diplomatic_action (DECLARE_SURPRISE_WAR / LEVY_MILITARY) and
+    propose_peace with the city-state's player ID.
     """
     gs = _get_game(ctx)
     return await _logged(
@@ -1487,13 +1491,16 @@ async def propose_trade(
 
 @mcp.tool()
 async def propose_peace(ctx: Context, other_player_id: int) -> str:
-    """Propose white peace to a civilization you're at war with.
+    """Propose white peace to a civilization or city-state you're at war with.
 
     Args:
-        other_player_id: The player ID (from get_diplomacy output)
+        other_player_id: The player ID (from get_diplomacy output, or
+            get_city_states for a city-state)
 
     Requires being at war and past the 10-turn war cooldown.
     The AI may accept or reject based on war score and relationship.
+    Peace with a city-state takes effect at once; it is refused while the
+    cooldown runs or while you are at war with the city-state's suzerain.
     """
     gs = _get_game(ctx)
     return await _logged(
@@ -1562,21 +1569,29 @@ async def respond_to_diplomacy(
 async def send_diplomatic_action(
     ctx: Context, other_player_id: int, action: str
 ) -> str:
-    """Send a proactive diplomatic action to another civilization.
+    """Send a proactive diplomatic action to another civilization or city-state.
 
     Args:
-        other_player_id: The player ID (from get_diplomacy output)
+        other_player_id: The player ID (from get_diplomacy output, or
+            get_city_states for a city-state)
         action: One of: DIPLOMATIC_DELEGATION, DECLARE_FRIENDSHIP, DENOUNCE,
                 RESIDENT_EMBASSY, OPEN_BORDERS,
                 DECLARE_SURPRISE_WAR, DECLARE_FORMAL_WAR, DECLARE_HOLY_WAR,
                 DECLARE_LIBERATION_WAR, DECLARE_RECONQUEST_WAR,
                 DECLARE_PROTECTORATE_WAR, DECLARE_COLONIAL_WAR,
-                DECLARE_TERRITORIAL_WAR
+                DECLARE_TERRITORIAL_WAR,
+                LEVY_MILITARY (city-states only)
 
     Delegations cost 25 gold and can be rejected if the civ dislikes you.
     Embassies require Writing tech. Use get_diplomacy to see available actions.
     Surprise war is always available if not allied/friends. Other war types
     (casus belli) require specific civics and conditions.
+
+    City-states accept only two actions: DECLARE_SURPRISE_WAR (the only kind
+    of war against a city-state; envoys you sent to it are lost) and
+    LEVY_MILITARY (suzerain only: pay gold to control its military units for
+    a number of turns — get_city_states shows the cost and duration). Use
+    propose_peace to end a war with a city-state.
     """
     gs = _get_game(ctx)
     return await _logged(

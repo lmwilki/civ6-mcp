@@ -210,7 +210,7 @@ Military Engineers (requires Encampment + Armory): `build_route` builds a railro
 - `send_diplomatic_action(action="RESIDENT_EMBASSY")` — requires Writing tech
 - `form_alliance(player_id, type)` — types: MILITARY/RESEARCH/CULTURAL/ECONOMIC/RELIGIOUS; requires friendship 30t + Diplomatic Service civic
 - `propose_trade(player_id, ...)` — trade gold/GPT/resources/favor/open borders/cities. Use `mode="test"` first to see the AI's counter-offer without committing, then `mode="send"` to finalize. Cities use `city_id` from `get_trade_options`.
-- `propose_peace(player_id)` — white peace; 10t war cooldown required
+- `propose_peace(player_id)` — white peace; 10t war cooldown required. Also ends a war with a city-state (takes effect at once)
 - `get_trade_options(other_player_id)` — see what a civ has available to trade (gold, resources, favor, cities, agreements)
 - `get_pending_trades` — check incoming trade offers; `respond_to_trade(player_id, accept)` to accept/reject
 - Check `get_diplomacy` for defensive pacts before declaring war
@@ -219,6 +219,11 @@ Military Engineers (requires Encampment + Armory): `build_route` builds a railro
 **Espionage:** `get_spies` → `spy_action(spy_id, action, ...)`. Actions: `travel` to a city first, then run operations (steal tech, neutralize governors, etc.). Offensive missions only work after the spy arrives.
 
 **City-states:** `get_city_states` → `send_envoy`. Suzerainty = +1 favor/turn. Types: Scientific/Industrial/Trade/Cultural/Religious/Militaristic.
+
+War, peace and levy with a city-state use its player ID from `get_city_states`, which also shows the current war state and levy availability:
+- `send_diplomatic_action(player_id, "DECLARE_SURPRISE_WAR")` — the only kind of war against a city-state. Envoys you sent to it are lost. Delegations, friendship, denouncements and casus belli wars do not apply to city-states.
+- `propose_peace(player_id)` — immediate, no negotiation. Refused during the war cooldown, and while you are at war with the city-state's suzerain.
+- `send_diplomatic_action(player_id, "LEVY_MILITARY")` — suzerain only. Pay gold (shown as `[can levy military: N gold for T turns]`) to control the city-state's military units for T turns; they return afterwards and cannot move on the turn they are levied.
 
 **Diplomatic Favor:** earned from government tier (base +1, scales with tier), alliances (+1/t per level), suzerainties (+1/t). Spend in World Congress for Diplomatic Victory Points.
 

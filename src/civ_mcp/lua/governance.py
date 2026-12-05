@@ -19,6 +19,7 @@ from civ_mcp.lua._helpers import (
 from civ_mcp.lua.models import (
     AppointedGovernor,
     CityStateInfo,
+    CityStateOpStatus,
     DedicationChoice,
     DedicationStatus,
     EnvoyStatus,
@@ -438,7 +439,14 @@ csTypeMap["LEADER_MINOR_CIV_MILITARISTIC"] = "Militaristic"
 csTypeMap["LEADER_MINOR_CIV_RELIGIOUS"] = "Religious"
 csTypeMap["LEADER_MINOR_CIV_TRADE"] = "Trade"
 csTypeMap["LEADER_MINOR_CIV_INDUSTRIAL"] = "Industrial"
-for i = 0, 62 do
+local function safeGet(fn, default)
+    local ok, v = pcall(fn)
+    if ok and v ~= nil then return v end
+    return default
+end
+-- Stop at 61: player 62 is the Free Cities, a non-major that is not a
+-- city-state (and 63 is the barbarians).
+for i = 0, 61 do
     if Players[i] and Players[i]:IsAlive() and Players[i]:IsMajor() == false and Players[i]:IsBarbarian() == false and pDiplo:HasMet(i) then
         local cfg = PlayerConfigurations[i]
         local name = Locale.Lookup(cfg:GetPlayerName())
@@ -457,11 +465,229 @@ for i = 0, 62 do
             if sCfg then suzName = Locale.Lookup(sCfg:GetCivilizationShortDescription()) end
         end
         local canSend = pInfluence:CanGiveTokensToPlayer(i) and "1" or "0"
-        print("CS|" .. i .. "|" .. name:gsub("|","/") .. "|" .. csType .. "|" .. envoys .. "|" .. suzID .. "|" .. suzName:gsub("|","/") .. "|" .. canSend)
+        -- War and levy state: the same calls the game's CityStates.lua makes
+        -- to enable its Declare War / Make Peace / Levy Military buttons.
+        local atWar = safeGet(function() return pDiplo:IsAtWarWith(i) end, false) and "1" or "0"
+        local canWar = safeGet(function() return pDiplo:CanDeclareWarOn(i) and "1" or "0" end, "?")
+        local canPeace = safeGet(function() return pDiplo:CanMakePeaceWith(i) end, false) and "1" or "0"
+        local canLevy = safeGet(function() return pInfluence:CanLevyMilitary(i) end, false) and "1" or "0"
+        local levyCost = safeGet(function() return pInfluence:GetLevyMilitaryCost(i) end, -1)
+        local levyLimit = safeGet(function() return csInfluence:GetLevyTurnLimit() end, -1)
+        local levyCounter = safeGet(function() return csInfluence:GetLevyTurnCounter() end, -1)
+        local levyLeft = -1
+        if levyCounter >= 0 and levyLimit >= 0 then levyLeft = levyLimit - levyCounter end
+        print("CS|" .. i .. "|" .. name:gsub("|","/") .. "|" .. csType .. "|" .. envoys .. "|" .. suzID .. "|" .. suzName:gsub("|","/") .. "|" .. canSend .. "|" .. atWar .. "|" .. canWar .. "|" .. canPeace .. "|" .. canLevy .. "|" .. levyCost .. "|" .. levyLimit .. "|" .. levyLeft)
     end
 end
 print("{SENTINEL}")
 """.replace("{SENTINEL}", SENTINEL)
+
+
+# City-state operations. City-states take no diplomacy session: for them the
+# game's own UI sends plain player operations (CityStates.lua
+# OnChangeWarPeaceStatus / OnLevyMilitary, and the non-full-civ branch of
+# DeclareWarPopup.lua DeclareWar), so DiplomacyManager.RequestSession — the
+# major-civ path — returns nil.
+CITY_STATE_OPS = ("KIND", "LEVY", "WAR", "PEACE")
+
+_CITY_STATE_OP_LUA = """
+local me = Game.GetLocalPlayer()
+local target = {TARGET}
+local op = "{OP}"
+local function run()
+    local p = Players[target]
+    if p == nil or not p:IsAlive() then
+        return "KIND|OTHER|there is no living player with id " .. target
+    end
+    if target == me then return "KIND|OTHER|player " .. target .. " is yourself" end
+    if p:IsMajor() then return "KIND|MAJOR" end
+    -- Players 62 (free cities) and 63 (barbarians) are non-major too.
+    if target >= 62 or p:IsBarbarian() then
+        return "KIND|OTHER|player " .. target .. " is not a city-state (free cities or barbarians)"
+    end
+    local pDiplo = Players[me]:GetDiplomacy()
+    if not pDiplo:HasMet(target) then
+        return "KIND|OTHER|you have not met player " .. target
+    end
+    local name = Locale.Lookup(PlayerConfigurations[target]:GetPlayerName()):gsub("|", "/")
+    if op == "KIND" then return "KIND|CITY_STATE|" .. name end
+
+    local csInfluence = p:GetInfluence()
+
+    if op == "LEVY" then
+        local pInfluence = Players[me]:GetInfluence()
+        local cost = pInfluence:GetLevyMilitaryCost(target)
+        local limit = csInfluence:GetLevyTurnLimit()
+        -- CanLevyMilitary is what enables the game's Levy Military button.
+        -- The other checks only explain a refusal.
+        if not pInfluence:CanLevyMilitary(target) then
+            if csInfluence:GetSuzerain() ~= me then
+                return "ERR:NOT_SUZERAIN|Only the suzerain can levy " .. name .. "'s military, and you are not its suzerain."
+            end
+            local counter = csInfluence:GetLevyTurnCounter()
+            if counter ~= nil and counter >= 0 then
+                return "ERR:ALREADY_LEVIED|" .. name .. "'s military is already levied (" .. (limit - counter) .. " turns left)."
+            end
+            local gold = Players[me]:GetTreasury():GetGoldBalance()
+            if cost > gold then
+                return "ERR:NOT_ENOUGH_GOLD|Levying " .. name .. "'s military costs " .. cost .. " gold, you have " .. math.floor(gold) .. "."
+            end
+            return "ERR:CANNOT_LEVY|The game does not allow levying " .. name .. "'s military right now (it may have no military units)."
+        end
+        local params = {}
+        params[PlayerOperations.PARAM_PLAYER_ONE] = target
+        UI.RequestPlayerOperation(me, PlayerOperations.LEVY_MILITARY, params)
+        return "OK:LEVY_REQUESTED|" .. name .. "|" .. cost .. "|" .. limit
+    end
+
+    -- Turns until the war/peace lock ends, computed as the game's tooltip
+    -- does: minimum duration + turn the state last changed - current turn.
+    local wait = nil
+    pcall(function()
+        wait = Game.GetGameDiplomacy():GetMinPeaceDuration() + pDiplo:GetAtWarChangeTurn(target) - Game.GetCurrentGameTurn()
+    end)
+
+    local params = {}
+    params[PlayerOperations.PARAM_PLAYER_ONE] = me
+    params[PlayerOperations.PARAM_PLAYER_TWO] = target
+    if op == "WAR" then
+        if pDiplo:IsAtWarWith(target) then
+            return "ERR:ALREADY_AT_WAR|You are already at war with " .. name .. "."
+        end
+        if not pDiplo:CanDeclareWarOn(target) then
+            local why = "Possible reasons: peace was made too recently, or your civilization cannot declare surprise wars."
+            if wait ~= nil and wait > 0 then
+                why = "Peace must last " .. wait .. " more turn(s) before war can be declared."
+            end
+            return "ERR:CANNOT_DECLARE_WAR|The game does not allow declaring war on " .. name .. " right now. " .. why
+        end
+        UI.RequestPlayerOperation(me, PlayerOperations.DIPLOMACY_DECLARE_WAR, params)
+        return "OK:WAR_REQUESTED|" .. name
+    end
+    if op == "PEACE" then
+        -- CanMakePeaceWith is also true while at peace, so test the war first.
+        if not pDiplo:IsAtWarWith(target) then
+            return "ERR:NOT_AT_WAR|You are not at war with " .. name .. "."
+        end
+        if not pDiplo:CanMakePeaceWith(target) then
+            local why = "Possible reasons: war was declared too recently, or you are at war with its suzerain."
+            local forever = nil
+            pcall(function() forever = GlobalParameters.DIPLOMACY_WAR_LAST_FOREVER end)
+            local suz = csInfluence:GetSuzerain()
+            if forever == 1 or forever == true then
+                why = "Wars cannot be ended in this game."
+            elseif suz ~= nil and suz ~= -1 and suz ~= me and pDiplo:IsAtWarWith(suz) then
+                why = "You are at war with its suzerain; make peace with the suzerain first."
+            elseif wait ~= nil and wait > 0 then
+                why = "The war must last " .. wait .. " more turn(s) before peace can be made."
+            end
+            return "ERR:CANNOT_MAKE_PEACE|" .. name .. " cannot be offered peace yet. " .. why
+        end
+        UI.RequestPlayerOperation(me, PlayerOperations.DIPLOMACY_MAKE_PEACE, params)
+        return "OK:PEACE_REQUESTED|" .. name
+    end
+    return "ERR:UNKNOWN_OP|" .. op
+end
+local ok, res = pcall(run)
+if ok then
+    print(res)
+else
+    print("ERR:CITY_STATE_OP_FAILED|" .. tostring(res):gsub("|", "/"))
+end
+print("{SENTINEL}")
+"""
+
+_CITY_STATE_STATUS_LUA = """
+local me = Game.GetLocalPlayer()
+local target = {TARGET}
+local ok, err = pcall(function()
+    local csInfluence = Players[target]:GetInfluence()
+    local atWar = Players[me]:GetDiplomacy():IsAtWarWith(target) and "1" or "0"
+    local counter = csInfluence:GetLevyTurnCounter()
+    if counter == nil then counter = -1 end
+    print("CSSTATE|" .. atWar .. "|" .. counter .. "|" .. csInfluence:GetLevyTurnLimit() .. "|" .. math.floor(Players[me]:GetTreasury():GetGoldBalance()))
+end)
+if not ok then print("ERR:CITY_STATE_STATUS_FAILED|" .. tostring(err):gsub("|", "/")) end
+-- A levied unit keeps the city-state as its original owner. Listed in its
+-- own pcall so a failure here cannot hide the CSSTATE line above.
+pcall(function()
+    for _, u in Players[me]:GetUnits():Members() do
+        if u:GetX() ~= -9999 and u:GetOriginalOwner() == target then
+            local info = GameInfo.Units[u:GetType()]
+            print("LEVIED|" .. u:GetID() .. "|" .. (info and info.UnitType or "UNKNOWN") .. "|" .. u:GetX() .. "|" .. u:GetY())
+        end
+    end
+end)
+print("{SENTINEL}")
+"""
+
+
+def build_city_state_op(player_id: int, op: str) -> str:
+    """One city-state operation, or a player classification (InGame context).
+
+    ``op`` is ``KIND`` (is this player a major civ, a city-state or neither),
+    ``LEVY`` (levy its military), ``WAR`` (declare war) or ``PEACE`` (make
+    peace). The operations and their parameters are the ones the game's UI
+    sends:
+
+    - ``PlayerOperations.LEVY_MILITARY``, PARAM_PLAYER_ONE = city-state
+    - ``PlayerOperations.DIPLOMACY_DECLARE_WAR``, PARAM_PLAYER_ONE = us,
+      PARAM_PLAYER_TWO = city-state
+    - ``PlayerOperations.DIPLOMACY_MAKE_PEACE``, same two parameters
+
+    Prints one line: ``KIND|MAJOR``, ``KIND|CITY_STATE|<name>``,
+    ``KIND|OTHER|<why>`` (for KIND, and for any op sent to a player that is
+    not a city-state), ``OK:LEVY_REQUESTED|<name>|<gold>|<turns>``,
+    ``OK:WAR_REQUESTED|<name>``, ``OK:PEACE_REQUESTED|<name>`` or
+    ``ERR:<CODE>|<reason>``.
+
+    A request's effect is not visible in the same script — confirm it on a
+    later round-trip with :func:`build_city_state_status`.
+    """
+    if op not in CITY_STATE_OPS:
+        raise ValueError(f"Unknown city-state op: {op!r}")
+    return (
+        _CITY_STATE_OP_LUA.replace("{TARGET}", str(int(player_id)))
+        .replace("{OP}", op)
+        .replace("{SENTINEL}", SENTINEL)
+    )
+
+
+def build_city_state_status(player_id: int) -> str:
+    """War state, levy state and levied units for one city-state (InGame context).
+
+    Prints ``CSSTATE|<at war 0/1>|<levy turn counter, -1 = none>|<levy turn
+    limit>|<our gold>`` and one ``LEVIED|<unit id>|<UNIT_TYPE>|<x>|<y>`` per
+    unit of ours whose original owner is the city-state.
+    """
+    return _CITY_STATE_STATUS_LUA.replace("{TARGET}", str(int(player_id))).replace(
+        "{SENTINEL}", SENTINEL
+    )
+
+
+def parse_city_state_status(lines: list[str]) -> CityStateOpStatus | None:
+    """Parse CSSTATE| and LEVIED| lines. None when no CSSTATE line was read."""
+    status: CityStateOpStatus | None = None
+    levied: list[tuple[int, str, int, int]] = []
+    for line in lines:
+        parts = line.split("|")
+        try:
+            if line.startswith("CSSTATE|") and len(parts) >= 5:
+                status = CityStateOpStatus(
+                    at_war=parts[1] == "1",
+                    levy_turn_counter=_int(parts[2]),
+                    levy_turn_limit=_int(parts[3]),
+                    gold=_int(parts[4]),
+                )
+            elif line.startswith("LEVIED|") and len(parts) >= 5:
+                levied.append(
+                    (_int(parts[1]), parts[2], _int(parts[3]), _int(parts[4]))
+                )
+        except ValueError:
+            continue
+    if status is not None:
+        status.levied_units = levied
+    return status
 
 
 def build_send_envoy(city_state_player_id: int) -> str:
@@ -866,6 +1092,14 @@ def parse_city_states_response(lines: list[str]) -> EnvoyStatus:
                         suzerain_id=int(parts[5]),
                         suzerain_name=parts[6],
                         can_send_envoy=parts[7] == "1",
+                        # parts[8:15] are absent in output from older queries
+                        at_war=len(parts) > 8 and parts[8] == "1",
+                        can_declare_war=len(parts) <= 9 or parts[9] != "0",
+                        can_make_peace=len(parts) > 10 and parts[10] == "1",
+                        can_levy=len(parts) > 11 and parts[11] == "1",
+                        levy_cost=_int(parts[12]) if len(parts) > 12 else -1,
+                        levy_turn_limit=_int(parts[13]) if len(parts) > 13 else -1,
+                        levy_turns_left=_int(parts[14]) if len(parts) > 14 else -1,
                     )
                 )
 
