@@ -133,3 +133,46 @@ def test_auto_boot_retries_a_failed_load_then_stops(monkeypatch):
     asyncio.run(server._auto_boot(Conn(), "0A_GROUND_CONTROL"))
     assert loads == ["0A_GROUND_CONTROL", "0A_GROUND_CONTROL"]
     assert clicked == []
+
+
+def test_auto_boot_skips_continue_the_loader_already_clicked(monkeypatch):
+    """Menu loads click CONTINUE GAME themselves. Auto-boot must not hunt for
+    it again: on a live map that ends in blind positional clicks."""
+
+    async def load(conn, name):
+        return (
+            "Save loading (54s). Steps: Clicked Single Player, Clicked Load "
+            "Game, Selected save 0A_GROUND_CONTROL, Clicked CONTINUE"
+        )
+
+    class Conn:
+        gamecore_index = None
+
+        async def connect(self):
+            return None
+
+        async def reconnect(self):
+            self.gamecore_index = 1
+
+        async def execute_read(self, lua, timeout=5.0):
+            raise ConnectionError("stop after the ready check")
+
+    async def no_sleep(_s):
+        return None
+
+    clicks = []
+    monkeypatch.setattr("civ_mcp.game_lifecycle.load_game_save", load)
+    monkeypatch.setattr("civ_mcp.game_lifecycle.clear_mcp_autosaves", lambda: None)
+    monkeypatch.setattr(game_launcher, "_launch_game_sync", lambda: "running")
+    monkeypatch.setattr(game_launcher, "_click_text", lambda *a, **k: clicks.append(a))
+    monkeypatch.setattr(
+        game_launcher, "_click_continue_positional", lambda: clicks.append("grid")
+    )
+    monkeypatch.setattr(server.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(server.heartbeat, "write", lambda *_a, **_k: None)
+
+    try:
+        asyncio.run(server._auto_boot(Conn(), "0A_GROUND_CONTROL"))
+    except ConnectionError:
+        pass
+    assert clicks == []

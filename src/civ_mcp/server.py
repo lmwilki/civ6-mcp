@@ -192,16 +192,23 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
     # click grid if OCR fails. Verify the click actually worked by
     # checking for Lua states (only available once in-game, not on leader
     # screen).
-    log.info("Auto-boot: waiting 15s for save to load...")
-    await asyncio.sleep(15)
-    clicked = await asyncio.to_thread(
-        lambda: game_launcher._click_text("CONTINUE", timeout=105, post_delay=1),
-    )
-    if clicked:
-        log.info("Auto-boot: clicked CONTINUE GAME via OCR")
+    if "Clicked CONTINUE" in result:
+        # Menu navigation already clicked CONTINUE GAME. Hunting for it again
+        # would end in blind positional clicks on the live map, landing on
+        # whatever window is in front.
+        log.info("Auto-boot: leader screen already dismissed by the loader")
+        clicked = True
     else:
-        log.warning("Auto-boot: OCR missed CONTINUE — using positional click grid")
-        await asyncio.to_thread(game_launcher._click_continue_positional)
+        log.info("Auto-boot: waiting 15s for save to load...")
+        await asyncio.sleep(15)
+        clicked = await asyncio.to_thread(
+            lambda: game_launcher._click_text("CONTINUE", timeout=105, post_delay=1),
+        )
+        if clicked:
+            log.info("Auto-boot: clicked CONTINUE GAME via OCR")
+        else:
+            log.warning("Auto-boot: OCR missed CONTINUE — using positional click grid")
+            await asyncio.to_thread(game_launcher._click_continue_positional)
 
     # Verify the click worked — Lua states only appear once past the
     # leader screen into gameplay. Retry positional click if needed.
