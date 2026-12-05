@@ -15,7 +15,7 @@ export function ThemeToggle() {
   );
 
   if (!mounted) {
-    return <div className="h-8 w-8" />; // placeholder to avoid layout shift
+    return <div className="h-10 w-10" />; // placeholder to avoid layout shift
   }
 
   const isDark = theme === "dark";
@@ -23,7 +23,7 @@ export function ThemeToggle() {
   return (
     <button
       onClick={() => setTheme(isDark ? "light" : "dark")}
-      className="flex h-8 w-8 items-center justify-center rounded-sm text-marble-600 transition-colors hover:bg-marble-200 hover:text-marble-700"
+      className="-mr-2 flex h-10 w-10 items-center justify-center rounded-sm text-marble-600 transition-colors hover:bg-marble-200 hover:text-marble-700"
       aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
     >
       {isDark ? (

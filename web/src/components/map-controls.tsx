@@ -48,7 +48,7 @@ export function MapControls({
   onCancelExport,
 }: MapControlsProps) {
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex items-center gap-2 sm:gap-3">
       <button
         onClick={onReset}
         disabled={!!exporting}
@@ -88,7 +88,7 @@ export function MapControls({
         disabled={!!exporting}
         aria-label="Turn navigation"
         onChange={(e) => onSeek(Number(e.target.value))}
-        className="flex-1 accent-gold-dark disabled:opacity-30"
+        className="min-w-0 flex-1 accent-gold-dark disabled:opacity-30"
       />
 
       <button

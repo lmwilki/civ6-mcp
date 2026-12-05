@@ -10,7 +10,7 @@ import { ProgressPanel } from "@/components/progress-panel";
 import { ReflectionsPanel } from "@/components/reflections-panel";
 import { SparklineSidebar } from "@/components/sparkline-sidebar";
 import { useDiarySummary, useDiaryTurn } from "@/lib/use-diary";
-import { OutcomeBanner, statusColor } from "@/components/game-status-badge";
+import { OutcomeBanner } from "@/components/game-status-badge";
 import { CivSymbol } from "@/components/civ-icon";
 import { useTurnNavigation } from "@/lib/use-turn-navigation";
 import {
@@ -87,7 +87,7 @@ export function GameDiaryView({ filename }: GameDiaryViewProps) {
     <>
       {/* Turn navigation */}
       <div className="shrink-0 border-b border-marble-300 bg-marble-50/50 px-3 py-2 sm:px-6">
-        <div className="mx-auto flex max-w-4xl items-center justify-center gap-1">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-center gap-x-1 gap-y-1">
           <button onClick={goFirst} disabled={index === 0} aria-label="First entry" className="rounded-sm p-2.5 text-marble-600 transition-colors hover:bg-marble-200 hover:text-marble-700 disabled:opacity-30" title="First entry (Home)">
             <ChevronsLeft className="h-5 w-5" />
           </button>
@@ -117,21 +117,6 @@ export function GameDiaryView({ filename }: GameDiaryViewProps) {
           {navTurns[index] !== undefined && (
             <span className={`ml-2 font-mono text-xs tabular-nums transition-opacity ${isStale ? "text-marble-600 opacity-60" : "text-marble-600"}`}>
               Turn {navTurns[index]}
-            </span>
-          )}
-          {outcome && (
-            <span
-              className="ml-1.5 inline-flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-800"
-              style={{
-                backgroundColor: outcome.result === "victory" ? "var(--status-victory-bg)" : "var(--status-defeat-bg)",
-              }}
-            >
-              <span
-                aria-hidden="true"
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: statusColor(outcome.result === "victory" ? "victory" : "defeat") }}
-              />
-              {outcome.result === "victory" ? "Victory" : "Defeat"} T{outcome.turn}
             </span>
           )}
         </div>

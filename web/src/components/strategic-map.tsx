@@ -848,13 +848,13 @@ function MapRenderer({ gameId, mapData, spatialMap, spatialTurns }: {
   // ── UI ────────────────────────────────────────────────────────────────
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4 px-3 py-6 sm:px-6">
+    <div className="mx-auto w-full max-w-5xl space-y-4 px-4 py-6 sm:px-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <h2 className="font-display text-lg font-semibold text-marble-800">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h2 className="section-head">
           Map
         </h2>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {attentionData && (
             <button
               onClick={() => setShowAttention((s) => !s)}

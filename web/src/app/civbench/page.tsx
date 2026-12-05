@@ -73,10 +73,10 @@ function ScenarioCard({
         className="w-1.5 shrink-0 rounded-l-sm"
         style={{ backgroundColor: accentColor }}
       />
-      <div className="flex-1 px-4 py-3.5 space-y-3">
+      <div className="min-w-0 flex-1 px-4 py-3.5 space-y-3">
         {/* Header: letter + name + status + difficulty */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-sm tabular-nums text-marble-600">
               {scenario.letter}
             </span>

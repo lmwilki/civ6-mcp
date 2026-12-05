@@ -1,9 +1,8 @@
-import { NavBar } from "./nav-bar";
+import { NavBar, type NavSection } from "./nav-bar";
 import { GITHUB_URL, PAPER_URL } from "@/lib/site-links";
 
 interface PageShellProps {
-  active: "home" | "about" | "docs" | "games" | "leaderboard";
-  turn?: number | null;
+  active: NavSection;
   footer?: boolean;
   children: React.ReactNode;
 }
@@ -22,14 +21,13 @@ export function SkipLink({ target = "content" }: { target?: string }) {
 
 export function PageShell({
   active,
-  turn,
   footer = true,
   children,
 }: PageShellProps) {
   return (
     <div className="flex min-h-screen flex-col">
       <SkipLink />
-      <NavBar active={active} turn={turn} />
+      <NavBar active={active} />
       <div id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
         {children}
       </div>
