@@ -194,6 +194,62 @@ class TestTunerReads:
         assert bytes(reader._buffer) == stalled
         assert tuner_client.mid_message(reader)
 
+    def test_drain_buffered_takes_a_message_completed_as_time_runs_out(
+        self, monkeypatch
+    ):
+        """The rest arriving just as the timeout fires is not left behind.
+
+        Left in the buffer, the message would look finished, so mid_message()
+        would not report it and the next command would read it.
+        """
+        late = out("late")
+        cut = tuner_client.HEADER_SIZE + 3
+
+        async def go():
+            reader = asyncio.StreamReader()
+            reader.feed_data(late[:cut])
+
+            async def times_out_as_the_rest_arrives(aw, timeout):
+                aw.close()
+                reader.feed_data(late[cut:])
+                raise asyncio.TimeoutError
+
+            with monkeypatch.context() as m:
+                m.setattr(asyncio, "wait_for", times_out_as_the_rest_arrives)
+                drained = await tuner_client.drain_buffered(reader)
+            return [msg.payload for msg in drained], reader
+
+        drained, reader = asyncio.run(go())
+        assert drained == ["O\x00InGame: late"]
+        assert bytes(reader._buffer) == b""
+        assert not tuner_client.mid_message(reader)
+
+    @pytest.mark.parametrize(
+        "cut", [tuner_client.HEADER_SIZE, tuner_client.HEADER_SIZE + 3]
+    )
+    def test_a_timed_read_puts_back_the_header_of_a_stalled_message(
+        self, monkeypatch, cut
+    ):
+        """A body that does not come leaves the stream at its message's start."""
+        monkeypatch.setattr(tuner_client, "BODY_TIMEOUT_SECONDS", 0.05)
+        stalled = out("stalled")
+
+        async def go():
+            reader = asyncio.StreamReader()
+            reader.feed_data(out("a") + stalled[:cut])
+            drained = await tuner_client.drain_messages_until(reader, now() + 0.02)
+            left = bytes(reader._buffer)
+            stuck = tuner_client.mid_message(reader)
+            reader.feed_data(stalled[cut:])
+            late = await tuner_client.recv_message_timeout(reader, timeout=0.1)
+            return [m.payload for m in drained], left, stuck, late.payload
+
+        drained, left, stuck, late = asyncio.run(go())
+        assert drained == ["O\x00InGame: a"]
+        assert left == stalled[:cut]
+        assert stuck
+        assert late == "O\x00InGame: stalled"
+
     def test_mid_message(self):
         async def go():
             reader = asyncio.StreamReader()
@@ -412,6 +468,19 @@ class TestRoundTrips:
 class TestStuckStream:
     """A stale message that stops arriving partway must not reach a reply."""
 
+    @staticmethod
+    def reconnect_to(conn: GameConnection, fresh: FakeGame) -> list[None]:
+        """Make conn.reconnect() switch to ``fresh``. Returns its calls."""
+        calls = []
+
+        async def reconnect():
+            calls.append(None)
+            conn._reader, conn._writer = fresh.reader, fresh
+            conn._resync = False
+
+        conn.reconnect = reconnect
+        return calls
+
     def test_reconnects_before_sending_and_runs_nothing_twice(self, monkeypatch):
         monkeypatch.setattr(tuner_client, "PARTIAL_MESSAGE_TIMEOUT_SECONDS", 0.05)
         stale = out("stale")
@@ -426,24 +495,48 @@ class TestStuckStream:
         async def go():
             conn, old = make_conn(old_script)
             fresh = FakeGame(lambda lua: reply("second"))
-            reconnects = 0
-
-            async def reconnect():
-                nonlocal reconnects
-                reconnects += 1
-                conn._reader, conn._writer = fresh.reader, fresh
-                conn._resync = False
-
-            conn.reconnect = reconnect
+            reconnects = self.reconnect_to(conn, fresh)
             first = await conn.execute_read(first_lua)
             second = await conn.execute_read(READ)
             await asyncio.sleep(0.35)  # the stale rest lands on the old stream
-            return first, second, reconnects, old.sent, fresh.sent
+            return first, second, len(reconnects), old.sent, fresh.sent
 
         first, second, reconnects, old_sent, fresh_sent = asyncio.run(go())
         assert (first, second) == (["first"], ["second"])
         assert reconnects == 1
         assert [lua for _, lua in old_sent] == [first_lua]
+        assert [lua for _, lua in fresh_sent] == [READ]
+
+    def test_a_body_that_stalls_during_the_settle_drain(self, monkeypatch):
+        """The settle drain reads a header whose body does not come.
+
+        The header goes back on the stream, so the next command sees the
+        stuck message and is sent on a fresh connection, once.
+        """
+        monkeypatch.setattr(tuner_client, "BODY_TIMEOUT_SECONDS", 0.05)
+        monkeypatch.setattr(tuner_client, "PARTIAL_MESSAGE_TIMEOUT_SECONDS", 0.05)
+        stale = out("stale")
+        header, rest = (
+            stale[: tuner_client.HEADER_SIZE],
+            stale[tuner_client.HEADER_SIZE :],
+        )
+
+        def old_script(lua):
+            # The header comes in the settle window, its body far too late.
+            return reply("OK") + [(0.1, header), (1.0, rest)]
+
+        async def go():
+            conn, old = make_conn(old_script)
+            fresh = FakeGame(lambda lua: reply("second"))
+            reconnects = self.reconnect_to(conn, fresh)
+            first = await conn.execute_write(MOVE)
+            second = await conn.execute_read(READ)
+            return first, second, len(reconnects), old.sent, fresh.sent
+
+        first, second, reconnects, old_sent, fresh_sent = asyncio.run(go())
+        assert (first, second) == (["OK"], ["second"])
+        assert reconnects == 1
+        assert [lua for _, lua in old_sent] == [MOVE]
         assert [lua for _, lua in fresh_sent] == [READ]
 
     def test_no_reconnect_when_the_stream_is_clean(self):
