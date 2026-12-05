@@ -35,16 +35,31 @@ The site is a static export served by Cloudflare Workers static assets at
 https://civ6-mcp.lwilko.com. There is no server: pages are plain files in
 `out/`, and game data is read in the browser from Convex.
 
+GitHub Actions deploys it (`.github/workflows/deploy-web.yml`):
+
+- on every push to `main` that touches `web/`;
+- every three hours, so new games get their pages;
+- by hand: Actions, "Deploy website", "Run workflow".
+
+Each run deploys the Convex functions, then builds and uploads the site.
+
+The workflow reads the repository secrets `CLOUDFLARE_API_TOKEN` and
+`CONVEX_DEPLOY_KEY`, and the repository variables `CLOUDFLARE_ACCOUNT_ID`,
+`NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_BLOB_BASE_URL`.
+
+To deploy from a local checkout instead:
+
 ```bash
 NEXT_PUBLIC_CONVEX_URL=... NEXT_PUBLIC_BLOB_BASE_URL=... bun run deploy
 ```
 
 `bun run deploy` runs `next build` and then `wrangler deploy` (see
-`wrangler.jsonc`). Things to know:
+`wrangler.jsonc`, which carries the production domain). Things to know:
 
 - The build asks Convex for the list of games and writes one page per game.
   A game that first appears after a build has no page until the next deploy.
+  The build fails rather than publish a site with no games.
 - `next dev` keeps the two disk-reading API routes (`route.local.ts`) for
   watching a local game; they are left out of the export.
 - Response headers are in `public/_headers`.
-- Convex functions are deployed separately: `bunx convex deploy`.
+- Convex functions deploy with `bunx convex deploy`.
