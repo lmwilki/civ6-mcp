@@ -2014,6 +2014,10 @@ def _wait_for_main_menu(
     screen or a word inside the legal text.
     """
     _require_gui_deps()
+    if sys.platform != "win32":
+        # mss and Quartz capture the screen, so the game must be on top. On
+        # Windows the capture reads the window itself (see _wait_for_text).
+        _bring_to_front()
     start = time.time()
     splash_clicks = 0
     results: list[tuple[str, int, int, int, int]] = []

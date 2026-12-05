@@ -104,6 +104,36 @@ def test_load_failed(result, failed):
     assert server._load_failed(result) is failed
 
 
+@pytest.mark.parametrize(
+    ("result", "retry"),
+    [
+        ("FAILED: Could not find 'Single Player' on main menu.", True),
+        ("FAILED: Could not find 'Load Game' button.", True),
+        # The game is left on the save list, where a retry cannot start
+        ("FAILED: Save 'X' not found. Steps completed: Clicked Load Game", False),
+        ("Error: Save 'X' not found in Lua query or on filesystem.", False),
+        ("Save loading (49s). Steps: Clicked Single Player", False),
+    ],
+)
+def test_load_retryable(result, retry):
+    assert server._load_retryable(result) is retry
+
+
+def test_focuses_before_screen_capture_off_windows(screens, monkeypatch):
+    focused = []
+    monkeypatch.setattr(
+        game_launcher, "_bring_to_front", lambda pid=None: focused.append(1)
+    )
+    monkeypatch.setattr(game_launcher.sys, "platform", "linux")
+    screens["script"] = [MAIN_MENU]
+    game_launcher._wait_for_main_menu(timeout=5)
+    assert focused == [1]
+    focused.clear()
+    monkeypatch.setattr(game_launcher.sys, "platform", "win32")
+    game_launcher._wait_for_main_menu(timeout=5)
+    assert focused == []
+
+
 def test_auto_boot_retries_a_failed_load_then_stops(monkeypatch):
     """A failed load is retried once; a second failure ends auto-boot
     before the leader-screen CONTINUE click."""
@@ -135,24 +165,35 @@ def test_auto_boot_retries_a_failed_load_then_stops(monkeypatch):
     assert clicked == []
 
 
-def test_auto_boot_skips_continue_the_loader_already_clicked(monkeypatch):
-    """Menu loads click CONTINUE GAME themselves. Auto-boot must not hunt for
-    it again: on a live map that ends in blind positional clicks."""
+LOADER_CLICKED = (
+    "Save loading (54s). Steps: Clicked Single Player, Clicked Load "
+    "Game, Selected save 0A_GROUND_CONTROL, Clicked CONTINUE"
+)
+
+
+@pytest.fixture
+def boot(monkeypatch):
+    """Run _auto_boot against a load that reports the loader's CONTINUE click.
+
+    ``ready_after`` is how many reconnects pass before GameCore appears.
+    Records every click; stops right after the game-ready check.
+    """
+    state = {"ready_after": 0, "clicks": [], "ocr_finds": False}
 
     async def load(conn, name):
-        return (
-            "Save loading (54s). Steps: Clicked Single Player, Clicked Load "
-            "Game, Selected save 0A_GROUND_CONTROL, Clicked CONTINUE"
-        )
+        return LOADER_CLICKED
 
     class Conn:
         gamecore_index = None
+        tries = 0
 
         async def connect(self):
             return None
 
         async def reconnect(self):
-            self.gamecore_index = 1
+            self.tries += 1
+            if self.tries > state["ready_after"]:
+                self.gamecore_index = 1
 
         async def execute_read(self, lua, timeout=5.0):
             raise ConnectionError("stop after the ready check")
@@ -160,19 +201,41 @@ def test_auto_boot_skips_continue_the_loader_already_clicked(monkeypatch):
     async def no_sleep(_s):
         return None
 
-    clicks = []
+    def click_text(*a, **k):
+        state["clicks"].append(a[0])
+        return state["ocr_finds"]
+
     monkeypatch.setattr("civ_mcp.game_lifecycle.load_game_save", load)
     monkeypatch.setattr("civ_mcp.game_lifecycle.clear_mcp_autosaves", lambda: None)
     monkeypatch.setattr(game_launcher, "_launch_game_sync", lambda: "running")
-    monkeypatch.setattr(game_launcher, "_click_text", lambda *a, **k: clicks.append(a))
+    monkeypatch.setattr(game_launcher, "_click_text", click_text)
     monkeypatch.setattr(
-        game_launcher, "_click_continue_positional", lambda: clicks.append("grid")
+        game_launcher,
+        "_click_continue_positional",
+        lambda: state["clicks"].append("grid"),
     )
     monkeypatch.setattr(server.asyncio, "sleep", no_sleep)
     monkeypatch.setattr(server.heartbeat, "write", lambda *_a, **_k: None)
 
-    try:
-        asyncio.run(server._auto_boot(Conn(), "0A_GROUND_CONTROL"))
-    except ConnectionError:
-        pass
-    assert clicks == []
+    def run():
+        try:
+            asyncio.run(server._auto_boot(Conn(), "0A_GROUND_CONTROL"))
+        except ConnectionError:
+            pass
+        return state["clicks"]
+
+    state["run"] = run
+    return state
+
+
+def test_auto_boot_skips_continue_the_loader_already_clicked(boot):
+    """Menu loads click CONTINUE GAME themselves. Auto-boot must not hunt for
+    it again: on a live map that ends in blind positional clicks."""
+    assert boot["run"]() == []
+
+
+def test_a_swallowed_loader_click_falls_back_to_the_search(boot):
+    """No game 10s after the loader's click: look for CONTINUE, then fall
+    back to positional clicks if OCR misses it."""
+    boot["ready_after"] = 25
+    assert boot["run"]() == ["CONTINUE", "grid"]

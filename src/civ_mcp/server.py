@@ -71,6 +71,15 @@ def _load_failed(result: str) -> bool:
     return result.startswith(("FAILED", "Error"))
 
 
+def _load_retryable(result: str) -> bool:
+    """True when a failed menu load left the game on the main menu.
+
+    A missing save leaves it on the save list (or there is no such file), so
+    a retry, which starts by looking for "Single Player", cannot help.
+    """
+    return result.startswith("FAILED") and not result.startswith("FAILED: Save '")
+
+
 async def _auto_boot(conn: GameConnection, save_name: str) -> None:
     """Launch game and load a save before MCP tools become available.
 
@@ -173,7 +182,7 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
     log.info("Auto-boot: loading save '%s'...", save_name)
     result = await load_game_save(conn, save_name)
     log.info("Auto-boot: load result: %s", result)
-    if _load_failed(result):
+    if _load_retryable(result):
         log.warning("Auto-boot: load failed, retrying once...")
         await asyncio.sleep(5)
         result = await load_game_save(conn, save_name)
@@ -192,10 +201,12 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
     # click grid if OCR fails. Verify the click actually worked by
     # checking for Lua states (only available once in-game, not on leader
     # screen).
-    if "Clicked CONTINUE" in result:
+    loader_clicked = "Clicked CONTINUE" in result
+    if loader_clicked:
         # Menu navigation already clicked CONTINUE GAME. Hunting for it again
         # would end in blind positional clicks on the live map, landing on
-        # whatever window is in front.
+        # whatever window is in front. If the click was swallowed, the
+        # check below finds no GameCore and looks for the button then.
         log.info("Auto-boot: leader screen already dismissed by the loader")
         clicked = True
     else:
@@ -227,7 +238,17 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
         # Retry positional click every 10s in case the first click missed
         if attempt > 0 and attempt % 10 == 0:
             heartbeat.write("loading")  # keep heartbeat fresh during retry
-            if not clicked:
+            if loader_clicked and attempt == 10:
+                # No game after the loader's click: it may have been swallowed.
+                # Look for the button; if OCR misses it, positional clicks
+                # follow on later attempts.
+                log.info("Auto-boot: no game yet after the loader's click")
+                clicked = await asyncio.to_thread(
+                    lambda: game_launcher._click_text(
+                        "CONTINUE", timeout=5, post_delay=1
+                    ),
+                )
+            elif not clicked:
                 log.info("Auto-boot: retrying positional click (attempt %d)", attempt)
                 await asyncio.to_thread(game_launcher._click_continue_positional)
         await asyncio.sleep(1)
