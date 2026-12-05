@@ -44,7 +44,13 @@ from civ_mcp.telemetry import (
     LocalSink,
     TelemetryEmitter,
 )
-from civ_mcp.settings import AUTO_RECOVER_ENV, auto_recover_enabled, env_flag
+from civ_mcp.settings import (
+    AUTO_RECOVER_ENV,
+    HTTP_PATH,
+    auto_recover_enabled,
+    env_flag,
+    transport_settings,
+)
 from civ_mcp.web_api import (
     DISABLE_WEB_ENV,
     ENABLE_WEB_ENV,
@@ -3090,4 +3096,30 @@ def main():
     if os.environ.get("CIV_MCP_DISABLE_LUA"):
         mcp._tool_manager.remove_tool("run_lua")
 
-    mcp.run(transport="stdio")
+    try:
+        transport = transport_settings()
+    except ValueError as e:
+        sys.exit(f"civ-mcp: {e}")
+
+    if transport.transport == "stdio":
+        mcp.run(transport="stdio")
+        return
+
+    # Streamable HTTP: one server process (and one game connection, opened
+    # by the lifespan, which the SDK enters once) shared by every client.
+    log.info("MCP server listening on %s (streamable HTTP)", transport.url)
+    if not transport.loopback_only:
+        # The SDK only checks Host/Origin headers (DNS rebinding protection)
+        # for loopback binds, and the tools include run_lua and kill_game.
+        log.warning(
+            "MCP server is reachable from other machines at %s with no "
+            "authentication: anyone who can connect can run every tool, "
+            "including run_lua. Only do this on a network you trust.",
+            transport.url,
+        )
+    mcp.run(
+        transport="streamable-http",
+        host=transport.host,
+        port=transport.port,
+        streamable_http_path=HTTP_PATH,
+    )
