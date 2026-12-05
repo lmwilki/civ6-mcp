@@ -157,11 +157,7 @@ export function OutcomeBanner({ outcome }: { outcome: GameOutcome }) {
     <div
       role="status"
       aria-label={isVictory ? `Victory: ${vt.label}` : `Defeat: ${vt.label} victory by ${outcome.winnerCiv}`}
-      className={`mx-auto w-full max-w-2xl rounded-sm border px-4 py-3 motion-reduce:animate-none ${
-        isVictory
-          ? "animate-[banner-enter_0.4s_ease-out,victory-glow_3s_ease-in-out_0.5s_infinite]"
-          : "animate-[banner-enter_0.4s_ease-out]"
-      }`}
+      className="mx-auto w-full max-w-2xl animate-[banner-enter_0.4s_ease-out] rounded-sm border px-4 py-3 motion-reduce:animate-none"
       style={{ backgroundColor: bgColor, borderColor }}
     >
       <div className="flex items-center gap-3">
