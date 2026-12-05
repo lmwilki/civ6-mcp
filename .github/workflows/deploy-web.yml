@@ -35,9 +35,9 @@ jobs:
       - run: bun install --frozen-lockfile
 
       # Convex functions (web/convex) used to be deployed by the Vercel build.
-      # Scheduled runs only rebuild the pages; the backend changes only with code.
+      # Every run deploys them, scheduled ones too: a waiting push run can be
+      # replaced by a scheduled one, and pushing unchanged functions is a no-op.
       - name: Deploy Convex functions
-        if: github.event_name != 'schedule'
         run: bunx convex deploy -y
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}

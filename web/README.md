@@ -37,9 +37,11 @@ https://civ6-mcp.lwilko.com. There is no server: pages are plain files in
 
 GitHub Actions deploys it (`.github/workflows/deploy-web.yml`):
 
-- on every push to `main` that touches `web/`: Convex functions, then the site;
-- every three hours: the site only, so new games get their pages;
+- on every push to `main` that touches `web/`;
+- every three hours, so new games get their pages;
 - by hand: Actions, "Deploy website", "Run workflow".
+
+Each run deploys the Convex functions, then builds and uploads the site.
 
 The workflow reads the repository secrets `CLOUDFLARE_API_TOKEN` and
 `CONVEX_DEPLOY_KEY`, and the repository variables `CLOUDFLARE_ACCOUNT_ID`,
