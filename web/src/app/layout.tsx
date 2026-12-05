@@ -1,5 +1,10 @@
 import type { Metadata } from "next";
-import { Cinzel, Cormorant_Garamond, JetBrains_Mono } from "next/font/google";
+import {
+  Cinzel,
+  Cormorant_Garamond,
+  JetBrains_Mono,
+  Source_Sans_3,
+} from "next/font/google";
 import { ThemeProvider } from "next-themes";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ConvexClientProvider } from "@/components/convex-provider";
@@ -7,22 +12,36 @@ import { ConsoleEgg } from "@/components/console-egg";
 import { SHARE_IMAGE } from "@/lib/site-links";
 import "./globals.css";
 
+// Type roles (see globals.css):
+// - Source Sans 3: the text face. Body, UI, nav, metadata, model names.
+// - Cinzel: the game world. Wordmark, page titles, section heads, civ,
+//   leader and victory names. Bold only, never below 14px.
+// - Cormorant Garamond: the one display statement at the top of the home page.
+// - JetBrains Mono: numbers, IDs and turns only.
+const sourceSans = Source_Sans_3({
+  variable: "--font-source-sans",
+  subsets: ["latin"],
+  weight: ["400", "600"],
+  style: ["normal", "italic"],
+});
+
 const cinzel = Cinzel({
   variable: "--font-cinzel",
   subsets: ["latin"],
-  weight: ["400", "700"],
+  weight: ["700"],
 });
 
 const cormorant = Cormorant_Garamond({
   variable: "--font-cormorant",
   subsets: ["latin"],
-  weight: ["400", "500", "600"],
+  weight: ["500"],
+  style: ["normal", "italic"],
 });
 
 const jetbrains = JetBrains_Mono({
   variable: "--font-jetbrains",
   subsets: ["latin"],
-  weight: ["400", "700"],
+  weight: ["400", "600"],
 });
 
 export const metadata: Metadata = {
@@ -56,10 +75,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body
-        className={`${cinzel.variable} ${cormorant.variable} ${jetbrains.variable} antialiased`}
-      >
+    // The font variables sit on <html>, where --font-sans is resolved for the
+    // whole page. On <body> they came too late and the OS font was used.
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`${sourceSans.variable} ${cinzel.variable} ${cormorant.variable} ${jetbrains.variable}`}
+    >
+      <body className="antialiased">
         <ConvexClientProvider>
           <ThemeProvider
             attribute="class"

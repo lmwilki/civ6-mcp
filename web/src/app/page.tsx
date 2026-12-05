@@ -71,7 +71,7 @@ export default function LandingPage() {
           <div className="lg:pr-12">
             {/* The project */}
             <section>
-              <h2 className="font-display text-3xl font-bold tracking-[0.08em] uppercase text-marble-800">
+              <h2 className="page-title">
                 civ6-mcp
               </h2>
               <p className="mt-3 text-xl leading-relaxed text-marble-600">
@@ -87,7 +87,7 @@ export default function LandingPage() {
 
             {/* Capabilities */}
             <section>
-              <h3 className="mb-4 font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+              <h3 className="mb-4 section-head">
                 70+ Tools
               </h3>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -98,7 +98,7 @@ export default function LandingPage() {
                   >
                     <div className="flex items-center gap-2">
                       <CivIcon icon={cap.icon} color={cap.color} size="sm" />
-                      <h4 className="font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-700">
+                      <h4 className="section-head">
                         {cap.title}
                       </h4>
                     </div>
@@ -115,7 +115,7 @@ export default function LandingPage() {
 
             {/* Archive */}
             <section>
-              <h3 className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+              <h3 className="section-head">
                 Game Archive
               </h3>
               <p className="mt-2 text-sm text-marble-600">
@@ -140,7 +140,7 @@ export default function LandingPage() {
           <aside className="pt-2 lg:pt-0 lg:sticky lg:top-6 lg:self-start lg:pl-12 space-y-6">
             {/* CivBench header */}
             <div>
-              <h3 className="font-display text-3xl font-bold tracking-[0.08em] uppercase text-marble-800">
+              <h3 className="page-title">
                 CivBench
               </h3>
               <p className="mt-1 text-sm text-marble-500">
@@ -157,7 +157,7 @@ export default function LandingPage() {
 
             {/* Recent Games */}
             <div>
-              <h3 className="mb-3 flex items-center gap-1.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+              <h3 className="mb-3 flex items-center gap-1.5 section-head">
                 <CivIcon
                   icon={ScrollText}
                   color={CIV6_COLORS.goldMetal}

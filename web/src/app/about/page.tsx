@@ -69,9 +69,10 @@ export default function AboutPage() {
   return (
     <PageShell active="about">
       <main className="flex-1">
-        <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-10">
+        <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-10">
+        <div className="measure">
           {/* Hero */}
-          <h1 className="font-display text-3xl font-bold tracking-[0.08em] uppercase text-marble-800">
+          <h1 className="page-title">
             About civ6-mcp
           </h1>
           <p className="mt-4 text-base leading-relaxed text-marble-600">
@@ -110,7 +111,7 @@ export default function AboutPage() {
 
           {/* Architecture */}
           <section>
-            <h2 className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h2 className="section-head">
               How It Works
             </h2>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
@@ -152,7 +153,7 @@ export default function AboutPage() {
 
           {/* Seven domains */}
           <section>
-            <h2 className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h2 className="section-head">
               Seven Concurrent Domains
             </h2>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
@@ -181,7 +182,7 @@ export default function AboutPage() {
 
           {/* Narration layer */}
           <section>
-            <h2 className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h2 className="section-head">
               The Narration Layer
             </h2>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
@@ -212,7 +213,7 @@ export default function AboutPage() {
               <div>
                 <span className="text-marble-400">(13,24):</span> GRASS FOREST{" "}
                 <span className="text-green-400">{"{F:1 P:2}"}</span>{" "}
-                <span className="font-bold text-red-400">
+                <span className="font-semibold text-red-400">
                   **[Barbarian WARRIOR]**
                 </span>
               </div>
@@ -241,7 +242,7 @@ export default function AboutPage() {
           <section>
             <div className="flex items-center gap-2">
               <CivIcon icon={Eye} color={CIV6_COLORS.culture} size="md" />
-              <h2 className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+              <h2 className="section-head">
                 The Sensorium Effect
               </h2>
             </div>
@@ -276,7 +277,7 @@ export default function AboutPage() {
 
           {/* Open source + links */}
           <section>
-            <h2 className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h2 className="section-head">
               Open Source
             </h2>
             <p className="mt-3 text-base leading-relaxed text-marble-600">
@@ -319,6 +320,7 @@ export default function AboutPage() {
               Austin Andrews.
             </p>
           </div>
+        </div>
         </div>
       </main>
     </PageShell>

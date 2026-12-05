@@ -32,7 +32,7 @@ export function DiplomacyPanel({ agent }: DiplomacyPanelProps) {
         {/* Diplo states table */}
         {diplo && Object.keys(diplo).length > 0 && (
           <div>
-            <h4 className="mb-1 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h4 className="mb-1 section-head">
               Relations
             </h4>
             <table className="w-full text-sm">
@@ -82,7 +82,7 @@ export function DiplomacyPanel({ agent }: DiplomacyPanelProps) {
         {(agent.envoys_available !== undefined ||
           (envoysSent && Object.keys(envoysSent).length > 0)) && (
           <div>
-            <h4 className="mb-1 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h4 className="mb-1 section-head">
               City-States
             </h4>
             <div className="mb-1.5 flex gap-4 text-sm">
@@ -120,7 +120,7 @@ export function DiplomacyPanel({ agent }: DiplomacyPanelProps) {
         {/* Trade routes */}
         {trade && (
           <div>
-            <h4 className="mb-1 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h4 className="mb-1 section-head">
               Trade Routes
             </h4>
             <div className="flex gap-4 text-sm">

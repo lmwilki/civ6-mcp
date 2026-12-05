@@ -87,7 +87,7 @@ export function GameStatusBadge({
       <div className="text-right">
         <div className="flex items-center justify-end gap-1.5">
           <PulsingDot />
-          <span className="font-display text-xs font-bold uppercase tracking-[0.08em] text-patina">
+          <span className="font-display text-sm font-bold uppercase tracking-[0.08em] text-patina">
             Live
           </span>
           <span className="font-mono text-xs tabular-nums text-marble-500">
@@ -106,7 +106,7 @@ export function GameStatusBadge({
       <div className="shrink-0 text-right">
         <div className="flex items-center justify-end gap-1">
           <span
-            className="font-display text-xs font-bold uppercase tracking-[0.08em] whitespace-nowrap"
+            className="font-display text-sm font-bold uppercase tracking-[0.08em] whitespace-nowrap"
             style={{ color: isVictory ? STATUS_COLORS.victory : STATUS_COLORS.defeat }}
           >
             {isVictory ? "Victory" : "Defeated"}

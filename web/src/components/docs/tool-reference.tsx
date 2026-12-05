@@ -143,7 +143,7 @@ export function ToolReference({ tool }: { tool: ToolData }) {
       className="scroll-mt-20 rounded-lg border border-fd-border bg-fd-card p-4"
     >
       <div className="flex items-start justify-between gap-2">
-        <h3 className="font-mono text-base font-bold">
+        <h3 className="font-mono text-base font-semibold">
           <a
             href={`#${tool.name}`}
             className="hover:text-fd-primary"

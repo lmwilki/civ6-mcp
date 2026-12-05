@@ -39,7 +39,7 @@ const ATTENTION_TYPES = [
 
 // ── Shared chart styling ─────────────────────────────────────────────────
 
-const AXIS_STYLE = { fontSize: 11, fill: "var(--marble-500)", fontFamily: "monospace" };
+const AXIS_STYLE = { fontSize: 12, fill: "var(--marble-600)", fontFamily: "var(--font-jetbrains), monospace" };
 const GRID_STROKE = "var(--marble-300)";
 const REFERENCE_LINE_COLOR = "var(--gold)";
 
@@ -106,7 +106,7 @@ function ChartSection({
 }) {
   return (
     <div className="rounded-sm border border-marble-300 bg-marble-50 p-4">
-      <h3 className="mb-1 flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+      <h3 className="mb-1 flex items-center gap-1.5 section-head">
         <CivIcon icon={icon} color={color} size="sm" />
         {title}
       </h3>

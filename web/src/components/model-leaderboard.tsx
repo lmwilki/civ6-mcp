@@ -114,7 +114,7 @@ export function LeaderboardPreview() {
     return (
       <section>
         <div className="flex items-baseline justify-between">
-          <h3 className="flex items-center gap-1.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+          <h3 className="flex items-center gap-1.5 section-head">
             <CivIcon icon={Trophy} color={CIV6_COLORS.goldMetal} size="sm" />
             Model ELO Rankings
           </h3>
@@ -149,7 +149,7 @@ export function LeaderboardPreview() {
   return (
     <section>
       <div className="flex items-baseline justify-between">
-        <h3 className="flex items-center gap-1.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+        <h3 className="flex items-center gap-1.5 section-head">
           <CivIcon icon={Trophy} color={CIV6_COLORS.goldMetal} size="sm" />
           Model ELO Rankings
         </h3>
@@ -255,7 +255,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
       {/* Rankings Table */}
       <section>
         <div className="flex items-baseline justify-between">
-          <h2 className="flex items-center gap-1.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+          <h2 className="flex items-center gap-1.5 section-head">
             <CivIcon
               icon={TrendingUp}
               color={CIV6_COLORS.goldMetal}
@@ -271,7 +271,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
         <div className="mt-3 overflow-x-auto rounded-sm border border-marble-300/50">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-marble-300/50 bg-marble-100 text-left text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+              <tr className="border-b border-marble-300/50 bg-marble-100 text-left text-xs font-semibold uppercase tracking-[0.08em] text-marble-500">
                 <th className="w-10 px-3 py-2.5 text-center">#</th>
                 <th className="px-3 py-2.5">Model</th>
                 <th className="hidden px-3 py-2.5 sm:table-cell">Provider</th>
@@ -309,7 +309,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
                         className="flex items-center gap-2.5 hover:opacity-80 transition-opacity"
                       >
                         <ModelAvatar entry={entry} />
-                        <span className="font-display text-sm font-bold tracking-wide uppercase text-marble-800 hover:underline">
+                        <span className="text-[15px] font-semibold text-marble-800 hover:underline">
                           {formatModelName(entry.name)}
                         </span>
                       </Link>
@@ -363,11 +363,11 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
 
       {/* Model Cards */}
       <section>
-        <h2 className="flex items-center gap-1.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+        <h2 className="flex items-center gap-1.5 section-head">
           <CivIcon icon={Swords} color={CIV6_COLORS.military} size="sm" />
           Model Profiles
         </h2>
-        <div className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[10px] uppercase tracking-wider">
+        <div className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs uppercase tracking-wider">
           {SCORE_DIMS.map((d) => {
             const Icon = d.icon;
             return (
@@ -405,7 +405,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
                   <div className="flex items-center gap-2.5">
                     <ModelAvatar entry={entry} />
                     <div>
-                      <div className="font-display text-sm font-bold uppercase tracking-wide text-marble-800 group-hover:underline">
+                      <div className="text-[15px] font-semibold text-marble-800 group-hover:underline">
                         {meta.name}
                       </div>
                       <div className="text-xs text-marble-500">
@@ -428,7 +428,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
                   )}
                   <div className="mt-1 grid grid-cols-3 gap-2">
                     <div className="text-center">
-                      <div className="font-mono text-lg font-bold tabular-nums">
+                      <div className="font-mono text-lg font-semibold tabular-nums">
                         <EloBadge elo={entry.elo} />
                       </div>
                       <div className="text-xs uppercase tracking-wider text-marble-500">

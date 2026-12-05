@@ -69,7 +69,7 @@ export function GameDetail() {
           <div className="ml-auto flex items-center gap-2">
             {runId && (
               <TooltipProvider>
-              <span className="flex items-center gap-1 font-mono text-[10px] text-marble-400">
+              <span className="flex items-center gap-1 font-mono text-xs text-marble-400">
                 {runId}
                 <AdmissibilityBadge
                   admissible={admissible}
@@ -81,12 +81,12 @@ export function GameDetail() {
               </TooltipProvider>
             )}
             {evalTrack && evalTrack !== "civbench_standard" && (
-              <span className="rounded-sm bg-marble-200 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-marble-500">
+              <span className="rounded-sm bg-marble-200 px-1.5 py-0.5 text-xs font-medium uppercase tracking-wider text-marble-500">
                 {evalTrack === "development" ? "Dev" : evalTrack}
               </span>
             )}
             {gitDescribe && (
-              <span className="font-mono text-[10px] text-marble-300">{gitDescribe}</span>
+              <span className="font-mono text-xs text-marble-300">{gitDescribe}</span>
             )}
             {logUrl && (
               <a

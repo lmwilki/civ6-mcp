@@ -9,9 +9,11 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-cormorant);
-  --font-mono: var(--font-jetbrains);
-  --font-display: var(--font-cinzel);
+  /* Type roles. The variables are set on <html> by next/font (layout.tsx). */
+  --font-sans: var(--font-source-sans); /* text: body, UI, nav, metadata, model names */
+  --font-display: var(--font-cinzel); /* game world: wordmark, titles, section heads, civs, leaders */
+  --font-serif: var(--font-cormorant); /* the single display statement on the home page */
+  --font-mono: var(--font-jetbrains); /* numbers, IDs, turns */
 
   /* Marble surface scale — resolved via CSS vars for theme switching */
   --color-marble-50: var(--marble-50);
@@ -224,6 +226,58 @@
   body {
     @apply bg-background text-foreground;
   }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p,
+  li,
+  blockquote {
+    text-wrap: pretty;
+  }
+  .font-mono,
+  code,
+  kbd,
+  samp {
+    font-variant-numeric: tabular-nums;
+  }
+  ::selection {
+    background-color: color-mix(in srgb, var(--gold) 35%, transparent);
+    color: var(--marble-900);
+  }
+}
+
+/* ── Type roles ──
+   page-title:   Cinzel 700, the one heading per page.
+   section-head: Cinzel 700 at 14px (the Cinzel floor), for headings inside a page.
+   prose:        Source Sans 3 at 16px on a ~68ch measure. */
+@utility page-title {
+  font-family: var(--font-cinzel), serif;
+  font-weight: 700;
+  font-size: 1.75rem;
+  line-height: 1.15;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--marble-800);
+  @media (width >= 40rem) {
+    font-size: 2rem;
+  }
+}
+@utility section-head {
+  font-family: var(--font-cinzel), serif;
+  font-weight: 700;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--marble-700);
+}
+@utility measure {
+  max-width: 68ch;
+}
+@utility measure-lead {
+  max-width: 62ch;
 }
 
 /* Turn navigation slider — gold marble thumb */
@@ -325,6 +379,33 @@ body::before {
 }
 
 /* ── Fumadocs overrides — match marble/gold design system ── */
+
+/* Docs headings on the site's type roles: page title and h2 in Cinzel,
+   h3 in the text face; prose on the same ~68ch measure as the rest of the site. */
+#nd-page h1 {
+  font-family: var(--font-cinzel), serif;
+  font-weight: 700;
+  font-size: 1.75rem;
+  line-height: 1.15;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--marble-800);
+}
+#nd-page .prose {
+  max-width: 68ch;
+}
+#nd-page .prose h2 {
+  font-family: var(--font-cinzel), serif;
+  font-weight: 700;
+  font-size: 1.125rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--marble-800);
+}
+#nd-page .prose h3 {
+  font-weight: 600;
+  color: var(--marble-800);
+}
 
 /* Sidebar title — use display font with civ6-style tracking */
 #nd-sidebar a[href="/docs"] {

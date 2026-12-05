@@ -136,7 +136,7 @@ export function MultiCivChart({ turnSeries, currentIndex }: MultiCivChartProps) 
   return (
     <div>
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+        <h3 className="flex items-center gap-1.5 section-head">
           <CivIcon icon={BarChart3} color={CIV6_COLORS.marine} size="sm" />
           Comparison
         </h3>

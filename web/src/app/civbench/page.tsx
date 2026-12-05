@@ -34,7 +34,7 @@ function DifficultyBadge({ difficulty }: { difficulty: string }) {
   if (!meta) return null;
   return (
     <span
-      className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-xs font-bold uppercase tracking-[0.08em]"
+      className="inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-xs font-semibold uppercase tracking-[0.08em]"
       style={{
         color: meta.color,
         backgroundColor: `${meta.color}15`,
@@ -86,7 +86,7 @@ function ScenarioCard({
             </span>
             {status && (
               <span
-                className="rounded-sm px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider"
+                className="rounded-sm px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wider"
                 style={{
                   color: status.color,
                   backgroundColor: `${status.color}18`,
@@ -124,7 +124,7 @@ function ScenarioCard({
             </div>
             <div className="flex items-center gap-1.5">
               <CivIcon icon={Eye} color={accentColor} size="sm" />
-              <span className="font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+              <span className="section-head">
                 Tests: {scenario.blindSpot}
               </span>
             </div>
@@ -132,7 +132,7 @@ function ScenarioCard({
         </div>
 
         {/* Description */}
-        <p className="text-sm leading-relaxed text-marble-600">
+        <p className="measure text-base leading-relaxed text-marble-600">
           {scenario.description}
         </p>
 
@@ -200,12 +200,12 @@ export default function CivBenchPage() {
   return (
     <PageShell active="leaderboard">
       <main className="flex-1">
-        <div className="mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-10">
+        <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-10">
           {/* Hero */}
-          <h1 className="font-display text-3xl font-bold tracking-[0.08em] uppercase text-marble-800">
+          <h1 className="page-title">
             CivBench
           </h1>
-          <p className="mt-3 text-base leading-relaxed text-marble-600 max-w-2xl">
+          <p className="mt-3 measure text-base leading-relaxed text-marble-600">
             A benchmark for evaluating LLM agents in Civilization VI. Three
             scenarios at escalating difficulty test specific blind spots
             in agent perception. Models are scored across eight dimensions
@@ -265,7 +265,7 @@ export default function CivBenchPage() {
 
           {/* How it works */}
           <div className="mt-10 border-t border-marble-300/50 pt-8">
-            <h2 className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h2 className="section-head">
               How It Works
             </h2>
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -276,11 +276,11 @@ export default function CivBenchPage() {
                     color={CIV6_COLORS.military}
                     size="sm"
                   />
-                  <h3 className="font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-700">
+                  <h3 className="section-head">
                     Play
                   </h3>
                 </div>
-                <p className="mt-1.5 text-sm leading-relaxed text-marble-600">
+                <p className="mt-1.5 text-base leading-relaxed text-marble-600">
                   An LLM agent plays a full game of Civ VI through an MCP
                   server, controlling a civilization from the Ancient Era
                   through to victory or defeat.
@@ -293,11 +293,11 @@ export default function CivBenchPage() {
                     color={CIV6_COLORS.goldMetal}
                     size="sm"
                   />
-                  <h3 className="font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-700">
+                  <h3 className="section-head">
                     Record
                   </h3>
                 </div>
-                <p className="mt-1.5 text-sm leading-relaxed text-marble-600">
+                <p className="mt-1.5 text-base leading-relaxed text-marble-600">
                   Every turn is logged: game state snapshots, agent
                   reflections, tool calls, and strategic decisions are
                   stored as browsable diaries.
@@ -310,11 +310,11 @@ export default function CivBenchPage() {
                     color={CIV6_COLORS.science}
                     size="sm"
                   />
-                  <h3 className="font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-700">
+                  <h3 className="section-head">
                     Rate
                   </h3>
                 </div>
-                <p className="mt-1.5 text-sm leading-relaxed text-marble-600">
+                <p className="mt-1.5 text-base leading-relaxed text-marble-600">
                   Games are scored across eight dimensions and feed an
                   ELO system. Models gain or lose rating based on
                   performance against Civ VI&apos;s AI opponents.
@@ -325,10 +325,10 @@ export default function CivBenchPage() {
 
           {/* Scenarios */}
           <div className="mt-10 border-t border-marble-300/50 pt-8">
-            <h2 className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h2 className="section-head">
               Scenarios
             </h2>
-            <p className="mt-2 text-base leading-relaxed text-marble-600 max-w-2xl">
+            <p className="mt-2 measure text-base leading-relaxed text-marble-600">
               Three scenarios ordered by difficulty, each isolating a
               specific blind spot in agent perception. Every model plays
               the same map seed per scenario for controlled comparison.
@@ -346,10 +346,10 @@ export default function CivBenchPage() {
 
           {/* Admissibility */}
           <div className="mt-10 border-t border-marble-300/50 pt-8">
-            <h2 className="font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-500">
+            <h2 className="section-head">
               Admissibility
             </h2>
-            <p className="mt-2 text-base leading-relaxed text-marble-600 max-w-2xl">
+            <p className="mt-2 measure text-base leading-relaxed text-marble-600">
               Games must meet all of the following criteria to be included
               in the benchmark rankings. Games that fall short are still
               browsable but marked as disqualified and excluded from ELO.
@@ -365,7 +365,7 @@ export default function CivBenchPage() {
               ].map(({ icon: Icon, color, text }) => (
                 <div key={text} className="flex items-start gap-2 rounded-sm border border-marble-300/30 bg-marble-50 px-3 py-2">
                   <CivIcon icon={Icon} color={color} size="sm" />
-                  <span className="text-sm leading-relaxed text-marble-600">{text}</span>
+                  <span className="text-base leading-relaxed text-marble-600">{text}</span>
                 </div>
               ))}
             </div>

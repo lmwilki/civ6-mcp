@@ -585,7 +585,7 @@ function MapRenderer({ gameId, mapData, spatialMap, spatialTurns }: {
           if (hist && hist.length > 1) {
             const histSpan = document.createElement("span");
             histSpan.style.opacity = "0.5";
-            histSpan.style.fontSize = "10px";
+            histSpan.style.fontSize = "12px";
             histSpan.textContent = hist.map((h) => {
               const p = players.find((pp) => pp.pid === h.pid);
               const cn = p ? canonicalCivName(cleanCivName(p.civ)) : `P${h.pid}`;

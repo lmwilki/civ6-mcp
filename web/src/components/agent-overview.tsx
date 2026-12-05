@@ -39,7 +39,7 @@ function ScoreDelta({
   if (delta === 0) return null;
   return (
     <span
-      className={`text-[10px] font-medium ${delta > 0 ? "text-patina" : "text-terracotta"}`}
+      className={`text-xs font-medium ${delta > 0 ? "text-patina" : "text-terracotta"}`}
     >
       {delta > 0 ? "+" : ""}
       {Math.round(delta * 10) / 10}
@@ -264,7 +264,7 @@ export function AgentOverview({
       {/* Strategic resources */}
       {Object.keys(a.stockpiles).length > 0 && (
         <div className="mb-4">
-          <h3 className="mb-1.5 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+          <h3 className="mb-1.5 section-head">
             Strategic Resources
           </h3>
           <div className="flex flex-wrap gap-1.5">
@@ -294,7 +294,7 @@ export function AgentOverview({
       {/* Luxury resources */}
       {Object.keys(a.luxuries).length > 0 && (
         <div className="mb-4">
-          <h3 className="mb-1.5 font-display text-xs font-bold uppercase tracking-[0.08em] text-marble-500">
+          <h3 className="mb-1.5 section-head">
             Luxuries
           </h3>
           <div className="flex flex-wrap gap-1.5">
