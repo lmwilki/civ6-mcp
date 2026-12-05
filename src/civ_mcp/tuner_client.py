@@ -30,6 +30,16 @@ DEFAULT_PORT = 4318
 # Upper bound on the wait for a message body once its header has arrived.
 BODY_TIMEOUT_SECONDS = 5.0
 
+# How long drain_buffered waits for the rest of a message that has started
+# to arrive. The rest is normally only microseconds behind.
+PARTIAL_MESSAGE_TIMEOUT_SECONDS = 0.5
+
+# Event loop passes drain_buffered yields for. On both asyncio event loops
+# (selector and proactor), bytes that reached the socket while the loop was
+# busy are only noticed in the first pass and copied into the reader's
+# buffer in the second.
+_LOOP_PASSES = 2
+
 
 @dataclass
 class Message:
@@ -112,30 +122,37 @@ async def drain_messages_until(
     return messages
 
 
-def _complete_message_buffered(reader: asyncio.StreamReader) -> bool:
-    """True if the reader's buffer already holds at least one whole message."""
-    buf = reader._buffer  # CPython StreamReader internal (bytearray)
-    if len(buf) < HEADER_SIZE:
-        return False
-    length, _tag = struct.unpack_from(HEADER_FMT, buf)
-    return len(buf) >= HEADER_SIZE + length
-
-
 async def drain_buffered(reader: asyncio.StreamReader) -> list[Message]:
     """Read and return the messages that have already arrived, without waiting.
 
-    Unlike drain_messages() this never waits for a timeout, so it costs
-    nothing when there is nothing to drain.
+    Unlike drain_messages() this does not wait for a timeout when nothing is
+    pending, so it costs nothing when there is nothing to drain. Data the OS
+    has already received counts as arrived. A message that has started to
+    arrive is read to its end (for up to PARTIAL_MESSAGE_TIMEOUT_SECONDS), so
+    the reply to the next command cannot start with the rest of it.
     """
     if not isinstance(getattr(reader, "_buffer", None), bytearray):
         # Not CPython's StreamReader: fall back to a short timed drain.
         return await drain_messages(reader, timeout=0.01)
-    # One loop pass so data the socket already holds reaches the buffer.
-    await asyncio.sleep(0)
     messages = []
-    while _complete_message_buffered(reader):
-        messages.append(await recv_message(reader))
-    return messages
+    while True:
+        for _ in range(_LOOP_PASSES):
+            await asyncio.sleep(0)
+        if not reader._buffer:  # bytes received but not yet read
+            return messages
+        while reader._buffer:
+            try:
+                msg = await recv_message_timeout(
+                    reader, timeout=PARTIAL_MESSAGE_TIMEOUT_SECONDS
+                )
+            except asyncio.IncompleteReadError:
+                # The game closed the connection mid-message. Leave that to
+                # the next read: raising here, after a command's sentinel,
+                # would make execute() reconnect and run the command again.
+                return messages
+            if msg is None:
+                return messages  # the rest of a message never came
+            messages.append(msg)
 
 
 async def connect(

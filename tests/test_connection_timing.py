@@ -5,7 +5,10 @@ a fake writer feeds with the replies it scripts for each command.
 """
 
 import asyncio
+import socket
 import struct
+import sys
+import time
 
 import pytest
 
@@ -149,20 +152,76 @@ class TestNeedsSettle:
 # ---------------------------------------------------------------------------
 
 
+LOOP_FACTORIES = [asyncio.SelectorEventLoop] + (
+    [asyncio.ProactorEventLoop] if sys.platform == "win32" else []
+)
+
+
 class TestTunerReads:
-    def test_drain_buffered_takes_only_complete_messages(self):
+    @pytest.mark.parametrize("cut", [5, tuner_client.HEADER_SIZE + 3])
+    def test_drain_buffered_finishes_a_started_message(self, cut):
+        """The rest of a half-arrived message must not open the next reply."""
+
         async def go():
             reader = asyncio.StreamReader()
             third = out("c")
-            reader.feed_data(out("a") + out("b") + third[:5])
+            reader.feed_data(out("a") + out("b") + third[:cut])
+            asyncio.get_running_loop().call_later(0.05, reader.feed_data, third[cut:])
             drained = await tuner_client.drain_buffered(reader)
-            reader.feed_data(third[5:])
-            rest = await tuner_client.recv_message(reader)
-            return [m.payload for m in drained], rest.payload
+            return [m.payload for m in drained], bytes(reader._buffer)
 
-        drained, rest = asyncio.run(go())
-        assert drained == ["O\x00InGame: a", "O\x00InGame: b"]
-        assert rest == "O\x00InGame: c"
+        drained, left = asyncio.run(go())
+        assert drained == ["O\x00InGame: a", "O\x00InGame: b", "O\x00InGame: c"]
+        assert left == b""
+
+    def test_drain_buffered_gives_up_on_a_stalled_message(self, monkeypatch):
+        monkeypatch.setattr(tuner_client, "PARTIAL_MESSAGE_TIMEOUT_SECONDS", 0.05)
+
+        async def go():
+            reader = asyncio.StreamReader()
+            reader.feed_data(out("a") + out("b")[:5])
+            start = now()
+            drained = await tuner_client.drain_buffered(reader)
+            return [m.payload for m in drained], now() - start
+
+        drained, took = asyncio.run(go())
+        assert drained == ["O\x00InGame: a"]
+        assert took < 0.5
+
+    def test_drain_buffered_stops_at_a_closed_connection(self):
+        """EOF mid-message ends the drain instead of raising after a sentinel."""
+
+        async def go():
+            reader = asyncio.StreamReader()
+            reader.feed_data(out("a") + out("b")[:5])
+            reader.feed_eof()
+            return [m.payload for m in await tuner_client.drain_buffered(reader)]
+
+        assert asyncio.run(go()) == ["O\x00InGame: a"]
+
+    @pytest.mark.parametrize("loop_factory", LOOP_FACTORIES, ids=lambda f: f.__name__)
+    def test_drain_buffered_takes_what_the_socket_already_received(self, loop_factory):
+        """A message that reached the socket while the loop was busy counts.
+
+        One asyncio.sleep(0) is not enough for this on either event loop: the
+        loop only notices the socket in that pass and fills the reader's
+        buffer in the next.
+        """
+
+        async def go():
+            ours, game = socket.socketpair()
+            try:
+                reader, writer = await asyncio.open_connection(sock=ours)
+                await asyncio.sleep(0.05)  # the loop is now waiting on the socket
+                game.sendall(out("stale"))
+                time.sleep(0.05)  # block the loop while the bytes arrive
+                drained = await tuner_client.drain_buffered(reader)
+                writer.close()
+                return [m.payload for m in drained]
+            finally:
+                game.close()
+
+        assert asyncio.run(go(), loop_factory=loop_factory) == ["O\x00InGame: stale"]
 
     def test_drain_buffered_does_not_wait(self):
         async def go():
