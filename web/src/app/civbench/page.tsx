@@ -207,7 +207,7 @@ export default function CivBenchPage() {
             A benchmark for evaluating LLM agents in Civilization VI. Three
             scenarios at escalating difficulty test specific blind spots
             in agent perception. Models are scored across eight dimensions
-            and ranked by ELO from completed games.
+            and ranked by Elo from completed games.
           </p>
 
           {/* Leaderboard (primary content) */}
@@ -314,7 +314,7 @@ export default function CivBenchPage() {
                 </div>
                 <p className="mt-1.5 text-base leading-relaxed text-marble-600">
                   Games are scored across eight dimensions and feed an
-                  ELO system. Models gain or lose rating based on
+                  Elo system. Models gain or lose rating based on
                   performance against Civ VI&apos;s AI opponents.
                 </p>
               </div>
@@ -350,7 +350,7 @@ export default function CivBenchPage() {
             <p className="mt-2 measure text-base leading-relaxed text-marble-600">
               Games must meet all of the following criteria to be included
               in the benchmark rankings. Games that fall short are still
-              browsable but marked as disqualified and excluded from ELO.
+              browsable but marked as disqualified and excluded from Elo.
             </p>
             <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
               {[
@@ -358,7 +358,7 @@ export default function CivBenchPage() {
                 { icon: Clock, color: CIV6_COLORS.goldMetal, text: "Minimum 50 turns played" },
                 { icon: FlaskConical, color: CIV6_COLORS.science, text: "Run on the standard evaluation track" },
                 { icon: Wrench, color: CIV6_COLORS.production, text: "Clean tooling (v1.1.5+ with verified instrumentation)" },
-                { icon: Users, color: CIV6_COLORS.favor, text: "Full player roster captured for ELO computation" },
+                { icon: Users, color: CIV6_COLORS.favor, text: "Full player roster captured for Elo computation" },
                 { icon: Ban, color: CIV6_COLORS.military, text: "No save scumming or manual intervention detected" },
               ].map(({ icon: Icon, color, text }) => (
                 <div key={text} className="flex items-start gap-2 rounded-sm border border-marble-300/30 bg-marble-50 px-3 py-2">

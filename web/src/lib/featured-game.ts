@@ -38,3 +38,24 @@ export const FEATURED_GAME = {
 } as const;
 
 export const FEATURED_GAME_HREF = `/games/${FEATURED_GAME.gameId}`;
+
+/**
+ * One plan from the featured game's diary and the tool call that carried it
+ * out a turn later, for the home page. Both strings are quoted verbatim from
+ * the game's records; if you change the featured game, replace them from its
+ * own data rather than editing the wording.
+ */
+export const FEATURED_EXCERPT = {
+  /** Convex diary row for turn 154 (the agent's row), field `reflections.hypothesis`, first sentence. */
+  plan: {
+    turn: 154,
+    text: "Next turn, we will continue pushing towards 920 Gold for Leonardo da Vinci.",
+  },
+  /** Turn log `runs/volcanic-vermil-ember-37/log.jsonl`, entry seq 2906 (turn 155). */
+  call: {
+    turn: 155,
+    tool: "patronize_great_person",
+    args: 'id=42, yield="YIELD_GOLD"',
+    result: "OK:PATRONIZED|Leonardo da Vinci|cost:605 gold",
+  },
+} as const;

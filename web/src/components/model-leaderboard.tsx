@@ -10,9 +10,7 @@ import type { EloEntry } from "@/lib/elo";
 import { DimensionRadar, DIMENSIONS as SCORE_DIMS } from "@/components/dimension-radar";
 import {
   Bot,
-  Trophy,
   Medal,
-  ArrowRight,
   Swords,
   TrendingUp,
 } from "lucide-react";
@@ -100,101 +98,66 @@ function WinRateBar({ pct }: { pct: number }) {
   );
 }
 
-// ─── Preview (landing page) ─────────────────────────────────────────────────
+// ─── Elo strip (home page) ──────────────────────────────────────────────────
 
-export function LeaderboardPreview() {
-  const { ratings, gameCount, loading } = useElo();
+const STRIP_SIZE = 4;
 
-  if (loading) {
-    return (
-      <section>
-        <div className="flex items-baseline justify-between">
-          <h3 className="flex items-center gap-1.5 section-head">
-            <CivIcon icon={Trophy} color={CIV6_COLORS.goldMetal} size="sm" />
-            Model ELO Rankings
-          </h3>
-        </div>
-        <div className="mt-3 space-y-2">
-          {[0, 1, 2].map((i) => (
-            <div
-              key={i}
-              className="flex items-stretch gap-0 rounded-sm border border-marble-300/50 bg-marble-50"
-            >
-              <div className="w-1.5 shrink-0 rounded-l-sm bg-marble-200" />
-              <div className="flex flex-1 items-center gap-2.5 py-2.5 pl-3 pr-2">
-                <SkeletonBlock className="h-6 w-6 rounded-full" />
-                <div className="flex-1 space-y-1.5">
-                  <SkeletonLine className="w-28" />
-                  <SkeletonLine className="w-16" />
-                </div>
-                <SkeletonLine className="w-10" />
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-    );
-  }
+/**
+ * The top of the leaderboard in one row: rank, model, Elo and how many games
+ * the rating rests on. Live data; until it arrives a skeleton of the same
+ * shape holds the space, so the page does not move.
+ */
+export function EloStrip() {
+  const { ratings, loading } = useElo();
+  const models = ratings.filter((e) => e.type === "model").slice(0, STRIP_SIZE);
 
-  const models = ratings.filter((e) => e.type === "model");
-  if (models.length === 0) return null;
-
-  const top3 = models.slice(0, 3);
+  if (!loading && models.length === 0) return null;
 
   return (
-    <section>
-      <div className="flex items-baseline justify-between">
-        <h3 className="flex items-center gap-1.5 section-head">
-          <CivIcon icon={Trophy} color={CIV6_COLORS.goldMetal} size="sm" />
-          Model ELO Rankings
-        </h3>
-        <span className="text-xs tabular-nums text-marble-600">
-          {gameCount} game{gameCount !== 1 ? "s" : ""}
-        </span>
-      </div>
-
-      <div className="mt-3 space-y-2">
-        {top3.map((entry, i) => {
-          const meta = getModelMeta(entry.name);
-          return (
-            <div
-              key={entry.id}
-              className="flex items-stretch gap-0 rounded-sm border border-marble-300/50 bg-marble-50"
+    <ol className="grid grid-cols-1 gap-x-8 sm:grid-cols-2 lg:grid-cols-4">
+      {loading
+        ? Array.from({ length: STRIP_SIZE }, (_, i) => (
+            <li
+              key={i}
+              aria-hidden="true"
+              className="flex items-center gap-3 border-b border-marble-300/60 py-3"
             >
-              <div
-                className="w-1.5 shrink-0 rounded-l-sm"
-                style={{ backgroundColor: meta.color }}
-              />
-              <div className="flex flex-1 items-center gap-2.5 pl-3 pr-2 py-2.5">
-                <ModelAvatar entry={entry} size="sm" />
-                <div className="min-w-0 flex-1">
-                  <span className="font-display text-sm font-bold tracking-wide uppercase text-marble-800">
-                    {formatModelName(entry.name)}
-                  </span>
-                  <span className="ml-1.5 text-xs text-marble-600">
-                    {meta.provider}
-                  </span>
-                </div>
-                <div className="flex flex-col items-end gap-0.5">
-                  <span className="font-mono text-sm font-semibold tabular-nums text-marble-700">
-                    {entry.elo}
-                  </span>
-                  <CivIcon icon={Medal} color={MEDAL_COLORS[i]} size="sm" />
-                </div>
+              <SkeletonLine className="w-4" />
+              <SkeletonBlock className="h-7 w-7 rounded-full" />
+              <div className="flex-1 space-y-1.5">
+                <SkeletonLine className="w-28" />
+                <SkeletonLine className="w-20" />
               </div>
-            </div>
-          );
-        })}
-      </div>
-
-      <Link
-        href="/civbench"
-        className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-marble-600 transition-colors hover:text-gold-dark"
-      >
-        View Full Leaderboard
-        <ArrowRight className="h-3.5 w-3.5" />
-      </Link>
-    </section>
+            </li>
+          ))
+        : models.map((entry, i) => {
+            return (
+              <li key={entry.id} className="border-b border-marble-300/60">
+                <Link
+                  href={`/games?model=${encodeURIComponent(entry.name)}`}
+                  className="group flex items-center gap-3 py-3"
+                >
+                  <span className="w-4 shrink-0 text-center font-mono text-sm text-marble-600">
+                    {i + 1}
+                  </span>
+                  <ModelAvatar entry={entry} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px] font-semibold leading-snug text-marble-900 group-hover:underline group-hover:underline-offset-4">
+                      {formatModelName(entry.name)}
+                    </span>
+                    <span className="block text-[13px] leading-snug text-marble-700">
+                      <span className="font-mono font-semibold text-marble-900">{entry.elo}</span>{" "}
+                      Elo
+                      <span aria-hidden="true" className="mx-1.5">&middot;</span>
+                      <span className="font-mono">{entry.games}</span>{" "}
+                      {entry.games === 1 ? "game" : "games"}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+    </ol>
   );
 }
 
@@ -240,7 +203,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
     );
   }
 
-  // ELO range for proportional bars
+  // Elo range for proportional bars
   const eloMin = Math.min(...models.map((e) => e.elo));
   const eloMax = Math.max(...models.map((e) => e.elo));
   const eloRange = eloMax - eloMin || 1;
@@ -270,7 +233,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
                 <th className="w-10 px-3 py-2.5 text-center">#</th>
                 <th className="px-3 py-2.5">Model</th>
                 <th className="hidden px-3 py-2.5 sm:table-cell">Provider</th>
-                <th className="px-3 py-2.5 text-right">ELO</th>
+                <th className="px-3 py-2.5 text-right">Elo</th>
                 <th className="px-3 py-2.5 text-right">W-L</th>
                 <th className="hidden px-3 py-2.5 text-right sm:table-cell">
                   Win Rate
@@ -426,7 +389,7 @@ export function FullLeaderboard({ filter }: { filter?: EloFilter } = {}) {
                         <EloBadge elo={entry.elo} />
                       </div>
                       <div className="text-xs uppercase tracking-wider text-marble-600">
-                        ELO
+                        Elo
                       </div>
                     </div>
                     <div className="text-center">

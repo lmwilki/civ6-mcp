@@ -43,6 +43,12 @@ export interface HeroReplayProps {
   playing: boolean;
   /** CSS object-position, shared with the poster. */
   focus: string;
+  /**
+   * "end": take over from the poster on the same final frame, hold it, then
+   * rewind (the default, so the page never cuts to a near-black turn 1).
+   * "start": begin at turn 1 at once, for a visitor who pressed Play.
+   */
+  startAt?: "start" | "end";
   onReady: (range: { initialTurn: number; maxTurn: number }) => void;
   onTurn: (turn: number) => void;
   /** The game has no replay data, or the renderer could not start. */
@@ -257,6 +263,7 @@ export default function HeroReplay({
   gameId,
   playing,
   focus,
+  startAt = "end",
   onReady,
   onTurn,
   onFail,
@@ -271,6 +278,8 @@ export default function HeroReplay({
 
   // Latest callbacks, so the effects below don't restart when the parent re-renders.
   const callbacks = useRef({ onReady, onTurn, onFail });
+  // Read once, when the scene is built; changing it later must not rebuild the scene.
+  const startAtRef = useRef(startAt);
   useEffect(() => {
     callbacks.current = { onReady, onTurn, onFail };
   });
@@ -322,14 +331,18 @@ export default function HeroReplay({
         });
         s.canvas.setAttribute("aria-hidden", "true");
         host.appendChild(s.canvas);
-        turnRef.current = timeline.initialTurn;
-        s.renderTurn(timeline.initialTurn);
+        // Opening on the last turn matches the poster underneath, and the
+        // playback loop then holds it for FINAL_HOLD_MS before rewinding.
+        const first =
+          startAtRef.current === "start" ? timeline.initialTurn : timeline.maxTurn;
+        turnRef.current = first;
+        s.renderTurn(first);
         setScene(s);
         callbacks.current.onReady({
           initialTurn: timeline.initialTurn,
           maxTurn: timeline.maxTurn,
         });
-        callbacks.current.onTurn(timeline.initialTurn);
+        callbacks.current.onTurn(first);
       })
       .catch(() => {
         // No WebGL, lost context, etc. The poster stays.

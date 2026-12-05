@@ -18,7 +18,8 @@ import { LeaderPortrait } from "@/components/leader-portrait";
 import { getVictoryTypeMeta } from "@/components/game-status-badge";
 import { FEATURED_GAME, FEATURED_GAME_HREF } from "@/lib/featured-game";
 import { formatModelName } from "@/lib/model-registry";
-import { GITHUB_URL, PAPER_URL } from "@/lib/site-links";
+import { GITHUB_URL, PAPER_URL, PAPER_VENUE } from "@/lib/site-links";
+import { EloStrip } from "@/components/model-leaderboard";
 
 // pixi.js and the replay data are only fetched once the hero is on screen.
 const HeroReplay = dynamic(() => import("./hero-replay"), { ssr: false });
@@ -57,10 +58,10 @@ class ReplayBoundary extends Component<
 }
 
 const chip =
-  "rounded-sm border border-white/15 bg-black/60 px-2 py-1 font-mono text-xs leading-none text-white/90 sm:text-xs";
+  "rounded-sm border border-white/15 bg-black/65 px-2 py-1 text-xs leading-none text-white/90 sm:text-[13px]";
 
 const secondaryButton =
-  "inline-flex flex-1 items-center justify-center gap-2 sm:flex-none rounded-sm border border-marble-400 bg-marble-100 px-4 py-2 text-sm font-medium text-marble-700 transition-colors hover:border-marble-500 hover:bg-marble-200";
+  "inline-flex min-h-11 flex-1 items-center justify-center gap-2 sm:flex-none rounded-sm border border-marble-400 bg-marble-100 px-4 py-2 text-[15px] font-semibold text-marble-800 transition-colors hover:border-marble-500 hover:bg-marble-200";
 
 export function HomeHero() {
   const game = FEATURED_GAME;
@@ -129,12 +130,13 @@ export function HomeHero() {
       aria-labelledby="home-hero-heading"
       className="mx-auto w-full max-w-5xl px-4 pt-6 sm:px-6 sm:pt-8"
     >
+      {/* The page's one display statement: Cormorant, full contrast. */}
       <h1
         id="home-hero-heading"
-        className="text-balance text-2xl leading-snug text-marble-800 sm:text-3xl"
+        className="max-w-[22ch] font-serif text-[clamp(2.25rem,4vw,3.25rem)] font-medium leading-[1.05] tracking-[-0.01em] text-balance text-marble-900 md:max-w-none"
       >
         LLM agents playing full games of Civilization VI,{" "}
-        <span className="text-marble-600">one tool call at a time.</span>
+        <em className="italic">one tool call at a time.</em>
       </h1>
 
       {/* The frame. Its box is set by CSS alone (aspect-ratio, capped so the
@@ -146,7 +148,7 @@ export function HomeHero() {
         data-live={live ? "true" : "false"}
         data-turn={shownTurn}
         data-max-turn={liveRange?.maxTurn}
-        className="relative mt-4 aspect-[4/3] max-h-[calc(100svh-13rem)] min-h-60 w-full overflow-hidden rounded-sm border border-marble-300 bg-[#1a1a2e] sm:mt-5 sm:aspect-[16/9]"
+        className="relative mt-4 aspect-[4/3] max-h-[calc(100svh-29rem)] min-h-60 w-full overflow-hidden rounded-sm border border-marble-300 bg-[#1a1a2e] sm:mt-5 sm:aspect-[16/9]"
       >
         <picture>
           <source media="(max-width: 640px)" srcSet={game.poster.srcSmall} />
@@ -168,6 +170,7 @@ export function HomeHero() {
               gameId={game.gameId}
               playing={playing}
               focus={game.focus}
+              startAt={requested ? "start" : "end"}
               onReady={setRange}
               onTurn={setTurn}
               onFail={handleFail}
@@ -186,13 +189,14 @@ export function HomeHero() {
           data-hero-overlay
           className="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-start justify-between gap-2 sm:inset-x-3 sm:top-3"
         >
-          <span data-hero-chip className={`${chip} tabular-nums`}>
-            Turn {shownTurn}
+          <span data-hero-chip className={chip}>
+            Turn <span className="font-mono">{shownTurn}</span>
             {atEnd && <span className="text-gold-light"> · {victory}</span>}
           </span>
+          {/* What the light on the map means. */}
           <span data-hero-chip className={`${chip} flex items-center gap-1.5`}>
             <Eye className="h-3 w-3" aria-hidden="true" />
-            Agent attention
+            Lit where the model looked
           </span>
         </div>
 
@@ -247,19 +251,16 @@ export function HomeHero() {
             size="lg"
           />
           <div data-hero-caption className="min-w-0">
-            <p className="flex flex-wrap items-center gap-x-1.5 font-display text-sm font-bold uppercase tracking-[0.08em] text-marble-800">
-              {modelName}{" "}
-              <span className="font-sans text-sm font-normal normal-case tracking-normal text-marble-600">
-                playing
-              </span>{" "}
-              <span className="inline-flex items-center gap-1">
+            <p className="flex flex-wrap items-center gap-x-1.5 text-base leading-snug text-marble-900">
+              <span className="font-semibold">{modelName}</span>
+              <span className="text-marble-700">playing</span>
+              <span className="inline-flex items-center gap-1 font-display text-sm font-bold uppercase tracking-[0.08em]">
                 <CivSymbol civ={game.civ} />
                 {game.civ}
               </span>
             </p>
-            <p className="mt-0.5 text-sm leading-snug text-marble-600">
-              {victory} on turn {game.finalTurn}. The map is lit only where
-              the model has looked.
+            <p className="mt-0.5 text-[15px] leading-snug text-marble-700">
+              {victory} on turn {game.finalTurn}.
             </p>
           </div>
         </div>
@@ -267,7 +268,7 @@ export function HomeHero() {
         <div className="flex shrink-0 flex-wrap gap-2">
           <Link
             href={FEATURED_GAME_HREF}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-sm sm:w-auto border border-gold/40 bg-gold/10 px-4 py-2 text-sm font-medium text-gold-dark transition-colors hover:bg-gold/20"
+            className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-sm sm:w-auto border border-gold/40 bg-gold/10 px-4 py-2 text-[15px] font-semibold text-gold-dark transition-colors hover:bg-gold/20"
           >
             See the full game
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -280,6 +281,9 @@ export function HomeHero() {
           >
             <FileText className="h-4 w-4" aria-hidden="true" />
             Paper
+            <span className="border-l border-marble-400 pl-2 text-xs font-semibold uppercase tracking-[0.08em] text-marble-700">
+              {PAPER_VENUE}
+            </span>
           </a>
           <a
             href={GITHUB_URL}
@@ -290,6 +294,27 @@ export function HomeHero() {
             <Github className="h-4 w-4" aria-hidden="true" />
             GitHub
           </a>
+        </div>
+      </div>
+
+      {/* The benchmark, straight under the game it measures. */}
+      <div className="mt-8 border-t border-marble-300 pt-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+          <h2 className="section-head">CivBench</h2>
+          <Link
+            href="/civbench"
+            className="inline-flex min-h-11 items-center gap-1.5 text-[15px] font-semibold text-gold-dark underline-offset-4 hover:underline sm:min-h-0"
+          >
+            Full leaderboard
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Link>
+        </div>
+        <p className="text-[17px] leading-snug text-marble-800">
+          Which LLM plays Civ best? Elo ratings from full games against the
+          game&apos;s built-in AI.
+        </p>
+        <div className="mt-2">
+          <EloStrip />
         </div>
       </div>
     </section>
