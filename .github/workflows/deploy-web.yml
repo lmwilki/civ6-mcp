@@ -1,0 +1,63 @@
+name: Deploy website
+
+# Publishes web/ to Cloudflare (https://civ6-mcp.lwilko.com).
+# Runs only from main: never on pull requests, so forks cannot reach the secrets.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - ".github/workflows/deploy-web.yml"
+  schedule:
+    # Game pages are written at build time, so a rebuild is how a new game gets its page.
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+
+# One deploy at a time; a queued run waits rather than cancelling one mid-upload.
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy to Cloudflare
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+
+      # Convex functions (web/convex) used to be deployed by the Vercel build.
+      # Scheduled runs only rebuild the pages; the backend changes only with code.
+      - name: Deploy Convex functions
+        if: github.event_name != 'schedule'
+        run: bunx convex deploy -y
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+
+      - name: Build static site
+        run: bun run build
+        env:
+          NEXT_PUBLIC_CONVEX_URL: ${{ vars.NEXT_PUBLIC_CONVEX_URL }}
+          NEXT_PUBLIC_BLOB_BASE_URL: ${{ vars.NEXT_PUBLIC_BLOB_BASE_URL }}
+
+      - name: Upload to Cloudflare
+        run: bunx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Check the live site
+        run: |
+          for path in / /civbench /games; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "https://civ6-mcp.lwilko.com$path")
+            echo "$path $code"
+            [ "$code" = 200 ] || exit 1
+          done
