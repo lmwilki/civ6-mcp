@@ -70,9 +70,15 @@ try {
     heading: [...document.querySelector("#home-hero-heading").childNodes]
       .map((n) => n.textContent.trim())
       .filter(Boolean),
-    lines: [...document.querySelectorAll("[data-hero-caption] p")].map((p) =>
-      p.textContent.replace(/\s+/g, " ").trim(),
-    ),
+    // A line laid out as flex items (model, "playing", civ) is spaced by CSS gap,
+    // so its words are joined with spaces; other lines are read as written.
+    lines: [...document.querySelectorAll("[data-hero-caption] p")].map((p) => {
+      const parts = [...p.childNodes].filter((n) => n.textContent.trim());
+      const text = parts.every((n) => n.nodeType === Node.ELEMENT_NODE)
+        ? parts.map((n) => n.textContent.trim()).join(" ")
+        : p.textContent;
+      return text.replace(/\s+/g, " ").trim();
+    }),
     chips: [...document.querySelectorAll("[data-hero-chip]")].map((c) =>
       c.textContent.replace(/\s+/g, " ").trim(),
     ),
@@ -147,7 +153,7 @@ try {
           </div>
           <div style="font-size:50px;line-height:1.12;font-weight:500;letter-spacing:-0.02em">
             ${esc(caption.heading[0] ?? "")}
-            <span style="color:var(--marble-500)">${esc(caption.heading[1] ?? "")}</span>
+            <em style="font-style:italic;color:var(--marble-500)">${esc(caption.heading[1] ?? "")}</em>
           </div>
           <div>
             <div style="font-size:19px;${label}">${esc(caption.lines[0] ?? "")}</div>

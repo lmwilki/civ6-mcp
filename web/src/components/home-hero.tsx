@@ -11,7 +11,8 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ArrowRight, Eye, FileText, Github, Pause, Play } from "lucide-react";
+import { ArrowRight, Eye, FileText, Pause, Play } from "lucide-react";
+import { GithubIcon } from "@/components/github-icon";
 import { CONVEX_MODE } from "@/components/convex-provider";
 import { CivSymbol } from "@/components/civ-icon";
 import { LeaderPortrait } from "@/components/leader-portrait";
@@ -291,7 +292,7 @@ export function HomeHero() {
             rel="noopener noreferrer"
             className={secondaryButton}
           >
-            <Github className="h-4 w-4" aria-hidden="true" />
+            <GithubIcon className="h-4 w-4" />
             GitHub
           </a>
         </div>

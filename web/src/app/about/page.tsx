@@ -6,7 +6,6 @@ import { CivIcon } from "@/components/civ-icon";
 import { CIV6_COLORS } from "@/lib/civ-colors";
 import { TOOL_COUNT } from "@/lib/site-links";
 import {
-  Github,
   Swords,
   Building2,
   Handshake,
@@ -21,6 +20,7 @@ import {
   ScrollText,
   BrainCircuit,
 } from "lucide-react";
+import { GithubIcon } from "@/components/github-icon";
 
 const DOMAINS = [
   { label: "Economic", icon: Building2, color: CIV6_COLORS.gold },
@@ -288,7 +288,7 @@ export default function AboutPage() {
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 rounded-sm border border-marble-400 bg-marble-100 px-4 py-2 text-sm font-medium text-marble-700 transition-colors hover:border-marble-500 hover:bg-marble-200"
               >
-                <Github className="h-4 w-4" />
+                <GithubIcon className="h-4 w-4" />
                 GitHub
               </a>
               <Link
