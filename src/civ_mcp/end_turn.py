@@ -10,6 +10,7 @@ import civ_mcp.narrate as nr
 from civ_mcp import lua as lq
 from civ_mcp.connection import LuaError
 from civ_mcp.game_lifecycle import cleanup_old_autosaves, save_game
+from civ_mcp.settings import fast_end_turn_enabled
 
 if TYPE_CHECKING:
     from civ_mcp.game_state import GameState
@@ -1405,6 +1406,7 @@ async def execute_end_turn(gs: GameState) -> str:
     # The post-turn InGame queries below used to start ~0.3 s after the turn
     # was seen to advance (per-command drain time); keep that margin.
     await gs.conn.settle()
+    fast = fast_end_turn_enabled()
 
     # Turn regression detection — catch accidental wrong-save loads
     if turn_after is not None and gs._high_water_turn > 0:
@@ -1462,9 +1464,10 @@ async def execute_end_turn(gs: GameState) -> str:
     # MCP per-turn autosave — fire-and-forget after successful turn advance.
     # On Linux (Aspyr port), Network.SaveGame silently fails for custom names.
     # We rely on the game's own AutoSave_NNNN instead.
+    # Skipped with CIV_MCP_FAST_END_TURN=1 (see settings.fast_end_turn_enabled).
     from .autosave import saves_work_on_this_platform
 
-    if turn_after is not None and saves_work_on_this_platform():
+    if turn_after is not None and saves_work_on_this_platform() and not fast:
         try:
             await save_game(gs.conn, f"0_MCP_{turn_after:04d}")
             cleanup_old_autosaves(keep=8)
@@ -1547,15 +1550,18 @@ async def execute_end_turn(gs: GameState) -> str:
 
     events.sort(key=lambda e: e.priority)
 
-    # Victory proximity check (every turn — lightweight)
-    try:
-        victory_events = await _check_victory_proximity(gs)
-        events.extend(victory_events)
-    except Exception:
-        log.warning("Victory proximity check failed", exc_info=True)
+    # Victory proximity check (every turn — lightweight).
+    # This, the 10-turn snapshot and the empire warnings below are skipped
+    # with CIV_MCP_FAST_END_TURN=1.
+    if not fast:
+        try:
+            victory_events = await _check_victory_proximity(gs)
+            events.extend(victory_events)
+        except Exception:
+            log.warning("Victory proximity check failed", exc_info=True)
 
     # Every 10 turns: full victory progress snapshot
-    if turn_after is not None and turn_after % 10 == 0:
+    if not fast and turn_after is not None and turn_after % 10 == 0:
         try:
             vp = await gs.get_victory_progress()
             summary = nr.narrate_victory_progress(vp)
@@ -1599,11 +1605,12 @@ async def execute_end_turn(gs: GameState) -> str:
 
     # Empire-wide warnings (scoreboard, idle trade, loyalty, military, gold)
     game_score = None
-    try:
-        warning_events, game_score = await _check_empire_warnings(gs, snap_after)
-        events.extend(warning_events)
-    except Exception:
-        log.debug("Empire warnings failed", exc_info=True)
+    if not fast:
+        try:
+            warning_events, game_score = await _check_empire_warnings(gs, snap_after)
+            events.extend(warning_events)
+        except Exception:
+            log.debug("Empire warnings failed", exc_info=True)
 
     # Save scumming detection
     try:
