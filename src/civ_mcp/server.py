@@ -66,6 +66,20 @@ class AppContext:
     watchdog: GameOverWatchdog
 
 
+def _load_failed(result: str) -> bool:
+    """True when load_game_save reported that nothing is loading."""
+    return result.startswith(("FAILED", "Error"))
+
+
+def _load_retryable(result: str) -> bool:
+    """True when a failed menu load left the game on the main menu.
+
+    A missing save leaves it on the save list (or there is no such file), so
+    a retry, which starts by looking for "Single Player", cannot help.
+    """
+    return result.startswith("FAILED") and not result.startswith("FAILED: Save '")
+
+
 async def _auto_boot(conn: GameConnection, save_name: str) -> None:
     """Launch game and load a save before MCP tools become available.
 
@@ -168,6 +182,17 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
     log.info("Auto-boot: loading save '%s'...", save_name)
     result = await load_game_save(conn, save_name)
     log.info("Auto-boot: load result: %s", result)
+    if _load_retryable(result):
+        log.warning("Auto-boot: load failed, retrying once...")
+        await asyncio.sleep(5)
+        result = await load_game_save(conn, save_name)
+        log.info("Auto-boot: retry load result: %s", result)
+    if _load_failed(result):
+        # Step 4 would click whatever "CONTINUE" is on screen and then wait
+        # on a menu, so stop here.
+        log.error("Auto-boot: could not load '%s'; no game loaded", save_name)
+        heartbeat.write("error")
+        return
     heartbeat.write("loading")
 
     # 4. Wait for save to load, click through leader intro, then reconnect.
@@ -176,16 +201,25 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
     # click grid if OCR fails. Verify the click actually worked by
     # checking for Lua states (only available once in-game, not on leader
     # screen).
-    log.info("Auto-boot: waiting 15s for save to load...")
-    await asyncio.sleep(15)
-    clicked = await asyncio.to_thread(
-        lambda: game_launcher._click_text("CONTINUE", timeout=105, post_delay=1),
-    )
-    if clicked:
-        log.info("Auto-boot: clicked CONTINUE GAME via OCR")
+    loader_clicked = "Clicked CONTINUE" in result
+    if loader_clicked:
+        # Menu navigation already clicked CONTINUE GAME. Hunting for it again
+        # would end in blind positional clicks on the live map, landing on
+        # whatever window is in front. If the click was swallowed, the
+        # check below finds no GameCore and looks for the button by OCR.
+        log.info("Auto-boot: leader screen already dismissed by the loader")
+        clicked = True
     else:
-        log.warning("Auto-boot: OCR missed CONTINUE — using positional click grid")
-        await asyncio.to_thread(game_launcher._click_continue_positional)
+        log.info("Auto-boot: waiting 15s for save to load...")
+        await asyncio.sleep(15)
+        clicked = await asyncio.to_thread(
+            lambda: game_launcher._click_text("CONTINUE", timeout=105, post_delay=1),
+        )
+        if clicked:
+            log.info("Auto-boot: clicked CONTINUE GAME via OCR")
+        else:
+            log.warning("Auto-boot: OCR missed CONTINUE — using positional click grid")
+            await asyncio.to_thread(game_launcher._click_continue_positional)
 
     # Verify the click worked — Lua states only appear once past the
     # leader screen into gameplay. Retry positional click if needed.
@@ -204,7 +238,19 @@ async def _auto_boot(conn: GameConnection, save_name: str) -> None:
         # Retry positional click every 10s in case the first click missed
         if attempt > 0 and attempt % 10 == 0:
             heartbeat.write("loading")  # keep heartbeat fresh during retry
-            if not clicked:
+            if loader_clicked:
+                # No game yet after the loader's click: it may have been
+                # swallowed. OCR found the button once, so look again. Never
+                # fall back to positional clicks here: a failed reconnect
+                # does not mean the leader screen is still up, and on a live
+                # map those clicks hit whatever is in front.
+                log.info("Auto-boot: no game yet after the loader's click")
+                await asyncio.to_thread(
+                    lambda: game_launcher._click_text(
+                        "CONTINUE", timeout=5, post_delay=1
+                    ),
+                )
+            elif not clicked:
                 log.info("Auto-boot: retrying positional click (attempt %d)", attempt)
                 await asyncio.to_thread(game_launcher._click_continue_positional)
         await asyncio.sleep(1)
