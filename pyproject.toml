@@ -26,8 +26,7 @@ dependencies = [
 evals = [
     "inspect-ai>=0.3.203",
     "openai>=1.0",
-    "google-cloud-aiplatform>=1.38",
-    "google-genai>=1.69",
+    "google-genai>=3.3",
 ]
 scout = [
     "inspect-scout>=0.4",
