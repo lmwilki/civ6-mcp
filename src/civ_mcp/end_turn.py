@@ -137,6 +137,67 @@ async def _get_turn_number(gs: GameState) -> int | None:
     return None
 
 
+async def _local_turn_reopened(gs: GameState, turn_before: int) -> bool:
+    """True when the local player's turn is active again in ``turn_before``.
+
+    After an AI diplomacy session interrupts end_turn, the engine can finish
+    the AI turns and then reopen the local turn without advancing. The
+    original ACTION_ENDTURN is then used up. GameCore-only query. Any error
+    counts as "not reopened", which keeps the old wait-and-poll behaviour.
+    """
+    try:
+        lines = await gs.conn.execute_read(lq.build_local_turn_state_query())
+        for line in lines:
+            if line.startswith("TURN_STATE|"):
+                _, turn, active = line.split("|", 2)
+                return int(turn) == turn_before and active.strip() == "true"
+    except Exception:
+        log.debug("Local turn state query failed", exc_info=True)
+    return False
+
+
+class _ReopenWatcher:
+    """Re-sends ACTION_ENDTURN once if the engine reopened the local turn.
+
+    Armed only when this end_turn call skipped ACTION_ENDTURN because an
+    earlier request was pending. While that request is still in flight the
+    local turn is not active, so the watcher cannot add the duplicate
+    requests that skip turns. It also needs the reopened state on
+    ``CONFIRM_POLLS`` polls in a row before it acts.
+    """
+
+    CONFIRM_POLLS = 2
+
+    def __init__(self, armed: bool) -> None:
+        self.armed = armed
+        self._streak = 0
+
+    async def poll(self, gs: GameState, lua: str, turn_before: int | None) -> bool:
+        """Check once; return True when this poll sent ACTION_ENDTURN."""
+        if not self.armed or turn_before is None:
+            return False
+        if not await _local_turn_reopened(gs, turn_before):
+            self._streak = 0
+            return False
+        self._streak += 1
+        if self._streak < self.CONFIRM_POLLS:
+            return False
+        self._streak = 0
+        log.info(
+            "Local turn %s reopened after mid-turn diplomacy; re-sending ACTION_ENDTURN",
+            turn_before,
+        )
+        try:
+            await gs.conn.execute_write(lua)
+        except Exception:
+            # Stay armed: if the request did reach the game, the turn
+            # advances and the reopened check stays false.
+            log.debug("Re-sending ACTION_ENDTURN failed", exc_info=True)
+            return False
+        self.armed = False
+        return True
+
+
 async def _check_victory_proximity(gs: GameState) -> list[lq.TurnEvent]:
     """Lightweight per-turn check for foreign victory threats."""
     events: list[lq.TurnEvent] = []
@@ -1138,9 +1199,13 @@ async def execute_end_turn(gs: GameState) -> str:
 
     # Request end turn — but skip if a previous ACTION_ENDTURN is still in flight.
     # This prevents duplicate requests that cause turns to skip (e.g. 412 → 415).
-    # After mid-turn diplomacy/deals, the game auto-continues AI processing
-    # with the original request, so we only need to poll for advancement.
+    # After mid-turn diplomacy/deals, the game usually auto-continues AI
+    # processing with the original request, so we only need to poll for
+    # advancement. But the engine can also finish the AI turns and reopen
+    # the local turn, which uses up the original request. Phase 2 below
+    # re-sends once in that case (_ReopenWatcher).
     lua = lq.build_end_turn()
+    reopen_watcher = _ReopenWatcher(armed=gs._pending_end_turn)
     if gs._pending_end_turn:
         log.info(
             "Skipping ACTION_ENDTURN — previous request still in flight (from turn %s)",
@@ -1225,6 +1290,7 @@ async def execute_end_turn(gs: GameState) -> str:
             ):
                 advanced = True
                 break
+            await reopen_watcher.poll(gs, lua, turn_before)
             # Check for game-over during longer polling intervals.
             # An opponent victory (Science, Culture, etc.) fires during
             # their turn — without this we'd wait the full 9-min timeout.

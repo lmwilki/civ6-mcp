@@ -471,6 +471,7 @@ local function player(id, isMajor)
         IsAlive = function() return true end,
         IsMajor = function() return isMajor end,
         IsBarbarian = function() return false end,
+        IsTurnActive = function() return id == 0 end,
         GetTeam = function() return id end,
         GetScore = function() return 100 + id * 10 end,
         GetEra = function() return 1 end,
