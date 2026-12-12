@@ -1413,7 +1413,26 @@ class GameState:
     async def set_city_focus(self, city_id: int, focus: str) -> str:
         lua = lq.build_set_yield_focus(city_id, focus)
         lines = await self.conn.execute_write(lua)
-        return _action_result(lines)
+        result = _action_result(lines)
+        if result.startswith("Error:"):
+            return result
+
+        target = focus.upper()
+        if target == "DEFAULT":
+            acknowledged = result.startswith("FOCUS_CLEARED|")
+        else:
+            target = "YIELD_" + target.removeprefix("YIELD_")
+            acknowledged = result == f"FOCUS_SET|{target}|favored"
+        if not acknowledged or f"OK:{result}" not in lines:
+            return f"Error: FOCUS_NOT_CONFIRMED|{target} (no acknowledgement)"
+
+        # RequestCommand is asynchronous. Retry only the InGame readback.
+        query = lq.build_city_yield_focus_query(city_id)
+        for _ in range(3):
+            readback = await self.conn.execute_write(query)
+            if lq.city_focus_matches(readback, target):
+                return result
+        return f"Error: FOCUS_NOT_CONFIRMED|{target}"
 
     # ------------------------------------------------------------------
     # Notifications

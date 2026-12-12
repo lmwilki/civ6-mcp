@@ -625,12 +625,23 @@ print("{SENTINEL}")
 """
 
 
+_FOCUS_YIELDS = (
+    "YIELD_FOOD",
+    "YIELD_PRODUCTION",
+    "YIELD_GOLD",
+    "YIELD_SCIENCE",
+    "YIELD_CULTURE",
+    "YIELD_FAITH",
+)
+
+
 def build_city_yield_focus_query(city_id: int) -> str:
     """Get current yield focus settings for a city (InGame context)."""
+    yields = ", ".join(f'"{name}"' for name in _FOCUS_YIELDS)
     return f"""
 {_lua_get_city(city_id)}
 local citz = pCity:GetCitizens()
-local yields = {{"YIELD_FOOD", "YIELD_PRODUCTION", "YIELD_GOLD", "YIELD_SCIENCE", "YIELD_CULTURE", "YIELD_FAITH"}}
+local yields = {{{yields}}}
 for _, yName in ipairs(yields) do
     local yRow = GameInfo.Yields[yName]
     if yRow then
@@ -645,63 +656,68 @@ print("{SENTINEL}")
 """
 
 
-def build_set_yield_focus(city_id: int, yield_type: str) -> str:
-    """Set or clear a yield focus for a city (InGame context).
+def city_focus_matches(lines: list[str], target: str) -> bool:
+    """Require a complete readback. Only DEFAULT clears unrelated ignores."""
+    statuses = {}
+    for line in lines:
+        if line.startswith("FOCUS|"):
+            parts = line.split("|")
+            if len(parts) != 3 or parts[1] in statuses:
+                return False
+            statuses[parts[1]] = parts[2]
+    if statuses.keys() != set(_FOCUS_YIELDS):
+        return False
+    if target == "DEFAULT":
+        return all(s == "neutral" for s in statuses.values())
+    return statuses.get(target) == "favored" and all(
+        s in ("neutral", "disfavored") for name, s in statuses.items() if name != target
+    )
 
-    Uses CityManager.RequestCommand with CityCommandTypes.SET_FOCUS.
-    yield_type="DEFAULT" clears all focus. Otherwise sets the given yield as favored.
-    PARAM_FLAGS: 1 = toggle favored, 0 = toggle disfavored.
+
+def build_set_yield_focus(city_id: int, yield_type: str) -> str:
+    """Favor one yield or clear all priorities (InGame context).
+
+    CityPanel.lua uses PARAM_FLAGS to select favored (0) or ignored (1)
+    and PARAM_DATA0 to enable (1) or disable (0) that flag.
     """
-    if yield_type.upper() == "DEFAULT":
-        # Clear all focus by toggling off any currently favored/disfavored yields
-        return f"""
-{_lua_get_city(city_id)}
-local citz = pCity:GetCitizens()
-local cleared = false
-for yRow in GameInfo.Yields() do
-    if citz:IsFavoredYield(yRow.Index) then
-        local tp = {{}}
-        tp[CityCommandTypes.PARAM_YIELD_TYPE] = yRow.Index
-        tp[CityCommandTypes.PARAM_FLAGS] = 1
-        CityManager.RequestCommand(pCity, CityCommandTypes.SET_FOCUS, tp)
-        cleared = true
-    end
-    if citz:IsDisfavoredYield(yRow.Index) then
-        local tp = {{}}
-        tp[CityCommandTypes.PARAM_YIELD_TYPE] = yRow.Index
-        tp[CityCommandTypes.PARAM_FLAGS] = 0
-        CityManager.RequestCommand(pCity, CityCommandTypes.SET_FOCUS, tp)
-        cleared = true
-    end
-end
-if cleared then print("OK:FOCUS_CLEARED|All yield focus cleared")
-else print("OK:FOCUS_CLEARED|No focus was set") end
-print("{SENTINEL}")
-"""
     yield_name = yield_type.upper()
-    if not yield_name.startswith("YIELD_"):
+    if yield_name != "DEFAULT" and not yield_name.startswith("YIELD_"):
         yield_name = f"YIELD_{yield_name}"
     lua_ident(yield_name, "focus")
     return f"""
 {_lua_get_city(city_id)}
-local yRow = GameInfo.Yields["{yield_name}"]
-if yRow == nil then {_bail(f"ERR:YIELD_NOT_FOUND|{yield_name}")} end
 local citz = pCity:GetCitizens()
--- Clear existing favored focus first
-for yr in GameInfo.Yields() do
-    if citz:IsFavoredYield(yr.Index) then
-        local tp = {{}}
-        tp[CityCommandTypes.PARAM_YIELD_TYPE] = yr.Index
-        tp[CityCommandTypes.PARAM_FLAGS] = 1
-        CityManager.RequestCommand(pCity, CityCommandTypes.SET_FOCUS, tp)
+local target = nil
+if "{yield_name}" ~= "DEFAULT" then
+    target = GameInfo.Yields["{yield_name}"]
+    if not target then {_bail(f"ERR:YIELD_NOT_FOUND|{yield_name}")} end
+end
+local changed = false
+local function setFocus(index, flag, value)
+    local params = {{}}
+    params[CityCommandTypes.PARAM_YIELD_TYPE] = index
+    params[CityCommandTypes.PARAM_FLAGS] = flag
+    params[CityCommandTypes.PARAM_DATA0] = value
+    CityManager.RequestCommand(pCity, CityCommandTypes.SET_FOCUS, params)
+    changed = true
+end
+for row in GameInfo.Yields() do
+    local idx = row.Index
+    if (not target or idx ~= target.Index) and citz:IsFavoredYield(idx) then
+        setFocus(idx, 0, 0)
+    end
+    if (not target or idx == target.Index) and citz:IsDisfavoredYield(idx) then
+        setFocus(idx, 1, 0)
     end
 end
--- Set new focus
-local tParams = {{}}
-tParams[CityCommandTypes.PARAM_YIELD_TYPE] = yRow.Index
-tParams[CityCommandTypes.PARAM_FLAGS] = 1
-CityManager.RequestCommand(pCity, CityCommandTypes.SET_FOCUS, tParams)
-print("OK:FOCUS_SET|{yield_name}|favored")
+if target then
+    if not citz:IsFavoredYield(target.Index) then setFocus(target.Index, 0, 1) end
+    print("OK:FOCUS_SET|{yield_name}|favored")
+elseif changed then
+    print("OK:FOCUS_CLEARED|All yield focus cleared")
+else
+    print("OK:FOCUS_CLEARED|No focus was set")
+end
 print("{SENTINEL}")
 """
 
