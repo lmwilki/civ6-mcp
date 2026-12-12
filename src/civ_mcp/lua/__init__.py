@@ -35,6 +35,7 @@ from civ_mcp.lua.cities import (  # noqa: F401
     build_resolve_city_capture,
     build_set_yield_focus,
     build_verify_production,
+    city_focus_matches,
     parse_cities_response,
     parse_city_production_response,
 )
