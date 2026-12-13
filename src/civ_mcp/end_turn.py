@@ -188,9 +188,12 @@ class _ReopenWatcher:
             turn_before,
         )
         try:
-            await gs.conn.execute_write(lua)
+            # No replay: if the socket fails after the send, the game may
+            # already have the request. A second copy could skip a turn.
+            await gs.conn.execute_write(lua, replay_on_disconnect=False)
         except Exception:
-            # Stay armed: if the request did reach the game, the turn
+            # Stay armed with the streak at 0: a retry needs CONFIRM_POLLS new
+            # reopened polls. If the request did reach the game, the turn
             # advances and the reopened check stays false.
             log.debug("Re-sending ACTION_ENDTURN failed", exc_info=True)
             return False

@@ -32,6 +32,7 @@ class _StubConnection:
         self._write_errors = list(write_errors)
         self.reads = 0
         self.writes: list[str] = []
+        self.replay_flags: list[bool] = []
 
     async def execute_read(self, lua):
         self.reads += 1
@@ -40,8 +41,9 @@ class _StubConnection:
             raise reply
         return list(reply)
 
-    async def execute_write(self, lua):
+    async def execute_write(self, lua, timeout=5.0, *, replay_on_disconnect=True):
         self.writes.append(lua)
+        self.replay_flags.append(replay_on_disconnect)
         if self._write_errors:
             raise self._write_errors.pop(0)
         return ["OK:TURN_ENDED"]
@@ -166,6 +168,24 @@ def test_failed_resend_stays_armed_and_retries() -> None:
     )
     assert _poll_all(_ReopenWatcher(armed=True), conn) == [False, False, False, True]
     assert conn.writes == [END_TURN_LUA, END_TURN_LUA]
+
+
+def test_resend_does_not_replay_after_a_lost_connection() -> None:
+    """The socket can fail after the game received the request (PR #54 review)."""
+    conn = _StubConnection(ACTIVE, ACTIVE)
+    _poll_all(_ReopenWatcher(armed=True), conn)
+    assert conn.replay_flags == [False]
+
+
+def test_request_that_reached_the_game_before_a_socket_error_is_not_resent() -> None:
+    # The send raises, but the game got the request: the turn is no longer active.
+    conn = _StubConnection(
+        ACTIVE, ACTIVE, INACTIVE, INACTIVE, write_errors=[ConnectionResetError("gone")]
+    )
+    watcher = _ReopenWatcher(armed=True)
+    assert _poll_all(watcher, conn) == [False] * 4
+    assert conn.writes == [END_TURN_LUA]
+    assert watcher.armed is True
 
 
 def test_no_baseline_turn_means_no_resend() -> None:
