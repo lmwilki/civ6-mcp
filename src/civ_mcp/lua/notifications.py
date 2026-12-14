@@ -51,6 +51,22 @@ print("{SENTINEL}")
 """.replace("{SENTINEL}", SENTINEL)
 
 
+def build_local_turn_state_query() -> str:
+    """Report the game turn and whether the local player's turn is active.
+
+    GameCore context, so it is safe to poll while AI civs take their turns.
+    Output: ``TURN_STATE|<turn>|<true|false>``. A missing player or a failed
+    ``IsTurnActive`` call reports ``false``.
+    """
+    return """
+local p = Players[Game.GetLocalPlayer()]
+local ok, active = false, false
+if p ~= nil then ok, active = pcall(function() return p:IsTurnActive() end) end
+print("TURN_STATE|" .. Game.GetCurrentGameTurn() .. "|" .. tostring(ok and active == true))
+print("{SENTINEL}")
+""".replace("{SENTINEL}", SENTINEL)
+
+
 def build_notifications_query() -> str:
     """Query NotificationManager for active notifications (InGame context)."""
     return """

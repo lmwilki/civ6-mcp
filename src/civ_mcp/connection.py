@@ -115,10 +115,26 @@ class GameConnection:
         await self._ensure_game_states()
         return await self._execute_and_collect(self.gamecore_index, lua_code, timeout)
 
-    async def execute_write(self, lua_code: str, timeout: float = 5.0) -> list[str]:
-        """Execute Lua in InGame context (issue commands). Returns parsed output lines."""
+    async def execute_write(
+        self,
+        lua_code: str,
+        timeout: float = 5.0,
+        *,
+        replay_on_disconnect: bool = True,
+    ) -> list[str]:
+        """Execute Lua in InGame context (issue commands). Returns parsed output lines.
+
+        With ``replay_on_disconnect=False`` a lost connection is not followed by
+        a second send of the same code. Use it for a command that must not run
+        twice: the socket can fail after the game received the command.
+        """
         await self._ensure_game_states()
-        return await self._execute_and_collect(self.ingame_index, lua_code, timeout)
+        return await self._execute_and_collect(
+            self.ingame_index,
+            lua_code,
+            timeout,
+            replay_on_disconnect=replay_on_disconnect,
+        )
 
     async def execute_in_state(
         self, state_index: int, lua_code: str, timeout: float = 5.0
@@ -127,11 +143,18 @@ class GameConnection:
         return await self._execute_and_collect(state_index, lua_code, timeout)
 
     async def _execute_and_collect(
-        self, state_index: int, lua_code: str, timeout: float
+        self,
+        state_index: int,
+        lua_code: str,
+        timeout: float,
+        *,
+        replay_on_disconnect: bool = True,
     ) -> list[str]:
         """Send Lua code and collect output lines until sentinel or timeout.
 
         Auto-reconnects once on dead socket (e.g. after game crash/reload).
+        By default it then sends the code again. With
+        ``replay_on_disconnect=False`` it reconnects and re-raises instead.
         """
         await self.ensure_connected()
         async with self._lock:
@@ -141,6 +164,13 @@ class GameConnection:
                 # Dead socket — reconnect once and retry (still holding lock)
                 log.info("Connection lost, reconnecting...")
                 await self.reconnect()
+                if not replay_on_disconnect:
+                    # The game may have received the code before the socket
+                    # failed. The caller checks the game state before a retry.
+                    log.warning(
+                        "Connection lost during a no-replay command: not re-sent"
+                    )
+                    raise
                 return await self._locked_execute(state_index, lua_code, timeout)
 
     async def _locked_execute(
