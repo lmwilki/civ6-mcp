@@ -45,9 +45,10 @@ for i, c in Players[me]:GetCities():Members() do
         turnsLeft = bq:GetTurnsLeft()
     end
     local g = c:GetGrowth()
-    local amNeed = 0
-    pcall(function() amNeed = g:GetAmenitiesNeeded() end)
-    local amTotal = amNeed + g:GetAmenities()
+    -- GetAmenities already returns the total. Keep demand separate, as in CitySupport.lua.
+    local amNeed = ""
+    pcall(function() amNeed = g:GetAmenitiesNeeded() or "" end)
+    local amTotal = g:GetAmenities()
     -- City defense info
     local defStr, garHP, garMax, wallHP, wallMax = 0, 0, 0, 0, 0
     local ccIdx = GameInfo.Districts["DISTRICT_CITY_CENTER"].Index
@@ -157,7 +158,7 @@ for i, c in Players[me]:GetCities():Members() do
             end
         end
     end
-    print(c:GetID() .. "|" .. nm .. "|" .. c:GetX() .. "," .. c:GetY() .. "|" .. c:GetPopulation() .. "|" .. string.format("%.1f|%.1f|%.1f|%.1f|%.1f|%.1f", c:GetYield(0), c:GetYield(1), c:GetYield(2), c:GetYield(3), c:GetYield(4), c:GetYield(5)) .. "|" .. string.format("%.1f", g:GetHousing()) .. "|" .. amTotal .. "|" .. g:GetTurnsUntilGrowth() .. "|" .. producing .. "|" .. turnsLeft .. "|" .. defStr .. "|" .. garHP .. "/" .. garMax .. "|" .. wallHP .. "/" .. wallMax .. "|" .. table.concat(cityTargets, ";") .. "|" .. table.concat(pillDistricts, ";") .. "|" .. table.concat(distLocs, ";") .. "|" .. string.format("%.1f|%.1f|%.1f|%d", loy, loyMax, loyPT, loyFlip) .. "|" .. string.format("%.1f|%.1f|%d", g:GetFoodSurplus(), g:GetFood(), g:GetGrowthThreshold()) .. "|" .. table.concat(pillBuildings, ";") .. "|" .. garrisonUnit)
+    print(c:GetID() .. "|" .. nm .. "|" .. c:GetX() .. "," .. c:GetY() .. "|" .. c:GetPopulation() .. "|" .. string.format("%.1f|%.1f|%.1f|%.1f|%.1f|%.1f", c:GetYield(0), c:GetYield(1), c:GetYield(2), c:GetYield(3), c:GetYield(4), c:GetYield(5)) .. "|" .. string.format("%.1f", g:GetHousing()) .. "|" .. amTotal .. "|" .. g:GetTurnsUntilGrowth() .. "|" .. producing .. "|" .. turnsLeft .. "|" .. defStr .. "|" .. garHP .. "/" .. garMax .. "|" .. wallHP .. "/" .. wallMax .. "|" .. table.concat(cityTargets, ";") .. "|" .. table.concat(pillDistricts, ";") .. "|" .. table.concat(distLocs, ";") .. "|" .. string.format("%.1f|%.1f|%.1f|%d", loy, loyMax, loyPT, loyFlip) .. "|" .. string.format("%.1f|%.1f|%d", g:GetFoodSurplus(), g:GetFood(), g:GetGrowthThreshold()) .. "|" .. table.concat(pillBuildings, ";") .. "|" .. garrisonUnit .. "|" .. amNeed)
     if #unimproved > 0 or #pillImprov > 0 then
         print("CITYTILES|" .. c:GetID() .. "|" .. table.concat(unimproved, ",") .. "|" .. table.concat(pillImprov, ","))
     end
@@ -765,6 +766,9 @@ def parse_cities_response(lines: list[str]) -> tuple[list[CityInfo], list[str]]:
                 faith=float(parts[9]),
                 housing=float(parts[10]),
                 amenities=int(parts[11]),
+                amenities_needed=(
+                    int(parts[30]) if len(parts) > 30 and parts[30] else None
+                ),
                 turns_to_grow=int(parts[12]),
                 currently_building=parts[13],
                 production_turns_left=int(parts[14]) if len(parts) > 14 else 0,

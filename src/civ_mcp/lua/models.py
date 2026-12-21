@@ -283,6 +283,7 @@ class CityInfo:
     buildings: list[str] = field(
         default_factory=list
     )  # completed buildings (BUILDING_ prefix stripped)
+    amenities_needed: int | None = None
 
 
 @dataclass
