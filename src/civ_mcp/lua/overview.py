@@ -1127,7 +1127,7 @@ def build_diary_full_query() -> str:
         # Amenities needed
         "    local amNeed = 0 "
         "    pcall(function() amNeed = g:GetAmenitiesNeeded() end) "
-        "    local amTotal = amNeed + g:GetAmenities() "
+        "    local amTotal = g:GetAmenities() "
         # Print PCITY
         '    print("PCITY|" .. i .. "|" .. cID '
         '      .. "|" .. cName .. "|" .. cPop '

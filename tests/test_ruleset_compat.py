@@ -124,6 +124,15 @@ def test_gathering_storm_output_unchanged(name: str) -> None:
     assert lines == GOLDEN[name]
 
 
+def test_amenities_match_between_city_report_and_diary() -> None:
+    # The stub provides one amenity and needs two.
+    cities, _ = lq.parse_cities_response(run_case("cities", GATHERING_STORM)[0])
+    diary = lq.parse_diary_full_response(run_case("diary_full", GATHERING_STORM)[0])
+    for city in (*cities, *diary.cities):
+        assert (city.amenities, city.amenities_needed) == (1, 2)
+    assert "Amenities 1/2 (net -1)" in nr.narrate_cities(cities)
+
+
 @pytest.mark.parametrize("name", CASE_NAMES)
 def test_gathering_storm_reaches_the_guarded_calls(name: str) -> None:
     """The stub world must exercise the expansion APIs, not skip past them."""

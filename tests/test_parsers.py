@@ -275,6 +275,33 @@ class TestParseCities:
         assert c.currently_building == "BUILDING_GRANARY"
         assert c.production_turns_left == 5
 
+    # The narrator expects districts with plot coordinates.
+    REPORT_LINE = CITY_LINE.replace("DISTRICT_CITY_CENTER;DISTRICT_CAMPUS", "")
+
+    @pytest.mark.parametrize(
+        ("total", "needed", "expected"),
+        [(7, 10, "7/10 (net -3)"), (3, 3, "3/3 (net +0)"), (2, 0, "2/0 (net +2)")],
+    )
+    def test_city_amenities(self, total, needed, expected):
+        from civ_mcp.narrate import narrate_cities
+
+        fields = self.REPORT_LINE.split("|")
+        fields[11] = str(total)
+        fields.append(str(needed))
+        cities, _ = parse_cities_response(["|".join(fields)])
+        assert cities[0].amenities == total
+        assert cities[0].amenities_needed == needed
+        assert cities[0].garrison_unit == "Warrior"
+        assert f"Amenities {expected} |" in narrate_cities(cities)
+
+    @pytest.mark.parametrize("suffix", ["", "|"])
+    def test_city_amenities_without_demand(self, suffix):
+        from civ_mcp.narrate import narrate_cities
+
+        cities, _ = parse_cities_response([self.REPORT_LINE + suffix])
+        assert cities[0].amenities_needed is None
+        assert "Amenities 3 |" in narrate_cities(cities)
+
     def test_districts_parsed(self):
         cities, _ = parse_cities_response([self.CITY_LINE])
         assert "DISTRICT_CITY_CENTER" in cities[0].districts
