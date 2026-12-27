@@ -258,6 +258,21 @@ The scripts under `scripts/` named `test_*.py` are manual smoke tests that talk 
 - **Python 3.12+** with [uv](https://docs.astral.sh/uv/)
 - An **MCP client** (Claude Code, Codex, Gemini CLI, or any MCP-compatible client)
 
+## Citation
+
+If you use CivBench in your research, please cite our [paper](https://arxiv.org/abs/2609.02459).
+
+```bibtex
+@misc{andrews2026civbenchlonghorizonbenchmarktoolmediated,
+      title={CivBench: A Long-Horizon Benchmark for Tool-Mediated Agents in Civilization VI}, 
+      author={Austin Tudor David Andrews and Liam Wilkinson and Jamie Heagerty and Harry Coppock and Jakob Nicolaus Foerster and Rui Ponte Costa},
+      year={2026},
+      eprint={2609.02459},
+      archivePrefix={arXiv},
+      primaryClass={cs.AI},
+      url={https://arxiv.org/abs/2609.02459}, 
+}
+```
 ## License
 
 MIT
