@@ -6,6 +6,7 @@ All functions are pure: data in, string out. No side effects, no I/O.
 from __future__ import annotations
 
 from civ_mcp import lua as lq
+from civ_mcp import pins as pn
 
 
 def narrate_overview(ov: lq.GameOverview) -> str:
@@ -433,6 +434,136 @@ def narrate_pathing_estimate(est: lq.PathingEstimate) -> str:
         f"~{est.turns} turns ({est.total_tiles} tiles total, "
         f"{est.reachable_this_turn} reachable this turn){wp_str}"
     )
+
+
+def _pin_icon(icon: str) -> str:
+    """Short icon name: circle, DISTRICT_CAMPUS, ..."""
+    if icon.startswith("ICON_MAP_PIN_"):
+        return icon[len("ICON_MAP_PIN_") :].lower()
+    return icon[len("ICON_") :] if icon.startswith("ICON_") else icon
+
+
+def _pin_line(pin_id: int, x: int, y: int, name: str, icon: str, key: str = "") -> str:
+    text = f'#{pin_id} ({x},{y}) "{name}" [{_pin_icon(icon)}]'
+    return f"{text} key={key}" if key else text
+
+
+def _pin_count(n: int) -> str:
+    return f"{n} pin" if n == 1 else f"{n} pins"
+
+
+def narrate_map_pins(listed: list[pn.ListedPin]) -> str:
+    if not listed:
+        return "No map pins."
+    mine = sum(1 for lp in listed if lp.owner == pn.MINE)
+    lines = [
+        f"{_pin_count(len(listed))} on the map — {mine} placed by this server "
+        f'(names start with "{lq.PIN_MARKER}"), {len(listed) - mine} the player\'s:'
+    ]
+    tags = {
+        pn.MINE: "mine",
+        pn.PLAYER: "player's",
+        pn.UNTRACKED: f'marked "{lq.PIN_MARKER}" but not tracked for this game — '
+        "treated as the player's",
+    }
+    for lp in listed:
+        p = lp.pin
+        line = (
+            f"  {_pin_line(p.id, p.x, p.y, p.name, p.icon, lp.key)} — {tags[lp.owner]}"
+        )
+        if not p.visible:
+            line += " (hidden from the local player)"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _pin_trouble(lines: list[str], incomplete: bool, registry_error: str) -> None:
+    if incomplete:
+        lines.append(
+            "  ! The game did not confirm the whole batch — call list_map_pins to check."
+        )
+    if registry_error:
+        lines.append(
+            f"  ! Could not record ownership ({registry_error}); these pins will "
+            "be treated as the player's."
+        )
+
+
+def narrate_set_map_pins(r: pn.SetReport) -> str:
+    counts = [
+        (len(r.placed), "placed"),
+        (len(r.updated), "updated"),
+        (len(r.unchanged), "already as requested"),
+        (len(r.removed), "removed"),
+        (len(r.blocked) + len(r.failed), "not placed"),
+    ]
+    head = ", ".join(f"{n} {what}" for n, what in counts if n) or "nothing to do"
+    lines = [f"Map pins: {head}."]
+    for req, s in r.placed:
+        lines.append(f"  + {_pin_line(s.id, s.x, s.y, s.name, s.icon, req.key)}")
+    for req, s in r.updated:
+        lines.append(f"  ~ {_pin_line(s.id, s.x, s.y, s.name, s.icon, req.key)}")
+    for removal, reason in r.removed:
+        why = f" — {reason}" if reason else ""
+        lines.append(
+            f'  - #{removal.id} ({removal.x},{removal.y}) "{removal.name}"{why}'
+        )
+    for removal, status in r.kept:
+        lines.append(
+            f"  ! #{removal.id} ({removal.x},{removal.y}) not removed: "
+            f"{_PIN_KEPT.get(status, status)}"
+        )
+    for req, pin in r.blocked:
+        if lq.is_marked_name(pin.name):
+            why = (
+                f'holds pin #{pin.id} "{pin.name}", marked but not tracked for '
+                f'this game; clear_map_pins(scope="all", ids=[{pin.id}]) frees the tile'
+            )
+        else:
+            why = f'holds the player\'s pin #{pin.id} "{pin.name}" — left alone'
+        lines.append(f'  ! ({req.x},{req.y}) "{req.label}" not placed: tile {why}')
+    for req, why in r.failed:
+        lines.append(f'  ! ({req.x},{req.y}) "{req.label}" not placed: {why}')
+    _pin_trouble(lines, r.incomplete, r.registry_error)
+    return "\n".join(lines)
+
+
+_PIN_KEPT = {
+    "NOT_MINE": "its name no longer carries the marker (the player renamed it)",
+    "MOVED": "that id now belongs to a pin on another tile",
+    "SKIPPED": "its replacement could not be placed",
+    "ERR": "the game raised an error",
+}
+
+
+def narrate_clear_map_pins(r: pn.ClearReport) -> str:
+    lines = [f"Removed {_pin_count(len(r.removed))}."]
+    if not r.removed and not r.kept and not r.refused and not r.missing:
+        lines = [
+            "No pins to remove."
+            if r.scope == "all"
+            else "No pins placed by this server to remove."
+        ]
+    for removal, _ in r.removed:
+        lines.append(f'  - #{removal.id} ({removal.x},{removal.y}) "{removal.name}"')
+    for removal, status in r.kept:
+        lines.append(
+            f"  ! #{removal.id} ({removal.x},{removal.y}) kept: "
+            f"{_PIN_KEPT.get(status, status)}"
+        )
+    for pin in r.refused:
+        lines.append(
+            f'  ! #{pin.id} ({pin.x},{pin.y}) "{pin.name}" kept: not placed by this '
+            f'server. clear_map_pins(scope="all", ids=[{pin.id}]) removes it anyway.'
+        )
+    if r.missing:
+        lines.append("  ! No pin with id " + ", ".join(str(i) for i in r.missing) + ".")
+    if r.scope == pn.MINE and r.players_pins_left and not r.refused:
+        lines.append(
+            f"  {_pin_count(r.players_pins_left)} of the player's left untouched."
+        )
+    _pin_trouble(lines, r.incomplete, "")
+    return "\n".join(lines)
 
 
 def narrate_combat_estimate(est: lq.CombatEstimate) -> str:

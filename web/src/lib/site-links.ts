@@ -8,7 +8,7 @@ export const PAPER_URL = "https://arxiv.org/abs/2609.02459";
 export const PAPER_VENUE = "NeurIPS";
 
 /** MCP tools the server exposes: the count of @mcp.tool in src/civ_mcp/server.py. */
-export const TOOL_COUNT = 76;
+export const TOOL_COUNT = 79;
 
 /**
  * Default social card (og:image / twitter:image). A static file in public/,

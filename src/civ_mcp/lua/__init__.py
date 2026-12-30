@@ -149,6 +149,11 @@ from civ_mcp.lua.map import (  # noqa: F401
 
 # Re-export all models
 from civ_mcp.lua.models import (  # noqa: F401
+    MapPin,
+    MapPinList,
+    PinBatchResult,
+    PinRemoval,
+    PinSet,
     AgendaInfo,
     AgentExtras,
     AppointedGovernor,
@@ -278,6 +283,29 @@ from civ_mcp.lua.religion import (  # noqa: F401
     parse_pantheon_status_response,
     parse_religion_beliefs_response,
     parse_religion_status_response,
+)
+from civ_mcp.lua.pins import (  # noqa: F401
+    DEFAULT_PIN_ICON,
+    EXTRA_PIN_ICONS,
+    MAX_PIN_BATCH,
+    MAX_PIN_LABEL,
+    MAX_PIN_NAME,
+    PIN_ICON_ALIASES,
+    PIN_ICON_FAMILIES,
+    PIN_MARKER,
+    STOCK_PIN_ICONS,
+    build_clear_pins,
+    build_list_pins_query,
+    build_remove_pins,
+    build_set_pins,
+    is_marked_name,
+    normalize_pin_icon,
+    parse_list_pins_response,
+    parse_pin_batch_response,
+    pin_icon_help,
+    pin_label,
+    pin_name,
+    sanitize_pin_label,
 )
 from civ_mcp.lua.tech import (  # noqa: F401
     build_set_civic,

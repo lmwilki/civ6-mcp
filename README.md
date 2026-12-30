@@ -8,11 +8,12 @@ Connect any MCP-compatible client — Claude Code, Codex, Gemini CLI, or your ow
 
 ## Capabilities
 
-76 tools covering the full gameplay loop:
+79 tools covering the full gameplay loop:
 
 - **Units** — list, move, attack, fortify, found cities, build improvements, promote, upgrade
 - **Cities** — inspect, set production, purchase units/buildings with gold, manage focus
 - **Map** — explore terrain, resources, fog of war; get settle and district placement advice
+- **Map pins** — place, list and remove the game's own map pins to mark plans on the player's map
 - **Research** — browse tech and civic trees, set research targets
 - **Diplomacy** — relationships, modifiers, delegations, embassies, alliances, peace deals
 - **Trade** — propose and respond to deals, manage trade routes and destinations
