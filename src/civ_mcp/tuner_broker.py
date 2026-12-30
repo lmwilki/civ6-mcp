@@ -5,7 +5,7 @@ is held. That makes the MCP server the only program that can talk to the
 game, and means restarting the server drops the link. The broker holds the
 one connection and lets any number of clients use it:
 
-    game :4318  <--one connection-->  broker :4319  <--many-->  clients
+    game :4318  <--one connection-->  broker :43180  <--many-->  clients
 
 It speaks the tuner's own wire protocol to its clients, so a client is an
 ordinary ``GameConnection`` pointed at the broker's port. Requests run one
@@ -35,7 +35,7 @@ from civ_mcp.tuner_client import Message
 
 log = logging.getLogger(__name__)
 
-DEFAULT_BROKER_PORT = 4319
+DEFAULT_BROKER_PORT = 43180
 PROTOCOL_VERSION = 1
 
 # Requests the broker answers itself. They use the handshake tag, and a real

@@ -38,9 +38,9 @@ def broker_enabled(environ: Mapping[str, str] | None = None) -> bool:
 def broker_port(environ: Mapping[str, str] | None = None) -> int:
     env = os.environ if environ is None else environ
     try:
-        return int(env.get(BROKER_PORT_ENV, "") or 4319)
+        return int(env.get(BROKER_PORT_ENV, "") or 43180)
     except ValueError:
-        return 4319
+        return 43180
 
 
 def tuner_endpoint(environ: Mapping[str, str] | None = None) -> tuple[str, int | None]:
