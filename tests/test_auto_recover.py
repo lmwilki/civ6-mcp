@@ -95,6 +95,7 @@ def harness(monkeypatch, tmp_path):
         camera=MagicMock(),
         watchdog=MagicMock(),
         map_capture=MagicMock(),
+        replay_capture=SimpleNamespace(capture=AsyncMock(), captures=0),
     )
     ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=app))
 

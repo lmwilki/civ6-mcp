@@ -34,6 +34,7 @@ from civ_mcp.diary import (
 from civ_mcp.game_state import GameState
 from civ_mcp.logger import GameLogger
 from civ_mcp.map_capture import MapCapture
+from civ_mcp.replay_capture import ReplayCapture
 from civ_mcp.spatial import SpatialTracker
 from civ_mcp.spectator import CameraController, PopupWatcher
 from civ_mcp.telemetry import (
@@ -44,7 +45,13 @@ from civ_mcp.telemetry import (
     LocalSink,
     TelemetryEmitter,
 )
-from civ_mcp.settings import AUTO_RECOVER_ENV, auto_recover_enabled, env_flag
+from civ_mcp.settings import (
+    AUTO_RECOVER_ENV,
+    auto_recover_enabled,
+    env_flag,
+    replay_enabled,
+    replay_events_enabled,
+)
 from civ_mcp.web_api import (
     DISABLE_WEB_ENV,
     ENABLE_WEB_ENV,
@@ -63,6 +70,7 @@ class AppContext:
     popup_watcher: PopupWatcher
     spatial: SpatialTracker
     map_capture: MapCapture
+    replay_capture: ReplayCapture
     watchdog: GameOverWatchdog
 
 
@@ -394,6 +402,11 @@ async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
     logger = GameLogger(emitter)
     spatial = SpatialTracker(emitter)
     map_capture = MapCapture(emitter)
+    replay_capture = ReplayCapture(
+        emitter,
+        enabled=replay_enabled(),
+        events=replay_events_enabled(),
+    )
     gs = GameState(conn)
     log.info("Game logger session: %s", logger.session_id)
 
@@ -425,6 +438,7 @@ async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
             popup_watcher=popup_watcher,
             spatial=spatial,
             map_capture=map_capture,
+            replay_capture=replay_capture,
             watchdog=watchdog,
         )
     finally:
@@ -469,6 +483,10 @@ def _get_spatial(ctx: Context) -> SpatialTracker:
 
 def _get_map_capture(ctx: Context) -> MapCapture:
     return ctx.request_context.lifespan_context.map_capture
+
+
+def _get_replay_capture(ctx: Context) -> ReplayCapture:
+    return ctx.request_context.lifespan_context.replay_capture
 
 
 def _get_watchdog(ctx: Context) -> GameOverWatchdog:
@@ -688,6 +706,10 @@ async def get_game_overview(ctx: Context) -> str:
             gs.spatial = spatial
         except Exception:
             pass
+        # Replay: opening keyframe for this session (no-op unless enabled)
+        replay = _get_replay_capture(ctx)
+        if replay.captures == 0:
+            await replay.capture(gs.conn)
         # Seed revealed tiles for visibility diff (once per session)
         if not spatial._revealed_seeded:
             try:
@@ -2286,6 +2308,8 @@ async def end_turn(
                 await mc.capture(gs.conn, capture_turn)
             except Exception:
                 log.debug("Map capture failed", exc_info=True)
+        # Replay — entity change log for the turn that just started
+        await _get_replay_capture(ctx).capture(gs.conn)
     elif "Turn paused" in result or "World Congress fires" in result:
         gs._end_turn_blocked = True
         # Safety net: if WC blocker fires repeatedly on the same turn,

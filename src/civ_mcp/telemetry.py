@@ -37,6 +37,7 @@ EVENT_SPATIAL = "spatial"
 EVENT_MAP_STATIC = "map_static"
 EVENT_MAP_DELTA = "map_delta"
 EVENT_GAME_OVER = "game_over"
+EVENT_REPLAY = "replay"
 
 
 # ── Sink protocol ────────────────────────────────────────────────────────
@@ -76,6 +77,7 @@ class LocalSink:
       spatial_{civ}_{seed}_{run_id}.jsonl        — attention tracking
       mapstatic_{civ}_{seed}_{run_id}.json       — one-time terrain dump
       mapturns_{civ}_{seed}_{run_id}.jsonl       — per-turn ownership deltas
+      replay_{civ}_{seed}_{run_id}.jsonl         — entity change log (opt-in)
     """
 
     def __init__(self, directory: Path | None = None) -> None:
@@ -156,6 +158,8 @@ class LocalSink:
             path = self._path("spatial")
         elif event_type == EVENT_MAP_DELTA:
             path = self._path("mapturns")
+        elif event_type == EVENT_REPLAY:
+            path = self._path("replay")
         else:
             log.warning("LocalSink: unknown event type %s", event_type)
             return
@@ -352,6 +356,7 @@ class CloudSink:
             EVENT_SPATIAL: "spatial.jsonl",
             EVENT_MAP_STATIC: "map_static.json",
             EVENT_MAP_DELTA: "map_turns.jsonl",
+            EVENT_REPLAY: "replay.jsonl",
         }.get(event_type)
 
 
