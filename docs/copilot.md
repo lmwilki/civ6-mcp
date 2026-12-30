@@ -1,0 +1,161 @@
+# Co-pilot mode
+
+Co-pilot mode is for a person playing Civilization VI themselves, with an agent advising. This page describes the first slice: what runs, who talks to whom, what the display holds, and what is not built yet. How to start it is in the [README](../README.md#co-pilot-mode-you-play-the-agent-advises).
+
+## Processes
+
+```
+Civ VI :4318  <-- one connection -->  civ-mcp-broker :43180
+                                          ^        ^
+                                          |        |
+              civ-mcp-copilot :43181 -----+        +----- MCP server (one per agent session)
+                 ^            ^                              |
+                 |            +---- copilot_* tools POST ----+
+          the page (browser on the side monitor)
+```
+
+- **The game** accepts one tuner connection. **The broker** (`civ-mcp-broker`) holds it and shares it.
+- **The daemon** (`civ-mcp-copilot`, `src/civ_mcp/copilot/daemon.py`) is one long-lived process. It reads the game through the broker, owns the display state, and serves the page and a small HTTP API on loopback.
+- **Each agent session** starts its own MCP server process. With `CIV_MCP_COPILOT=1` that server has `copilot_*` tools, which are thin HTTP calls to the daemon. Because sessions come and go, nothing about the display lives in an MCP server; a new session calls `copilot_status` to see what is already on screen.
+- **The page** is plain HTML, CSS and JavaScript shipped in the package (`src/civ_mcp/copilot/static/`). No build step and no requests to anywhere but the daemon.
+
+The daemon connects to the broker's port only. Without `--direct` it never opens the game's own port, so it cannot take the single connection away from everything else.
+
+## What happens each turn
+
+1. **Tick**, every 2 seconds: one tiny GameCore read returning the turn number, the game's seed, whether it is the player's turn, and an event counter.
+2. **New turn** (or a different game, or `POST /api/refresh`): a full gather, five short reads, then the map.
+3. **Something changed during the turn** (the event counter moved): a light re-read of the two things a player changes while playing, the empire query and the blockers. At most once every 1.5 seconds. The other cards and the map are per turn.
+4. **Other players moving**: nothing is gathered. Notifications pour in during the AI turns and none of them is the player's to act on.
+
+The event counter comes from handlers the daemon registers in the game's UI Lua state for `LocalPlayerTurnBegin`, `LocalPlayerTurnEnd`, `EndTurnBlockingChanged`, `NotificationAdded`, `NotificationDismissed`, `CityProductionChanged`, `ResearchChanged` and `CivicChanged`. Each handler adds one to a number in `ExposedMembers.CivMcpCopilot`, which the GameCore tick can read. Installing is idempotent, and the tick notices when a restarted game has dropped the table and the daemon installs again. As a backstop the light re-read also runs every 30 seconds, or every 10 with `--no-hooks`, which registers nothing.
+
+| Read | Lua state | Source | Feeds |
+|------|-----------|--------|-------|
+| tick | GameCore | `copilot/queries.py` | when to gather |
+| empire | InGame | `copilot/queries.py` | header, city production, research |
+| blockers | InGame | `turn_checks.read_end_turn_blockers` | "Before you can end the turn" |
+| threats | GameCore | `lua/units.py` `build_threat_scan_query` | hostile units near your cities |
+| empire warnings | InGame | `turn_checks.check_empire_warnings` | trade routes, empire warnings |
+| victory proximity | InGame | `turn_checks.check_victory_proximity` | victory watch |
+| map | GameCore | `copilot/queries.py` | the mini-map |
+
+Each read is timed and the timings are in the brief (`brief.timings`) and the daemon's log. Against a late-game standard-size map each took about a third of a second, most of which is the round trip.
+
+`turn_checks.py` holds the three checks that used to be reachable only by calling `end_turn`. `end_turn` imports them and behaves as before.
+
+## The display state
+
+One object in the daemon (`copilot/state.py`). `GET /api/state` and every `state` event on `GET /api/events` carry all of it except the map, which is fetched from `GET /api/map` when `map_rev` changes.
+
+```
+seq               bumps on every change
+connection        {state: connected | waiting | no_game, detail, via_broker}
+game              {civ, leader, civ_type, seed, game_id}
+turn
+brief             {turn, era, civ, leader, turn_active, cards[], threats[], cities[],
+                   timings[], gathered_at}
+  cards[]         {id, title, status, summary, items[{text, detail, tone, x, y}], note}
+                  ids, in display order: blockers, threats, cities, research,
+                  trade, empire, victory
+                  status: attention | quiet | unavailable | stub
+map_rev
+panels[]          {name, title, body, items[], turn}                 written by the agent
+highlights[]      {x, y, label, kind}                                written by the agent
+recommendations[] {id, title, body, tiles[], created_turn, ttl_turns, turns_left}
+orders            the standing orders, plus automation_active: false
+fog               "player_view"
+```
+
+Written by the daemon: connection, game, turn, brief, map, orders. Written by the agent through the API: panels, highlights, recommendations. `copilot_clear` only removes the agent's content. A recommendation is dropped when its turns run out. Loading a different game clears the agent's content; the same game restarted keeps it. Agent content is in memory only and is lost when the daemon restarts.
+
+The page shows cards that need attention in rank order, blockers first, and folds the quiet ones into one table. The agent's panel body is a small subset of Markdown (paragraphs, `- ` lists, `**bold**`, `` `code` ``) built as DOM nodes, never as HTML.
+
+## HTTP API
+
+| | |
+|---|---|
+| `GET /` | the page (`/?once` draws the current state once and holds no stream open) |
+| `GET /api/health` | `{ok, service, version}` |
+| `GET /api/state` | the display state |
+| `GET /api/map` | `{map_rev, map}` |
+| `GET /api/events` | Server-Sent Events: a `state` event now and after every change |
+| `POST /api/panel` | `{name, title, body, items}` |
+| `POST /api/highlights` | `{tiles: [{x, y, label, kind}], replace}` |
+| `POST /api/recommendations` | `{title, body, tiles, ttl_turns}` |
+| `POST /api/clear` | `{scope}`: `all`, `panels`, `highlights`, `recommendations`, `panel:<name>`, `recommendation:<id>` |
+| `POST /api/orders/autonomy` | `{task, level}` |
+| `POST /api/refresh` | gather a full brief now |
+
+No authentication. The listener is loopback unless `CIV_MCP_COPILOT_ALLOW_REMOTE=1`. Requests whose `Host` is not a loopback name are refused, and so are POSTs that are not `application/json` or that carry another site's `Origin`, so a web page open in the same browser cannot post to it.
+
+## Read-only
+
+In this slice the daemon does not act on the game. It sends no unit or city command, dismisses nothing, does not end the turn, and makes no `UI.*` call. It does not start `PopupWatcher` or `CameraController`. Two tests hold it to that: one over the Lua it builds itself, one over every string it sends in a simulated session.
+
+One thing it does is not a pure read: registering the event counters described above. They change nothing the player can see. `--no-hooks` turns them off.
+
+The existing `build_cities_query` is not used, because it removes a ghost entry from a build queue as it reads.
+
+## Fog of war
+
+The rule: the co-pilot shows what the local player has revealed or can currently see, and nothing else.
+
+- **Map**: an unrevealed tile is blank and has no owner. A revealed tile shows terrain and current owner, as the in-game mini-map does, dimmed when out of sight. Land owned by a player who has not been met is drawn as "someone's". Foreign cities are listed only on revealed tiles and only for met players. One approximation: a city founded on a tile you revealed earlier but cannot see now is shown, where the game would show it only once seen.
+- **Threats**: units on tiles in view right now, belonging to barbarians or a player you are at war with, within 5 tiles of one of your cities.
+- **Victory watch and empire warnings**: met players only.
+
+The switch for a later full-knowledge mode is `civ_mcp/copilot/fog.py`: `FULL_KNOWLEDGE = False`. Nothing sets it and there is no environment variable for it. Today only the map query honours it.
+
+The existing advisors are not shown on the page, because some of them read past the fog:
+
+- Settle scoring (`lua/map.py`, `_SETTLE_PREAMBLE` and the loyalty block of `_SETTLE_SCORE_BODY`) uses every player's cities, met or not, for the distance rule and loyalty pressure.
+- `build_district_advisor_query`, `build_wonder_advisor_query` (`lua/map.py`) and `build_builder_tasks_query` (`lua/units.py`) read plots without checking they are revealed.
+- `build_victory_proximity_query` (`lua/victory.py`) counts unmet players in the religious-majority total. The page does show this one; what leaks is how many civilizations follow a religion, not who they are.
+
+## Tools that act for the player
+
+With `CIV_MCP_COPILOT=1` the server removes the tools in `copilot/tools.py` `HUMAN_PLAY_GATES` unless `CIV_MCP_COPILOT_ALLOW` lists their group, and does not start the popup watcher or camera controller. `run_lua` is unchanged and keeps its own switch.
+
+Left as they are, and worth knowing about:
+
+- `move`, `attack` and `found_city` through `unit_action` close a popup as a side effect (`game_state.py`).
+- `get_map_area`, `unit_action`, city attacks, spy actions and `purchase_tile` queue a camera move. With the camera controller not started the queue is never played, so the camera stays put.
+- `queue_wc_votes` registers a handler that votes when the World Congress opens.
+
+## Standing orders
+
+`~/.civ6-mcp/copilot_{civ}_{seed}.json`, named like the telemetry files for the same game (`copilot/orders.py`):
+
+```json
+{
+  "version": 1,
+  "game": {"civ": "netherlands", "seed": 1793322117},
+  "autonomy": {
+    "scouts": "do_and_report",
+    "builders": "do_and_report",
+    "trade_routes": "do_and_report",
+    "production_queues": "ask",
+    "popups": "off",
+    "end_turn": "off"
+  },
+  "never_touch": {"units": [], "cities": []},
+  "plans": []
+}
+```
+
+Levels are `off`, `ask` (propose and wait for a yes) and `do_and_report`. The file is written the first time a level is changed; until then the defaults above apply. Unknown tasks and levels in a hand-edited file are ignored.
+
+Nothing reads these to act. The page says so.
+
+## Not built yet
+
+- **Automation**: no executor for scouts, builders, trade routes or production. The standing orders are stored and shown only.
+- **Trade routes about to finish**: the card reports unused capacity only.
+- **Strategic resources at their cap**: that warning needs stockpiles, which the brief does not read.
+- **World Congress**: a pending vote appears only if the game raises it as an end-turn blocker.
+- **`never_touch` and `plans`**: in the file schema, with no tool or page for editing them.
+- **Persistence**: panels, highlights and pins do not survive a daemon restart.
+- **Map detail**: terrain, borders and cities. No features, resources, districts or own units.
+- **Webfonts**: the page names the site's faces (Albert Sans, Lora, Geist Mono) and falls back to system fonts when they are not installed; none is shipped or fetched.
+- **Hotkeys, an in-game mod, multiplayer**: out of scope for this slice.

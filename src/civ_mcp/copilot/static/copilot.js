@@ -104,11 +104,9 @@ function drawHeader(s) {
     label = "No game loaded";
     cls = "dot warn";
   }
-  $("conn").replaceChildren(
-    h("span", { class: cls }),
-    label,
-    live ? h("small", null, c.via_broker ? "through the broker" : "direct to the game") : null,
-  );
+  const conn = [h("span", { class: cls }), label];
+  if (live) conn.push(h("small", null, c.via_broker ? "through the broker" : "direct to the game"));
+  $("conn").replaceChildren(...conn);
   document.title = game && brief ? `Turn ${brief.turn} · ${game.civ} · Co-pilot` : "Co-pilot · civ6-mcp";
 }
 
@@ -354,7 +352,7 @@ function drawMap() {
   const cols = x1 - x0 + 1;
   const rowsN = y1 - y0 + 1;
   const pad = 6;
-  const size = Math.min((W - 2 * pad) / (SQRT3 * (cols + 0.5)), (H - 2 * pad) / (1.5 * rowsN + 0.5));
+  const size = Math.min(26, (W - 2 * pad) / (SQRT3 * (cols + 0.5)), (H - 2 * pad) / (1.5 * rowsN + 0.5));
   const offX = (W - SQRT3 * size * (cols + 0.5)) / 2;
   const offY = (H - size * (1.5 * rowsN + 0.5)) / 2;
   const center = (x, y) => [

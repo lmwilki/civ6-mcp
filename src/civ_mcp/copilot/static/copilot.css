@@ -421,7 +421,7 @@ main {
 }
 
 .waiting {
-  margin: auto 0;
+  margin-top: 0.5rem;
   max-width: 34rem;
 }
 
