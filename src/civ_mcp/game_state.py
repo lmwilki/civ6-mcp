@@ -973,10 +973,25 @@ class GameState:
                     got = actual or "EMPTY"
                     mismatches.append(f"slot {idx} (wanted {wanted}, got {got})")
             if mismatches:
-                result += (
-                    f"\nWARN:SILENT_FAILURE — engine rejected: {', '.join(mismatches)}. "
-                    "Try a different policy or retry next turn."
-                )
+                result += f"\nWARN:SILENT_FAILURE — engine rejected: {', '.join(mismatches)}. "
+                # The game ignores policy changes while a leader screen is open.
+                try:
+                    sessions = await self.get_diplomacy_sessions()
+                except Exception:
+                    sessions = []
+                if sessions:
+                    who = ", ".join(
+                        f"{s.other_leader_name} of {s.other_civ_name} "
+                        f"(player {s.other_player_id})"
+                        for s in sessions
+                    )
+                    result += (
+                        f"A diplomacy screen is open with {who}, and the game "
+                        "ignores policy changes until it is answered. Use "
+                        "respond_to_diplomacy, then call set_policies again."
+                    )
+                else:
+                    result += "Try a different policy or retry next turn."
         return result
 
     # ------------------------------------------------------------------
@@ -1686,6 +1701,12 @@ class GameState:
         from civ_mcp.game_lifecycle import dismiss_popup
 
         return await dismiss_popup(self.conn)
+
+    async def dismiss_advisor_popup(self) -> bool:
+        """Press OK on the tutorial advisor popup, if one is showing."""
+        from civ_mcp.game_lifecycle import dismiss_advisor_popup
+
+        return await dismiss_advisor_popup(self.conn)
 
     async def list_saves(self) -> str:
         """List available save files."""

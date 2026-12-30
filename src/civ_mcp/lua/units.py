@@ -83,7 +83,10 @@ for i, u in Players[id]:GetUnits():Members() do
                                     -- game engine agrees we can actually fire there.
                                     -- Melee (d==1) doesn't need LOS.
                                     local losOK = true
-                                    if rs > 0 and d > 1 then
+                                    -- CanStartOperation is InGame-only; the end-turn snapshot
+                                    -- runs this query in GameCore, where UnitManager
+                                    -- exists but has no such function.
+                                    if rs > 0 and d > 1 and UnitManager and UnitManager.CanStartOperation then
                                         local lp = {{}}
                                         lp[UnitOperationTypes.PARAM_X] = tx
                                         lp[UnitOperationTypes.PARAM_Y] = ty
