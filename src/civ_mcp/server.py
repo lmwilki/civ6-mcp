@@ -44,7 +44,14 @@ from civ_mcp.telemetry import (
     LocalSink,
     TelemetryEmitter,
 )
-from civ_mcp.settings import AUTO_RECOVER_ENV, auto_recover_enabled, env_flag
+from civ_mcp.copilot import tools as copilot_tools
+from civ_mcp.settings import (
+    AUTO_RECOVER_ENV,
+    COPILOT_ENV,
+    auto_recover_enabled,
+    copilot_enabled,
+    env_flag,
+)
 from civ_mcp.web_api import (
     DISABLE_WEB_ENV,
     ENABLE_WEB_ENV,
@@ -406,8 +413,16 @@ async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
     camera = CameraController(conn)
     popup_watcher = PopupWatcher(conn)
     watchdog = GameOverWatchdog(gs, logger)
-    camera.start()
-    popup_watcher.start()
+    if copilot_enabled():
+        # A person is playing: closing their popups after a second and
+        # moving their camera would fight them. Both objects still exist, so
+        # tools that queue a camera hop do so harmlessly.
+        log.info(
+            "%s is set: popup watcher and camera controller not started", COPILOT_ENV
+        )
+    else:
+        camera.start()
+        popup_watcher.start()
     watchdog.start()
 
     # Start the web dashboard API as a background task, only when
@@ -3089,5 +3104,11 @@ def main():
 
     if os.environ.get("CIV_MCP_DISABLE_LUA"):
         mcp._tool_manager.remove_tool("run_lua")
+
+    # Co-pilot mode (CIV_MCP_COPILOT=1): add the copilot_* tools and withhold
+    # the ones that would take the game out of a human player's hands.
+    withheld = copilot_tools.configure(mcp)
+    if withheld:
+        log.info("Co-pilot mode: withheld tools %s", withheld)
 
     mcp.run(transport="stdio")

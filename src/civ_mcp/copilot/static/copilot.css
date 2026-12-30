@@ -1,0 +1,657 @@
+/* Co-pilot page. Same design system as the civ6-mcp site (web/src/app/globals.css):
+   the dark "obsidian temple" marble scale, gold accent, Lora headings in
+   sentence case, Albert Sans text, Geist Mono for numbers only, 2px radii,
+   hairline marble borders. Denser than the site because it is a control
+   panel read from a metre away: tighter spacing and tabular rows, no new
+   decoration. No webfonts are fetched; each face falls back the way the
+   site's does when its font has not loaded. */
+
+:root {
+  color-scheme: dark;
+
+  /* Marble surface scale (dark theme values from globals.css) */
+  --marble-50: #1c1916;
+  --marble-100: #252220;
+  --marble-200: #332f2b;
+  --marble-300: #443f39;
+  --marble-400: #5c5549;
+  --marble-500: #7a7269;
+  --marble-600: #a39b8f; /* floor for readable text */
+  --marble-700: #c8c1b7;
+  --marble-800: #e0dbd3;
+  --marble-900: #f5f3ef;
+
+  --gold: #d4a853;
+  --gold-light: #e8c97a;
+  --gain: #8fb09e;
+  --loss: #e0957a;
+  --focus: #e8c97a;
+  --patina: #8fb09e;
+  --terracotta: #d4886c;
+  --ocean: #6da4b8;
+
+  --status-live: #8fb09e;
+  --status-defeat: #d4886c;
+  --status-unfinished: #a39b8f;
+
+  --map-bg: #1a1a2e; /* strategic-map.tsx canvas background */
+
+  --font-sans: "Albert Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: Lora, Georgia, "Times New Roman", serif;
+  --font-mono: "Geist Mono", ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  --font-wordmark: Cinzel, Lora, Georgia, serif;
+
+  --radius: 0.125rem; /* the site's rounded-sm */
+  --hair: 1px solid color-mix(in srgb, var(--marble-300) 50%, transparent);
+  --hair-soft: 1px solid color-mix(in srgb, var(--marble-300) 30%, transparent);
+}
+
+/* One rem is sized for a second monitor in landscape: 18px at 1920 wide. */
+html {
+  font-size: clamp(14px, 0.94vw, 24px);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--marble-50);
+  color: var(--marble-800);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p,
+li {
+  text-wrap: pretty;
+}
+
+.num,
+code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+code {
+  font-size: 0.9em;
+  color: var(--marble-700);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+::selection {
+  background-color: color-mix(in srgb, var(--gold) 35%, transparent);
+  color: var(--marble-900);
+}
+
+/* ── Header ── */
+
+.top {
+  display: flex;
+  align-items: baseline;
+  gap: 1.5rem;
+  padding: 0.55rem 1.25rem;
+  border-bottom: 1px solid var(--marble-300);
+}
+
+.wordmark {
+  font-family: var(--font-wordmark);
+  font-weight: 700;
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--marble-800);
+  white-space: nowrap;
+}
+
+.wordmark span {
+  font-family: var(--font-sans);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--marble-600);
+  margin-left: 0.5rem;
+}
+
+.turn {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 2.1rem;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--marble-900);
+  white-space: nowrap;
+}
+
+.turn .num {
+  font-size: 0.95em;
+  letter-spacing: 0;
+}
+
+.who {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  min-width: 0;
+  font-size: 1.1rem;
+  color: var(--marble-700);
+  white-space: nowrap;
+}
+
+.who .era {
+  color: var(--marble-600);
+}
+
+.who .sep {
+  color: var(--marble-500);
+}
+
+.conn {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--marble-800);
+  white-space: nowrap;
+}
+
+.conn small {
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--marble-600);
+}
+
+.dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--status-unfinished);
+}
+
+.dot.live {
+  background: var(--status-live);
+}
+
+.dot.bad {
+  background: var(--status-defeat);
+}
+
+.dot.warn {
+  background: var(--gold);
+}
+
+.dot.info {
+  background: var(--marble-500);
+}
+
+/* ── Layout ── */
+
+main {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 37fr) minmax(0, 63fr);
+  gap: 1rem;
+  padding: 0.9rem 1.25rem;
+}
+
+.col {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.col-right {
+  display: grid;
+  grid-template-rows: minmax(0, 56fr) minmax(0, 44fr);
+  gap: 0.75rem;
+}
+
+.advice {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.advice > section {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  overflow: hidden;
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 1.25rem;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--marble-800);
+}
+
+.section-head small {
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  letter-spacing: 0;
+  color: var(--marble-600);
+  white-space: nowrap;
+}
+
+.stack {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  /* A bad turn can outgrow the column. Scroll, do not cut it off. */
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--marble-300) transparent;
+}
+
+#brief {
+  flex: 1;
+}
+
+/* ── Cards (the site's panel: hairline border, 2px radius, no stripe) ── */
+
+.card {
+  border: var(--hair);
+  border-radius: var(--radius);
+  background: var(--marble-50);
+  flex: none;
+}
+
+.card > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.4rem 0.75rem;
+}
+
+.card h3 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 1.125rem;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--marble-800);
+}
+
+.card > header small {
+  font-size: 0.85rem;
+  color: var(--marble-600);
+  white-space: nowrap;
+}
+
+.card .body {
+  border-top: var(--hair-soft);
+  padding: 0.45rem 0.75rem 0.55rem;
+}
+
+/* The blockers card leads, so it is set a size up. */
+.card.lead h3 {
+  font-size: 1.35rem;
+}
+
+.card.lead .rows li {
+  font-size: 1.15rem;
+}
+
+.rows li {
+  display: grid;
+  grid-template-columns: 0.5rem minmax(0, 1fr);
+  column-gap: 0.6rem;
+  align-items: baseline;
+  padding: 0.14rem 0;
+  color: var(--marble-800);
+}
+
+.rows li .dot {
+  position: relative;
+  top: -0.12em;
+}
+
+.rows li small {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--marble-600);
+}
+
+.rows li.more {
+  grid-template-columns: minmax(0, 1fr);
+  padding-left: 1.1rem;
+  font-size: 0.85rem;
+  color: var(--marble-600);
+}
+
+.note {
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--marble-600);
+}
+
+/* Cards with nothing to do fold into one table. */
+.quiet {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.quiet th,
+.quiet td {
+  padding: 0.22rem 0;
+  text-align: left;
+  vertical-align: baseline;
+  font-weight: 400;
+  border-top: var(--hair-soft);
+}
+
+.quiet tr:first-child th,
+.quiet tr:first-child td {
+  border-top: 0;
+}
+
+.quiet th {
+  width: 38%;
+  padding-right: 0.75rem;
+  color: var(--marble-700);
+  font-weight: 500;
+}
+
+.quiet td {
+  color: var(--marble-600);
+}
+
+.quiet td.unavailable {
+  color: var(--loss);
+}
+
+/* ── Empty and waiting states ── */
+
+.empty {
+  border: var(--hair);
+  border-radius: var(--radius);
+  padding: 0.6rem 0.75rem;
+  font-size: 0.95rem;
+  color: var(--marble-600);
+}
+
+.waiting {
+  margin: auto 0;
+  max-width: 34rem;
+}
+
+.waiting h2 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 1.9rem;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--marble-800);
+}
+
+.waiting p {
+  margin-top: 0.6rem;
+  font-size: 1.05rem;
+  color: var(--marble-700);
+}
+
+.waiting p.hint {
+  font-size: 0.9rem;
+  color: var(--marble-600);
+}
+
+/* ── Agent content ── */
+
+.card .prose p + p,
+.card .prose p + ul,
+.card .prose ul + p {
+  margin-top: 0.35rem;
+}
+
+.card .prose {
+  font-size: 0.98rem;
+  color: var(--marble-700);
+}
+
+.card .prose strong {
+  font-weight: 600;
+  color: var(--marble-900);
+}
+
+.card .prose ul li,
+.card ul.items li {
+  position: relative;
+  padding-left: 0.95rem;
+}
+
+.card .prose ul li::before,
+.card ul.items li::before {
+  content: "";
+  position: absolute;
+  left: 0.1rem;
+  top: 0.62em;
+  width: 0.3rem;
+  height: 1px;
+  background: var(--marble-500);
+}
+
+.card ul.items {
+  font-size: 0.98rem;
+  color: var(--marble-800);
+}
+
+.card .prose + ul.items {
+  margin-top: 0.35rem;
+}
+
+.tag {
+  font-size: 0.85rem;
+  color: var(--marble-600);
+  white-space: nowrap;
+}
+
+.tag .num {
+  color: var(--gold);
+}
+
+/* ── Map ── */
+
+.map {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0.4rem;
+}
+
+.map-frame {
+  position: relative;
+  min-height: 0;
+  border: var(--hair);
+  border-radius: var(--radius);
+  background: var(--map-bg);
+  overflow: hidden;
+}
+
+.map-frame canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.map-frame .empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  text-align: center;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 1rem;
+  font-size: 0.8rem;
+  color: var(--marble-600);
+  min-height: 1.2rem;
+}
+
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
+.legend i {
+  width: 0.7rem;
+  height: 0.7rem;
+  border: 2px solid;
+  border-radius: 1px;
+}
+
+.legend i.ring {
+  border-radius: 50%;
+  background: transparent !important;
+}
+
+.legend .fog-note {
+  margin-left: auto;
+}
+
+/* ── Standing orders strip ── */
+
+.orders {
+  display: flex;
+  align-items: baseline;
+  gap: 1.25rem;
+  padding: 0.5rem 1.25rem;
+  border-top: 1px solid var(--marble-300);
+  font-size: 0.9rem;
+  color: var(--marble-600);
+}
+
+.orders h2 {
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--marble-800);
+  white-space: nowrap;
+}
+
+.orders dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 1.25rem;
+}
+
+.orders dl div {
+  display: flex;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.orders dt {
+  color: var(--marble-700);
+}
+
+.orders dd.on {
+  color: var(--marble-800);
+}
+
+.orders .inactive {
+  margin-left: auto;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.orders .read {
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  body {
+    height: auto;
+    overflow: auto;
+  }
+
+  main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .col-right {
+    grid-template-rows: 60vw auto;
+  }
+
+  .advice {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .top,
+  .orders {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dot.live.pulse {
+    animation: pulse 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+[hidden] {
+  display: none !important;
+}

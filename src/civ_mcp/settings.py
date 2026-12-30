@@ -81,3 +81,59 @@ def prune_old_saves_enabled(environ: Mapping[str, str] | None = None) -> bool:
     auto-boot deletes them all before loading its scenario.
     """
     return env_flag(PRUNE_OLD_SAVES_ENV, environ)
+
+
+COPILOT_ENV = "CIV_MCP_COPILOT"
+COPILOT_ALLOW_ENV = "CIV_MCP_COPILOT_ALLOW"
+COPILOT_HOST_ENV = "CIV_MCP_COPILOT_HOST"
+COPILOT_PORT_ENV = "CIV_MCP_COPILOT_PORT"
+COPILOT_ALLOW_REMOTE_ENV = "CIV_MCP_COPILOT_ALLOW_REMOTE"
+DEFAULT_COPILOT_PORT = 43181
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def copilot_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether the MCP server runs in co-pilot mode (a human is playing).
+
+    Off by default. On, the server adds the copilot_* tools, does not start
+    the popup watcher or the camera controller, and withholds the tools that
+    would take the game out of the player's hands (see
+    ``civ_mcp.copilot.tools.HUMAN_PLAY_GATES``).
+    """
+    return env_flag(COPILOT_ENV, environ)
+
+
+def copilot_allowed_groups(environ: Mapping[str, str] | None = None) -> frozenset[str]:
+    """Tool groups CIV_MCP_COPILOT_ALLOW hands back in co-pilot mode.
+
+    A comma-separated list of group names, e.g. ``end_turn,popups``.
+    """
+    env = os.environ if environ is None else environ
+    raw = env.get(COPILOT_ALLOW_ENV, "")
+    return frozenset(g.strip().lower() for g in raw.split(",") if g.strip())
+
+
+def copilot_endpoint(environ: Mapping[str, str] | None = None) -> tuple[str, int]:
+    """Where the co-pilot daemon listens, and where its tools look for it."""
+    env = os.environ if environ is None else environ
+    host = env.get(COPILOT_HOST_ENV, "").strip() or "127.0.0.1"
+    try:
+        port = int(env.get(COPILOT_PORT_ENV, "") or DEFAULT_COPILOT_PORT)
+        if not 0 < port < 65536:
+            raise ValueError(port)
+    except ValueError:
+        port = DEFAULT_COPILOT_PORT
+    return host, port
+
+
+def is_loopback_host(host: str) -> bool:
+    return host.strip().lower() in _LOOPBACK_HOSTS
+
+
+def copilot_remote_allowed(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether the daemon may bind to an address other machines can reach.
+
+    Its API has no authentication, so this is off unless
+    CIV_MCP_COPILOT_ALLOW_REMOTE is set.
+    """
+    return env_flag(COPILOT_ALLOW_REMOTE_ENV, environ)
