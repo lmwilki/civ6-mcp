@@ -61,6 +61,15 @@ def _is_sentinel(payload: str) -> bool:
     return value.strip() == SENTINEL
 
 
+async def _send(writer: asyncio.StreamWriter, tag: int, payload: str) -> bool:
+    """Send to a client. False if the client has gone."""
+    try:
+        await tuner_client.send_message(writer, tag, payload)
+        return True
+    except (ConnectionError, OSError):
+        return False
+
+
 def _command_state(payload: str) -> int | None:
     """The Lua state index in a ``CMD:<index>:<lua>`` payload."""
     parts = payload.split(":", 2)
@@ -240,7 +249,7 @@ class TunerBroker:
         self._relaying = True
         try:
             if self._unfinished_state is not None and not await self._fence():
-                return False
+                return False  # hang up: the link is gone, or not yet clean
 
             is_command = request.tag == tuner_client.TAG_COMMAND
             try:
@@ -250,10 +259,12 @@ class TunerBroker:
             except (ConnectionError, OSError):
                 self._drop_game()
                 return False
-            if is_command:
-                await tuner_client.send_message(
-                    writer, tuner_client.TAG_HANDSHAKE, DISPATCHED_NOTICE
-                )
+            state = _command_state(request.payload) if is_command else None
+            if is_command and not await _send(
+                writer, tuner_client.TAG_HANDSHAKE, DISPATCHED_NOTICE
+            ):
+                self._unfinished_state = state  # the game runs it regardless
+                return True
 
             timeout = self.idle_timeout if is_command else _HANDSHAKE_REPLY_TIMEOUT
             while True:
@@ -268,8 +279,7 @@ class TunerBroker:
                     # Silence, or the client has moved on (its next request,
                     # a release, or a hang-up). The game may still be running
                     # the command, so its output has to be fenced off.
-                    if is_command:
-                        self._unfinished_state = _command_state(request.payload)
+                    self._unfinished_state = state
                     return True
                 msg = from_game.result()
                 if msg is None:
@@ -280,25 +290,33 @@ class TunerBroker:
                     if msg.tag != tuner_client.TAG_HANDSHAKE:
                         self.strays_dropped += 1
                         continue
-                    await tuner_client.send_message(writer, msg.tag, msg.payload)
+                    await _send(writer, msg.tag, msg.payload)
                     return True
-                await tuner_client.send_message(writer, msg.tag, msg.payload)
-                if msg.payload.startswith("ERR:") or _is_sentinel(msg.payload):
+                finished = msg.payload.startswith("ERR:") or _is_sentinel(msg.payload)
+                if not await _send(writer, msg.tag, msg.payload) and not finished:
+                    # The client went away mid-reply; the rest is still coming.
+                    self._unfinished_state = state
+                    return True
+                if finished:
                     return True
         finally:
             self._relaying = False
 
     async def _fence(self) -> bool:
-        """Discard what is left of an unfinished command. False if the game went.
+        """Discard what is left of an unfinished command.
 
         A Lua state runs its commands in order, so a marker printed in the
         same state comes out after everything the unfinished command prints.
         Reading up to the marker leaves the link clean for the next request.
-        If the marker does not come back in time the game is still busy; the
-        next request goes ahead as it would on a direct connection.
+
+        False means the next request must not be sent: the game went away,
+        or the marker did not come back in time because the game is still
+        busy with the unfinished command. In the second case the state stays
+        marked unfinished, so the next request fences again, and the caller
+        hangs up on its client instead of handing it someone else's output.
         """
         assert self._up_writer is not None
-        state, self._unfinished_state = self._unfinished_state, None
+        state = self._unfinished_state
         self._fence_seq += 1
         marker = f"{_FENCE}{self._fence_seq}"
         try:
@@ -312,11 +330,15 @@ class TunerBroker:
             return False
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.idle_timeout
+        errored = False
         while True:
             remaining = deadline - loop.time()
-            if remaining <= 0:
-                log.info("No fence marker from state %s; going on without it", state)
+            if remaining <= 0 and errored:
+                self._unfinished_state = None
                 return True
+            if remaining <= 0:
+                log.warning("State %s is still busy with an abandoned command", state)
+                return False
             try:
                 msg = await asyncio.wait_for(self._inbox.get(), timeout=remaining)
             except asyncio.TimeoutError:
@@ -326,11 +348,14 @@ class TunerBroker:
             if msg.payload.startswith("ERR:"):
                 # Either the unfinished command failed, and the marker still
                 # follows, or the state has gone and the marker itself was
-                # refused. Give the marker a moment, then go on.
+                # refused. Give the marker a moment; either way that command
+                # is over.
+                errored = True
                 deadline = min(deadline, loop.time() + 0.5)
                 continue
             self.strays_dropped += 1
             if marker in msg.payload:
+                self._unfinished_state = None
                 return True
 
     # -- lifecycle ---------------------------------------------------------

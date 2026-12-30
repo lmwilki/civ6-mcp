@@ -210,6 +210,8 @@ The server is configured through environment variables set in your MCP client's 
 | `CIV_MCP_WEB_PORT` | `8000` | Port for the dashboard API when it is enabled. |
 | `CIV_MCP_DISABLE_WEB` | unset | Set to `1` to keep the dashboard API off even when `CIV_MCP_ENABLE_WEB` is set. |
 | `CIV_MCP_DISABLE_LUA` | unset | Set to remove the `run_lua` tool. |
+| `CIV_MCP_REPLAY` | unset | Set to `1` to record a replay log (`replay_*.jsonl`): the whole map, every unit and every city each turn, as keyframes and deltas. See [docs/observability.md](docs/observability.md#replay-log). |
+| `CIV_MCP_REPLAY_EVENTS` | unset | With `CIV_MCP_REPLAY`, set to `1` to also record what happened between turns (unit moves, combat, cities founded or captured) from in-game event hooks. |
 | `CIV_MCP_BROKER` | on | Before connecting to the game, the server checks for a tuner broker (below) and uses it if one answers. Set to `0` to always connect to the game directly. |
 | `CIV_MCP_BROKER_PORT` | `43180` | Port to look for the broker on. |
 | `CIV_MCP_TUNER_HOST` / `CIV_MCP_TUNER_PORT` | `127.0.0.1` / unset | Pin the host and port to connect to, instead of "broker if running, else the game on 4318". |

@@ -258,6 +258,16 @@ from civ_mcp.lua.overview import (  # noqa: F401
     parse_overview_response,
     parse_rival_snapshot_response,
 )
+from civ_mcp.lua.replay import (  # noqa: F401
+    ReplayEvents,
+    ReplaySnapshot,
+    build_replay_events_drain,
+    build_replay_events_install,
+    build_replay_snapshot,
+    parse_replay_events_drain,
+    parse_replay_events_install,
+    parse_replay_snapshot,
+)
 from civ_mcp.lua.religion import (  # noqa: F401
     build_choose_pantheon,
     build_found_religion,

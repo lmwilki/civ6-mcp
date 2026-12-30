@@ -137,3 +137,25 @@ def copilot_remote_allowed(environ: Mapping[str, str] | None = None) -> bool:
     CIV_MCP_COPILOT_ALLOW_REMOTE is set.
     """
     return env_flag(COPILOT_ALLOW_REMOTE_ENV, environ)
+
+
+REPLAY_ENV = "CIV_MCP_REPLAY"
+REPLAY_EVENTS_ENV = "CIV_MCP_REPLAY_EVENTS"
+
+
+def replay_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether to record the per-turn entity change log (``replay_*.jsonl``).
+
+    Off by default while the capture is new: it adds one whole-map Lua call
+    to every turn.
+    """
+    return env_flag(REPLAY_ENV, environ)
+
+
+def replay_events_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether the replay also records in-game events between snapshots.
+
+    Registers handlers on the game's ``Events`` table that buffer unit moves,
+    combat, city changes and the like. Only read when replay is enabled.
+    """
+    return env_flag(REPLAY_EVENTS_ENV, environ)
