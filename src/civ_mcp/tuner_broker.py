@@ -14,6 +14,15 @@ the sentinel line, an ``ERR:`` reply, that client's next message, or a
 period of silence. Output that arrives outside any request (a ``print``
 from a game event handler, say) is dropped, as the MCP server drops it.
 
+A starting game is left alone. Talking to the tuner while Civ VI is still
+initialising can crash it, so for a settle period after the broker takes the
+game's connection (30 seconds unless told otherwise) nothing a client sends
+is passed on: the client is hung up on, as it is when there is no game.
+While the game is at the main menu, with no game loaded, the handshake is
+passed on at most once every 15 seconds and answered from memory in
+between, however many clients ask. Taking the connection itself, with
+nothing sent, is harmless and happens as soon as the port opens.
+
 Run it with ``civ-mcp-broker`` (or ``python -m civ_mcp.tuner_broker``) and
 leave it running. ``GameConnection`` finds it on its own; see
 ``settings.broker_enabled``.
@@ -28,8 +37,9 @@ import json
 import logging
 import socket
 import struct
+import time
 
-from civ_mcp import tuner_client
+from civ_mcp import settings, tuner_client
 from civ_mcp.lua._helpers import SENTINEL
 from civ_mcp.tuner_client import Message
 
@@ -37,6 +47,11 @@ log = logging.getLogger(__name__)
 
 DEFAULT_BROKER_PORT = 43180
 PROTOCOL_VERSION = 1
+# Seconds after taking the game's connection before anything is sent on it.
+DEFAULT_SETTLE = 30.0
+# With no game loaded, how often a client's handshake is passed to the game.
+MENU_HANDSHAKE_INTERVAL = 15.0
+_HANDSHAKE_REQUESTS = ("APP:", "LSQ:")
 
 # Requests the broker answers itself. They use the handshake tag, and a real
 # game ignores them, so a client that mistakes the game for a broker (or the
@@ -87,6 +102,8 @@ class TunerBroker:
         listen_host: str = "127.0.0.1",
         listen_port: int = DEFAULT_BROKER_PORT,
         idle_timeout: float = 30.0,
+        settle: float = DEFAULT_SETTLE,
+        menu_handshake_interval: float = MENU_HANDSHAKE_INTERVAL,
     ):
         self.game_host = game_host
         self.game_port = game_port
@@ -95,6 +112,17 @@ class TunerBroker:
         # How long a command may stay silent before its turn ends. Clients
         # normally end it sooner: by the sentinel, or by saying they gave up.
         self.idle_timeout = idle_timeout
+        # How long after taking the game's connection before the first byte
+        # goes to it, and how often a handshake goes to a game at the menu.
+        self.settle = max(0.0, settle)
+        self.menu_handshake_interval = menu_handshake_interval
+        self._up_since: float | None = None  # monotonic time of that connect
+        # The game's last answers to APP: and LSQ:, and when LSQ: was asked.
+        self._handshake_replies: dict[str, str] = {}
+        self._lsq_at = 0.0
+        self.has_game_states: bool | None = None  # None: not asked yet
+        self.refused_settling = 0
+        self.handshakes_from_memory = 0
 
         self._lock = asyncio.Lock()  # one request on the game link at a time
         self._up_reader: asyncio.StreamReader | None = None
@@ -131,9 +159,55 @@ class TunerBroker:
         except (asyncio.TimeoutError, OSError):
             return False
         self._up_reader, self._up_writer = reader, writer
+        self._up_since = time.monotonic()
+        self._handshake_replies = {}
+        self.has_game_states = None
         self._pump_task = asyncio.create_task(self._pump(reader, writer))
-        log.info("Connected to the game at %s:%d", self.game_host, self.game_port)
+        log.info(
+            "Connected to the game at %s:%d; sending it nothing for %.0f s",
+            self.game_host,
+            self.game_port,
+            self.settle,
+        )
         return True
+
+    @property
+    def game_for(self) -> float | None:
+        """Seconds since the game's connection was taken; None without one."""
+        if not self.game_connected or self._up_since is None:
+            return None
+        return time.monotonic() - self._up_since
+
+    @property
+    def settling(self) -> bool:
+        """True while the game is connected but still being left alone."""
+        held = self.game_for
+        return held is not None and held < self.settle
+
+    def _handshake_from_memory(self, request: str) -> str | None:
+        """The remembered answer to APP: or LSQ:, if the game should not be
+        asked again yet. Only while it has no game loaded: in a game the
+        state list can change under a client, so it is always asked."""
+        if request not in _HANDSHAKE_REQUESTS or self.has_game_states is not False:
+            return None
+        if time.monotonic() - self._lsq_at >= self.menu_handshake_interval:
+            return None
+        return self._handshake_replies.get(request)
+
+    def _remember_handshake(self, request: str, reply: str) -> None:
+        if request not in _HANDSHAKE_REQUESTS:
+            return
+        self._handshake_replies[request] = reply
+        if request == "LSQ:":
+            tokens = [t.strip() for t in reply.split("\x00") if t.strip()]
+            states = tuner_client.pair_lua_states(tokens)
+            self._lsq_at = time.monotonic()
+            self.has_game_states = (
+                tuner_client.find_lua_state(states, tuner_client.GAMECORE_STATE)
+                is not None
+                and tuner_client.find_lua_state(states, tuner_client.INGAME_STATE)
+                is not None
+            )
 
     async def _pump(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -164,6 +238,9 @@ class TunerBroker:
 
     def _drop_game(self) -> None:
         writer, self._up_writer, self._up_reader = self._up_writer, None, None
+        self._up_since = None
+        self._handshake_replies = {}
+        self.has_game_states = None
         if writer is not None:
             with contextlib.suppress(Exception):
                 writer.close()
@@ -182,6 +259,14 @@ class TunerBroker:
         return {
             "v": PROTOCOL_VERSION,
             "game": self.game_connected,
+            # Seconds the game's connection has been held, and whether the
+            # broker is still leaving the game alone (see ``settle``).
+            "game_for": None if self.game_for is None else round(self.game_for, 1),
+            "settle": self.settle,
+            "settling": self.settling,
+            # Whether the last handshake found a game in progress
+            # (GameCore_Tuner and InGame); None if none has been done yet.
+            "game_states": self.has_game_states,
             "game_port": self.game_port,
             "clients": self._clients,
             "requests": self.requests,
@@ -213,6 +298,15 @@ class TunerBroker:
                             STATUS_REQUEST + json.dumps(self.status()),
                         )
                     continue  # RELEASE_REQUEST outside a request: nothing to do
+                if msg.tag == tuner_client.TAG_HANDSHAKE:
+                    remembered = self._handshake_from_memory(msg.payload)
+                    if remembered is not None:
+                        # The game is at the menu and was asked a moment ago.
+                        self.handshakes_from_memory += 1
+                        await tuner_client.send_message(
+                            writer, tuner_client.TAG_HANDSHAKE, remembered
+                        )
+                        continue
                 async with self._lock:
                     if next_msg.done():
                         # While this request waited its turn the client sent
@@ -222,6 +316,20 @@ class TunerBroker:
                         continue
                     if not await self._connect_game():
                         return  # no game: hang up, as a closed tuner port would
+                    if self.settling:
+                        # The game may still be starting. Nothing goes to it
+                        # yet: hang up, as when there is no game.
+                        self.refused_settling += 1
+                        return
+                    if msg.tag == tuner_client.TAG_HANDSHAKE:
+                        # Another client may have asked while this one waited.
+                        remembered = self._handshake_from_memory(msg.payload)
+                        if remembered is not None:
+                            self.handshakes_from_memory += 1
+                            await tuner_client.send_message(
+                                writer, tuner_client.TAG_HANDSHAKE, remembered
+                            )
+                            continue
                     if not await self._exchange(msg, next_msg, writer):
                         return
         except (asyncio.IncompleteReadError, ConnectionError, OSError):
@@ -290,6 +398,7 @@ class TunerBroker:
                     if msg.tag != tuner_client.TAG_HANDSHAKE:
                         self.strays_dropped += 1
                         continue
+                    self._remember_handshake(request.payload, msg.payload)
                     await _send(writer, msg.tag, msg.payload)
                     return True
                 finished = msg.payload.startswith("ERR:") or _is_sentinel(msg.payload)
@@ -450,6 +559,14 @@ def main() -> None:
     ap.add_argument("--game-port", type=int, default=tuner_client.DEFAULT_PORT)
     ap.add_argument("--idle-timeout", type=float, default=30.0)
     ap.add_argument(
+        "--settle",
+        type=float,
+        default=settings.broker_settle(),
+        help="seconds to leave the game alone after taking its connection "
+        f"(default {DEFAULT_SETTLE:.0f}; ${settings.BROKER_SETTLE_ENV}). A game "
+        "that is still starting can crash if it is spoken to.",
+    )
+    ap.add_argument(
         "--status", action="store_true", help="report on a running broker and exit"
     )
     args = ap.parse_args()
@@ -467,6 +584,7 @@ def main() -> None:
         game_port=args.game_port,
         listen_port=args.port,
         idle_timeout=args.idle_timeout,
+        settle=args.settle,
     )
     try:
         asyncio.run(broker.serve_forever())
