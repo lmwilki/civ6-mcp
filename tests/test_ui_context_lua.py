@@ -195,3 +195,74 @@ def test_tech_civics_query_runs_without_the_gamecore_only_civic_method():
     assert with_method[0].split("|")[4] == "6"  # GameCore: GetTurnsLeftOnCurrentCivic
     assert without[0].split("|")[4] != "6"  # UI: asked another way
     assert without[1:] == with_method[1:]  # nothing else in the answer changes
+
+
+# -- production readback ----------------------------------------------------
+
+_CITY_WORLD = """
+Game = { GetLocalPlayer = function() return 0 end }
+GameInfo = { Units = { UNIT_BUILDER = { Hash = 4242 } }, Buildings = {}, Districts = {} }
+local queue = { GetTurnsLeft = function() return 7 end }
+if GAMECORE then
+    queue.CurrentlyBuilding = function() return BUILDING end
+else
+    queue.GetCurrentProductionTypeHash = function() return BUILDING_HASH end
+end
+Players = { [0] = { GetCities = function() return {
+    FindID = function() return { GetBuildQueue = function() return queue end } end,
+} end } }
+"""
+
+
+def _verify_production(gamecore: bool, setup: str) -> list[str]:
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    g = lua.globals()
+    printed: list[str] = []
+    g.print = lambda *values: printed.append("\t".join(str(v) for v in values))
+    g.GAMECORE = gamecore
+    lua.execute(setup)
+    lua.execute(_CITY_WORLD)
+    lua.execute(lq.build_verify_production(65536, "UNIT_BUILDER"))
+    return printed
+
+
+def test_verify_production_in_gamecore():
+    assert _verify_production(True, 'BUILDING = "UNIT_BUILDER"') == [
+        "CONFIRMED|7 turns",
+        "---END---",
+    ]
+    assert _verify_production(True, 'BUILDING = "UNIT_SCOUT"')[0] == (
+        "NOT_SET|current=UNIT_SCOUT|expected=UNIT_BUILDER"
+    )
+
+
+def test_verify_production_in_a_ui_context_compares_hashes():
+    assert _verify_production(False, "BUILDING_HASH = 4242") == [
+        "CONFIRMED|7 turns",
+        "---END---",
+    ]
+    assert _verify_production(False, "BUILDING_HASH = 99")[0] == (
+        "NOT_SET|current=hash:99|expected=UNIT_BUILDER"
+    )
+    assert _verify_production(False, "BUILDING_HASH = 0")[0] == (
+        "NOT_SET|current=nil|expected=UNIT_BUILDER"
+    )
+
+
+# -- game over --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "builder", ["build_gameover_check", "build_gameover_check_gamecore"]
+)
+def test_game_over_check_survives_a_nil_winner(builder):
+    # In a UI context Game.GetWinningTeam() is nil until somebody has won.
+    from civ_mcp.lua import overview
+
+    code = (
+        "Game.GetWinningTeam = function() return nil end\n"
+        + getattr(overview, builder)()
+    )
+    printed, _ = run_lua(code, GATHERING_STORM)
+    assert printed[-1] == "---END---"
+    assert not any(line.startswith("GAMEOVER") for line in printed)

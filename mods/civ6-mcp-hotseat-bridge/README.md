@@ -10,11 +10,10 @@ writes a command into a file in the mod's folder, the mod picks it up, runs
 it in the game's UI Lua state, and prints the reply to `Lua.log`, which the
 server reads.
 
-**Status: prototype.** The transport and the basic tools were run in a real
-hotseat game on 30 December 2026 (see "Verified in a live game"). The
-hand-off handling, the Start Turn command and the GameCore fixes added after
-that run have only been tested offline; they are on the "still to verify"
-list at the end.
+**Status: prototype.** The transport, the tools and a full hotseat turn loop
+(start turn, play, end turn, hand-off, for both human seats) were run in a
+real hotseat game on 30 December 2026; see "Verified in a live game". What
+has not been exercised is listed after it.
 
 ## Hotseat only
 
@@ -215,6 +214,8 @@ FireTuner path runs exactly what it ran before.
 | `set_research` / `set_civic` fallback (`build_set_*_gamecore`), used only when the game ignored the normal request | `Techs:SetResearchingTech`, `Culture:SetProgressingCivic` | No equivalent: `ERR:UNSUPPORTED|The game did not accept ...` |
 | `end_turn`'s clearing of stale promotion blockers | `Experience:GetStoredPromotions`, `ChangeStoredPromotions` | Already inside `pcall`; in a UI context nothing is cleared and the blocker is reported |
 | `get_map_area`, `get_settle_advisor`, `get_global_settle_advisor` | `Plot:IsFreshWater`, `Plot:IsCoastalLand` appear only in gameplay scripts | `get_map_area` worked live, so they exist in UI contexts too; the two advisors are untested |
+| `set_city_production` readback (`build_verify_production`) | `BuildQueue:CurrentlyBuilding()` (failed live; the result was still right) | Compares `GetCurrentProductionTypeHash()` with the expected item's hash |
+| `check_game_over`, and so `end_turn` | none missing, but `Game.GetWinningTeam()` is `nil`, not -1, in a UI context while nobody has won, and the Lua compared it with 0 (failed live) | `nil` is treated as -1. This also applies to the InGame check over FireTuner, which hit the same error and fell through to "not over" |
 | `check_game_over` GameCore fallback | none | Not reached: the InGame check runs first. (The fallback builder is not exported from `civ_mcp.lua`, so it fails on FireTuner as well; left alone) |
 | Position, visibility and "did it take" re-reads after `move_unit`, `found_city`, `set_research`, `set_civic`, `set_city_production` | none | Same Lua, now run in the UI context one command (about 0.2 s) later; `move_unit`, `found_city`, `set_research` and `set_city_production` worked live |
 
@@ -273,7 +274,9 @@ Start Turn for the next seat. Stop the MCP server before running it.
 ## Verified in a live game
 
 30 December 2026, game build 1.0.12.74, Gathering Storm rules, two human
-seats and four AI players:
+seats and AI players, over three sessions.
+
+Transport and session check:
 
 - The mod loads with `SupportsMultiplayer` 1 once enabled, and the context
   runs: `Lua.log` shows `InGame: Loading InGame UI - .../UI/C6HotseatBridge`
@@ -283,56 +286,76 @@ seats and four AI players:
   session` and the server's `connect()` fails with the "switched itself off"
   error. The tuner port is closed in hotseat, as expected.
 - `include` re-reads the changed command file every time: many consecutive
-  ids ran with no restart. A round trip takes about 190 to 250 ms.
+  ids ran with no restart. A round trip takes about 170 to 250 ms.
 - `loadstring` and the replaced `print` work. One printed line of 8,947
   characters came back intact. `error("boom")` came back as a `LuaError`.
 - `GameConfiguration.IsHotseat()` is true; `IsAnyMultiplayer()` is also true.
-- Through `GameState` on the bridge, for both seats: `get_game_overview`,
-  `get_units`, `get_cities`, `found_city`, `set_research`,
-  `list_city_production`, `set_city_production`, `move_unit`,
-  `fortify_unit`, `get_map_area`, `get_notifications`,
-  `get_diplomacy_sessions`.
-- The end-turn request goes through: the game shows the next seat's
-  hand-off screen and the mod prints `C6HB|0|T|1|1`. (The server call then
-  never returned, which the hand-off handling above replaces.)
+
+Queries and actions:
+
+- The read-only audit on seat 0's Start Turn screen: 34 queries ok, 1
+  partial (`check_game_over`, fixed since), none failed, 8 skipped for lack
+  of anything to ask about (no trader, no met civilization and so on).
+  `get_tech_civics` answers.
+- `found_city`, `set_research`, `list_city_production`,
+  `set_city_production`, `move_unit`, `fortify_unit` and
+  `skip_remaining_units` worked for both seats.
+
+The turn loop:
+
+- `status` on a Start Turn screen reads `screen: handoff, password: no,
+  paused: yes, humans: 0,1`: the hand-off screen's controls resolve from the
+  mod's context.
+- `begin_turn` for seat 0 took about 0.4 s. For seat 1 the game was then
+  seen live and unpaused on that player's turn, with the normal UI (Choose
+  Research, Unit Needs Orders) taking input.
+- `end_turn` for seat 0 returned in 3.4 s with `HOTSEAT: turn 1 ended for
+  seat 0. Seat 1 (LEADER_JADWIGA) is now at the keyboard; the game turn is
+  still 1...`, and the game was on seat 1's Start Turn screen, paused.
+- `end_turn` for seat 1, the last human seat, returned in 4.8 s with
+  `HOTSEAT: turn 1 ended for seat 1. The other players have moved and game
+  turn 2 has begun with seat 0 (LEADER_SIMON_BOLIVAR) at the keyboard.`
+- `begin_turn` on a turn already begun answers "Nothing to start".
 - On a seat's hand-off screen `Game.GetLocalPlayer()` is already that seat
   and unpinned tools return its data. With the pin set to the other seat the
   mod refuses the command.
 
-## Still to verify in a live game
+## Not verified yet
 
-Added since that run, tested offline only:
+Fixed after the last live run, tested offline only:
 
-1. `hotseat_status` reads the hand-off screen correctly:
-   `ContextPtr:LookUpControl("/InGame/PlayerChange")` and
-   `.../PopupAlphaIn` from the mod's context, in the three states (no
-   screen, Start Turn, please wait), and the `humans`, `password` and
-   `paused` fields.
-2. `begin_hotseat_turn` closes the Start Turn screen, unpauses, and leaves
-   the game playable: input works, the screen comes back correctly for the
-   next seat, nothing is stuck paused.
-3. `end_turn` returns promptly at the hand-off with the messages above, in
-   all three cases: next human seat, last human seat (AI players then move),
-   and the game-over case. Whether the local seat's turn reads as inactive
-   while AI players move, which the waiting relies on.
-4. `get_tech_civics` now answers, and the civic turn count is right.
-5. `skip_unit` and `skip_remaining_units` through `UNITOPERATION_SKIP_TURN`,
-   including for a unit with no moves left.
-6. `promote_unit` through the UI request actually applies the promotion.
-7. Everything else the audit script reports as FAIL or PART.
+1. `check_game_over` no longer hits a Lua error on a `nil` winner, and
+   `set_city_production`'s readback uses the production hash (see the table
+   above). Both should now show OK in the audit, not PART.
 
-Not exercised yet at all:
+Seen only in the easy case:
 
-8. **Hotseat passwords.** With a password on the agent's seat,
+2. **A long AI phase.** The last human seat's `end_turn` was only tried on
+   turn 1, where the AI players move in a few seconds. `end_turn` decides
+   the request "did not take" if the seat's turn still reads as active 8
+   seconds after it. If a late-game AI phase leaves the local seat's turn
+   reading active for longer than that, `end_turn` will wrongly report "still
+   active and no blocker was found" while the game is in fact moving on;
+   `hotseat_status` would then show the truth. Not seen, not ruled out.
+
+Not exercised at all:
+
+3. `skip_unit` (no unit had moves left when it was tried) and so the
+   `UNITOPERATION_SKIP_TURN` path for a single unit; `promote_unit` through
+   the UI request, which may not apply the promotion.
+4. **Hotseat passwords.** With a password on the agent's seat,
    `begin_hotseat_turn` must refuse and nothing the server does may get past
    the password screen. With a password on the human's seat, same.
-9. **Popups during the agent's turn** (tech or civic completed, wonders, era
+5. **Popups during the agent's turn** (tech or civic completed, wonders, era
    screens) and whether the turn can go on without a key press.
-10. **World Congress** in hotseat.
-11. **LAN and internet sessions** report `off`.
-12. **Loading a save mid-session:** the new Lua state prints a fresh start
-    line, does not re-run the last command, and the server carries on or
-    reconnects cleanly.
-13. An agent seat, pinned, cannot learn anything about the human seat from
+6. **World Congress** in hotseat.
+7. **LAN and internet sessions** report `off`.
+8. **Loading a save mid-session:** the new Lua state prints a fresh start
+   line, does not re-run the last command, and the server carries on or
+   reconnects cleanly.
+9. The game-over and "no hand-off in ten minutes" results of `end_turn`, and
+   a game with a single living human seat.
+10. An agent seat, pinned, cannot learn anything about the human seat from
     any tool while the human's hand-off screen or turn is up (the pin was
     seen refusing; a full pass over the tools has not been done).
+11. macOS and Linux paths.
