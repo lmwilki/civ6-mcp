@@ -19,6 +19,7 @@ from civ_mcp.connection import GameConnection
 from civ_mcp.run_id import safe_filename_part
 from civ_mcp.narrate import (
     narrate_combat_estimate,
+    narrate_diplomacy_signal,
     narrate_move_discoveries,
     narrate_settle_candidates,
     narrate_test_trade,
@@ -760,6 +761,50 @@ class GameState:
         lua = lq.build_diplomacy_session_query()
         lines = await self.conn.execute_write(lua)
         return lq.parse_diplomacy_sessions(lines)
+
+    async def install_diplomacy_watch(self) -> bool:
+        """Register the diplomacy watcher's event handlers (InGame, idempotent).
+
+        Returns False when the game cannot hold the shared table. Call it only
+        while the local player's turn is open, never while the AI players move.
+        """
+        lines = await self.conn.execute_write(lq.build_diplomacy_watch_install())
+        return lq.parse_diplomacy_watch_install(lines) is not None
+
+    async def get_diplomacy_watch(self) -> lq.DiplomacyWatchState | None:
+        """Read the diplomacy watcher's state (GameCore only, one short line).
+
+        Safe on every poll tick while the AI players move. ``installed`` is
+        False when the watcher is absent (never installed, or the game was
+        restarted); None means the read itself was unusable.
+        """
+        lines = await self.conn.execute_read(lq.build_diplomacy_watch_read())
+        return lq.parse_diplomacy_watch(lines)
+
+    async def get_diplomacy_signal(self, install_if_missing: bool = True) -> str:
+        """Say whether a leader screen is open and waiting for the local player.
+
+        Reads the watcher from GameCore, so it can be polled without touching
+        the UI. When the watcher is absent it is installed once (one InGame
+        call), which also picks up a screen that is already open.
+        """
+        state = await self.get_diplomacy_watch()
+        if (state is None or not state.installed) and install_if_missing:
+            try:
+                if await self.install_diplomacy_watch():
+                    state = await self.get_diplomacy_watch()
+            except Exception:
+                log.debug("Diplomacy watcher install failed", exc_info=True)
+        who = ""
+        if state is not None and state.installed and state.waiting:
+            try:
+                lines = await self.conn.execute_read(
+                    lq.build_player_name_query(state.wother)
+                )
+                who = lq.parse_player_name(lines)
+            except Exception:
+                log.debug("Player name lookup failed", exc_info=True)
+        return narrate_diplomacy_signal(state, who)
 
     async def diplomacy_respond(self, other_player_id: int, response: str) -> str:
         # Capture dialogue text BEFORE response to detect goodbye phase

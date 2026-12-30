@@ -134,6 +134,20 @@
     "category": "query"
   },
   {
+    "name": "get_diplomacy_signal",
+    "description": "Check whether a leader screen is open and waiting for an answer.\n\n    Cheap, and does not touch the game's UI: it reads a flag that in-game\n    event handlers keep up to date, so it is safe to call often, also while\n    the other players take their turns. Says who wants to talk and what kind\n    of screen it is (first meeting, declaration of war, deal, message). Use\n    get_pending_diplomacy for the leader's text and the response options.\n    ",
+    "parameters": {
+      "properties": {},
+      "title": "get_diplomacy_signalArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "category": "query"
+  },
+  {
     "name": "get_district_advisor",
     "description": "Show best tiles to place a district with adjacency bonuses.\n\n    Args:\n        city_id: City ID (from get_cities)\n        district_type: e.g. DISTRICT_CAMPUS, DISTRICT_HOLY_SITE, DISTRICT_INDUSTRIAL_ZONE\n\n    Returns valid placement tiles ranked by adjacency bonus.\n    Use set_city_production with target_x/target_y to build the district.\n    ",
     "parameters": {

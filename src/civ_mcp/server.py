@@ -1152,6 +1152,20 @@ async def get_pending_diplomacy(ctx: Context) -> str:
     )
 
 
+@mcp.tool(annotations=READ_ONLY)
+async def get_diplomacy_signal(ctx: Context) -> str:
+    """Check whether a leader screen is open and waiting for an answer.
+
+    Cheap, and does not touch the game's UI: it reads a flag that in-game
+    event handlers keep up to date, so it is safe to call often, also while
+    the other players take their turns. Says who wants to talk and what kind
+    of screen it is (first meeting, declaration of war, deal, message). Use
+    get_pending_diplomacy for the leader's text and the response options.
+    """
+    gs = _get_game(ctx)
+    return await _logged(ctx, "get_diplomacy_signal", {}, gs.get_diplomacy_signal)
+
+
 # ---------------------------------------------------------------------------
 # Action tools (mutating)
 # ---------------------------------------------------------------------------

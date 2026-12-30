@@ -845,6 +845,38 @@ def narrate_diplomacy_sessions(sessions: list[lq.DiplomacySession]) -> str:
     return "\n".join(lines)
 
 
+_SIGNAL_KINDS = {
+    "first-meet": "a first meeting",
+    "war": "a declaration of war",
+    "deal": "a deal proposal",
+    "statement": "a message",
+}
+
+
+def narrate_diplomacy_signal(state: lq.DiplomacyWatchState | None, who: str) -> str:
+    """One or two lines: is a leader screen open and waiting for the player."""
+    if state is None or not state.installed:
+        return (
+            "Diplomacy watcher not installed (it is installed by end_turn, and "
+            "again after the game restarts). Use get_pending_diplomacy to check now."
+        )
+    if not state.waiting:
+        return "No leader screen is waiting."
+    name = who or f"player {state.wother}"
+    what = _SIGNAL_KINDS.get(state.wkind, "a message")
+    line = f"{name} wants to talk: {what} is waiting for an answer"
+    detail = [f"player {state.wother}", f"since turn {state.wturn}"]
+    if state.stype:
+        detail.append(state.stype)
+    if state.leader_shown:
+        detail.append("leader screen shown")
+    return (
+        f"{line} ({', '.join(detail)}).\n"
+        "Use get_pending_diplomacy for the text and respond_to_diplomacy "
+        "(or respond_to_trade for a deal) to answer."
+    )
+
+
 def narrate_tech_civics(tc: lq.TechCivicStatus) -> str:
     lines = []
     completed = ""
