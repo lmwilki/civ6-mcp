@@ -350,7 +350,18 @@ def _wait_for_game_process(timeout: int = _LAUNCH_TIMEOUT_SECONDS) -> int | None
 
 
 def _is_tuner_port_open() -> bool:
-    """Check if the FireTuner port accepts TCP connections."""
+    """Check if the game's tuner can be reached.
+
+    The game accepts one tuner connection and stops listening while it is
+    held. When a tuner broker is running it holds that connection, so ask
+    the broker; a direct connect would be refused although all is well.
+    """
+    from civ_mcp import settings, tuner_broker
+
+    if settings.broker_enabled():
+        status = tuner_broker.query_status(port=settings.broker_port())
+        if status is not None:
+            return bool(status.get("game"))
     try:
         s = socket.create_connection(("127.0.0.1", _TUNER_PORT), timeout=2)
         s.close()
