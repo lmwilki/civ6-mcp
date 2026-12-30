@@ -210,6 +210,9 @@ The server is configured through environment variables set in your MCP client's 
 | `CIV_MCP_WEB_PORT` | `8000` | Port for the dashboard API when it is enabled. |
 | `CIV_MCP_DISABLE_WEB` | unset | Set to `1` to keep the dashboard API off even when `CIV_MCP_ENABLE_WEB` is set. |
 | `CIV_MCP_DISABLE_LUA` | unset | Set to remove the `run_lua` tool. |
+| `CIV_MCP_BROKER` | on | Before connecting to the game, the server checks for a tuner broker (below) and uses it if one answers. Set to `0` to always connect to the game directly. |
+| `CIV_MCP_BROKER_PORT` | `43180` | Port to look for the broker on. |
+| `CIV_MCP_TUNER_HOST` / `CIV_MCP_TUNER_PORT` | `127.0.0.1` / unset | Pin the host and port to connect to, instead of "broker if running, else the game on 4318". |
 | `CIV_MCP_AUTO_RECOVER` | unset | Set to `1` to let the server force-kill, relaunch and reload the game by itself: after 5 consecutive tool calls that cannot reach the game, and when `end_turn` detects a stuck AI turn. Unset, those cases return an explanation and leave the game alone; `restart_and_load` remains available as an explicit tool. The benchmark harness sets it. |
 | `CIV_MCP_PRUNE_OLD_SAVES` | unset | `end_turn` writes a `0_MCP_NNNN` save each turn and keeps the newest eight. Unset, only saves written by the running server process are rotated; `0_MCP_*` saves from earlier sessions are left alone (delete them yourself when you no longer want them). Set to `1` to rotate across every `0_MCP_*` save in the save folder, and to delete them all when the server auto-boots a scenario (`CIV_MCP_SAVE_FILE`). The benchmark harness sets it. |
 | `CIV_MCP_LINUX_SKIP_LUA_LOAD` | unset | Linux only. Set to `1` to make `load_game_save` skip the in-game Lua load and always use OCR menu navigation, as it did before. The benchmark harness sets it. |
@@ -217,6 +220,16 @@ The server is configured through environment variables set in your MCP client's 
 Boolean switches treat `0`, `false`, `no`, `off` and empty as unset (except `CIV_MCP_DISABLE_LUA`, where any non-empty value counts).
 
 The benchmark harness (`evals/civbench.py`) sets the opt-ins that unattended runs rely on. If you run unattended games through your own MCP client config instead, set `CIV_MCP_AUTO_RECOVER=1` and `CIV_MCP_PRUNE_OLD_SAVES=1` there.
+
+### Sharing the tuner connection
+
+The game accepts one tuner connection and stops listening while it is held, so normally only the MCP server can talk to it, and restarting the server drops the link. To share it, run the broker in a terminal and leave it running:
+
+```
+uv run civ-mcp-broker
+```
+
+It holds the game's connection (retaking it whenever the game restarts) and serves clients on `127.0.0.1:43180`. The MCP server and the scripts in `scripts/` find it on their own, so several of them can run at once and any of them can be restarted without touching the game. `uv run civ-mcp-broker --status` reports whether a broker is running and whether it has the game. The broker listens on loopback only and has no authentication: anything that can reach the port can run Lua in the game, the same as the tuner port itself.
 
 ## As a benchmark
 

@@ -4,6 +4,7 @@
 
 The focus shifted from running games to packaging the results. The dataset publisher pipeline exports all telemetry to HuggingFace with Croissant 1.1 metadata for the NeurIPS Evaluations & Datasets track submission. Several reliability features landed in parallel from ongoing eval runs across the fleet.
 
+- **Tuner broker (optional)**: Civ VI accepts one tuner connection and stops listening while it is held, so only one program could talk to the game and restarting the MCP server dropped the link. `civ-mcp-broker` holds that one connection and shares it: the MCP server, scripts and other clients connect to the broker on port 43180. No client setup is needed; a connection uses a broker when one is running and the game's own port when not (`CIV_MCP_BROKER=0` turns the lookup off, `CIV_MCP_BROKER_PORT` moves it, `CIV_MCP_TUNER_PORT` pins a port). The launcher's "is the tuner up" check asks the broker, since the game's port looks closed while the broker holds it.
 - **Obsolete policies** (#51): `get_policies` no longer lists policies that a later civic made obsolete, and `set_policies` returns `ERR:POLICY_OBSOLETE` for one instead of leaving the slot empty.
 - **Tutorial advisor popup** (#52): `end_turn` and `dismiss_popup` now press OK on the tutorial advisor popup, which holds the AI turns while it is up and used to look like a hung turn.
 - **`set_policies` while a diplomacy screen is open** (#53): when the game ignores a policy change, the warning now names the open diplomacy session and says to answer it first.
