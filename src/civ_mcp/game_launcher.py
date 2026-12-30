@@ -699,31 +699,39 @@ def _find_game_window_win32() -> WindowInfo | None:
     results: list[WindowInfo] = []
 
     def callback(hwnd: int, _: None) -> bool:
-        if not win32gui.IsWindowVisible(hwnd):
-            return True
-        title = win32gui.GetWindowText(hwnd)
-        if any(p in title for p in _APP_NAME_PATTERNS):
-            # Use client rect (not window rect) to match PW_CLIENTONLY capture
-            cl, ct, cr, cb = win32gui.GetClientRect(hwnd)
-            # ClientToScreen maps client (0,0) to screen coordinates
-            screen_x, screen_y = win32gui.ClientToScreen(hwnd, (cl, ct))
-            _, pid = win32process.GetWindowThreadProcessId(hwnd)
-            results.append(
-                WindowInfo(
-                    window_id=hwnd,
-                    x=screen_x,
-                    y=screen_y,
-                    w=cr - cl,
-                    h=cb - ct,
-                    pid=pid,
+        try:
+            if not win32gui.IsWindowVisible(hwnd):
+                return True
+            title = win32gui.GetWindowText(hwnd)
+            if any(p in title for p in _APP_NAME_PATTERNS):
+                # Use client rect (not window rect) to match PW_CLIENTONLY capture
+                cl, ct, cr, cb = win32gui.GetClientRect(hwnd)
+                # ClientToScreen maps client (0,0) to screen coordinates
+                screen_x, screen_y = win32gui.ClientToScreen(hwnd, (cl, ct))
+                _, pid = win32process.GetWindowThreadProcessId(hwnd)
+                results.append(
+                    WindowInfo(
+                        window_id=hwnd,
+                        x=screen_x,
+                        y=screen_y,
+                        w=cr - cl,
+                        h=cb - ct,
+                        pid=pid,
+                    )
                 )
-            )
+        except win32gui.error as e:
+            # A window closed while it was being read. Callers expect a
+            # WindowInfo or None, never a pywintypes.error.
+            log.debug("Window %s skipped: %s", hwnd, e)
         return True
 
-    win32gui.EnumWindows(callback, None)
-
-    if old_ctx:
-        user32.SetThreadDpiAwarenessContext(ctypes.c_ssize_t(old_ctx))
+    try:
+        win32gui.EnumWindows(callback, None)
+    except win32gui.error as e:
+        log.debug("EnumWindows failed: %s", e)
+    finally:
+        if old_ctx:
+            user32.SetThreadDpiAwarenessContext(ctypes.c_ssize_t(old_ctx))
 
     if results:
         w = results[0]
@@ -971,52 +979,77 @@ def _capture_fullscreen_screencapture() -> object | None:
 
 
 def _capture_window_win32(hwnd: int) -> "PIL.Image.Image":
-    """Capture a window via PrintWindow + BitBlt into a PIL Image."""
+    """Capture a window via PrintWindow + BitBlt into a PIL Image.
+
+    Raises RuntimeError when the window cannot be captured, whatever the
+    win32 call that failed: callers catch that and fall back to
+    full-screen OCR.
+    """
     import ctypes
 
     import win32gui
     import win32ui
     from PIL import Image
 
-    # Get the client area dimensions
-    left, top, right, bottom = win32gui.GetClientRect(hwnd)
-    w = right - left
-    h = bottom - top
-    if w <= 0 or h <= 0:
-        raise RuntimeError(f"Window {hwnd} has no client area ({w}x{h})")
+    start = time.perf_counter()
+    try:
+        # Get the client area dimensions
+        left, top, right, bottom = win32gui.GetClientRect(hwnd)
+        w = right - left
+        h = bottom - top
+        if w <= 0 or h <= 0:
+            raise RuntimeError(f"Window {hwnd} has no client area ({w}x{h})")
 
-    hwnd_dc = win32gui.GetWindowDC(hwnd)
-    mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
-    save_dc = mfc_dc.CreateCompatibleDC()
-    bitmap = win32ui.CreateBitmap()
-    bitmap.CreateCompatibleBitmap(mfc_dc, w, h)
-    save_dc.SelectObject(bitmap)
+        hwnd_dc = win32gui.GetWindowDC(hwnd)
+        mfc_dc = save_dc = bitmap = None
+        try:
+            mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
+            save_dc = mfc_dc.CreateCompatibleDC()
+            new_bitmap = win32ui.CreateBitmap()
+            new_bitmap.CreateCompatibleBitmap(mfc_dc, w, h)
+            bitmap = new_bitmap
+            save_dc.SelectObject(bitmap)
 
-    # PrintWindow with PW_CLIENTONLY|PW_RENDERFULLCONTENT for DX windows
-    PW_CLIENTONLY = 0x1
-    PW_RENDERFULLCONTENT = 0x2
-    ctypes.windll.user32.PrintWindow(
-        hwnd, save_dc.GetSafeHdc(), PW_CLIENTONLY | PW_RENDERFULLCONTENT
+            # PrintWindow with PW_CLIENTONLY|PW_RENDERFULLCONTENT for DX windows
+            PW_CLIENTONLY = 0x1
+            PW_RENDERFULLCONTENT = 0x2
+            if not ctypes.windll.user32.PrintWindow(
+                hwnd, save_dc.GetSafeHdc(), PW_CLIENTONLY | PW_RENDERFULLCONTENT
+            ):
+                raise RuntimeError(f"PrintWindow failed for window {hwnd}")
+
+            bmp_info = bitmap.GetInfo()
+            bmp_bits = bitmap.GetBitmapBits(True)
+            img = Image.frombuffer(
+                "RGB",
+                (bmp_info["bmWidth"], bmp_info["bmHeight"]),
+                bmp_bits,
+                "raw",
+                "BGRX",
+                0,
+                1,
+            )
+        finally:
+            # Cleanup GDI resources, also when the capture failed part-way
+            if save_dc is not None:
+                save_dc.DeleteDC()
+            if mfc_dc is not None:
+                mfc_dc.DeleteDC()
+            win32gui.ReleaseDC(hwnd, hwnd_dc)
+            if bitmap is not None:
+                win32gui.DeleteObject(bitmap.GetHandle())
+    except RuntimeError:
+        raise
+    except Exception as e:
+        # pywintypes.error / win32ui.error, e.g. the window closed mid-capture
+        raise RuntimeError(f"Window {hwnd} capture failed: {e}") from e
+
+    log.info(
+        "Window capture: %dx%d in %dms",
+        img.width,
+        img.height,
+        (time.perf_counter() - start) * 1000,
     )
-
-    bmp_info = bitmap.GetInfo()
-    bmp_bits = bitmap.GetBitmapBits(True)
-    img = Image.frombuffer(
-        "RGB",
-        (bmp_info["bmWidth"], bmp_info["bmHeight"]),
-        bmp_bits,
-        "raw",
-        "BGRX",
-        0,
-        1,
-    )
-
-    # Cleanup GDI resources
-    save_dc.DeleteDC()
-    mfc_dc.DeleteDC()
-    win32gui.ReleaseDC(hwnd, hwnd_dc)
-    win32gui.DeleteObject(bitmap.GetHandle())
-
     return img
 
 
@@ -1131,6 +1164,56 @@ def _ocr_vision(
     return results
 
 
+def _winrt_bitmap_raw(pil_image: "PIL.Image.Image") -> object:
+    """PIL Image → WinRT SoftwareBitmap, copying the pixels as they are."""
+    from winrt.windows.graphics.imaging import (
+        BitmapAlphaMode,
+        BitmapPixelFormat,
+        SoftwareBitmap,
+    )
+    from winrt.windows.storage.streams import DataWriter
+
+    if pil_image.mode != "RGB":
+        pil_image = pil_image.convert("RGB")
+    writer = DataWriter()
+    writer.write_bytes(pil_image.tobytes("raw", "BGRX"))
+    return SoftwareBitmap.create_copy_from_buffer(
+        writer.detach_buffer(),
+        BitmapPixelFormat.BGRA8,
+        pil_image.width,
+        pil_image.height,
+        BitmapAlphaMode.IGNORE,
+    )
+
+
+async def _winrt_bitmap_png(pil_image: "PIL.Image.Image") -> object:
+    """PIL Image → PNG bytes → WinRT SoftwareBitmap.
+
+    Slower than _winrt_bitmap_raw (the PNG is encoded here and decoded
+    again by WinRT). Kept as the fallback for when the raw path raises.
+    """
+    import io
+
+    from winrt.windows.graphics.imaging import BitmapDecoder
+    from winrt.windows.storage.streams import (
+        DataWriter,
+        InMemoryRandomAccessStream,
+    )
+
+    buf = io.BytesIO()
+    pil_image.save(buf, format="PNG")
+
+    stream = InMemoryRandomAccessStream()
+    writer = DataWriter(stream)
+    writer.write_bytes(buf.getvalue())
+    await writer.store_async()
+    await writer.flush_async()
+    stream.seek(0)
+
+    decoder = await BitmapDecoder.create_async(stream)
+    return await decoder.get_software_bitmap_async()
+
+
 def _ocr_winrt(
     pil_image: "PIL.Image.Image",
     origin_x: int,
@@ -1141,55 +1224,47 @@ def _ocr_winrt(
     """Run Windows Runtime OCR on a PIL Image, mapping results to screen points.
 
     Uses Windows.Media.Ocr (built-in to Windows 10+, no external binaries).
+    Returns no results when OCR itself fails, as _ocr_vision does: nothing
+    above this catches a WinRT error, and the callers poll again.
     """
     import asyncio
-    import io
 
-    from winrt.windows.graphics.imaging import BitmapDecoder
     from winrt.windows.media.ocr import OcrEngine
-    from winrt.windows.storage.streams import (
-        DataWriter,
-        InMemoryRandomAccessStream,
-    )
 
-    # Convert PIL Image → PNG bytes → WinRT SoftwareBitmap
-    buf = io.BytesIO()
-    pil_image.save(buf, format="PNG")
-    png_bytes = buf.getvalue()
+    ocr_start = time.perf_counter()
 
     async def _run_ocr():
-        stream = InMemoryRandomAccessStream()
-        writer = DataWriter(stream)
-        writer.write_bytes(png_bytes)
-        await writer.store_async()
-        await writer.flush_async()
-        stream.seek(0)
-
-        decoder = await BitmapDecoder.create_async(stream)
-        bitmap = await decoder.get_software_bitmap_async()
-
         engine = OcrEngine.try_create_from_user_profile_languages()
         if engine is None:
             log.warning("WinRT OCR: no engine available")
-            return []
+            return None
 
-        ocr_result = await engine.recognize_async(bitmap)
-        return ocr_result
+        try:
+            return await engine.recognize_async(_winrt_bitmap_raw(pil_image))
+        except Exception as e:
+            log.warning("WinRT OCR: raw bitmap path failed (%r), using PNG", e)
+        return await engine.recognize_async(await _winrt_bitmap_png(pil_image))
 
-    # Run the async OCR — handle nested event loops
     try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
+        # Run the async OCR — handle nested event loops
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
 
-    if loop is not None:
-        # Already in an async context — run in a new thread
-        import concurrent.futures
+        if loop is not None:
+            # Already in an async context — run in a new thread
+            import concurrent.futures
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            ocr_result = pool.submit(lambda: asyncio.run(_run_ocr())).result(timeout=10)
-    else:
-        ocr_result = asyncio.run(_run_ocr())
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                ocr_result = pool.submit(lambda: asyncio.run(_run_ocr())).result(
+                    timeout=10
+                )
+        else:
+            ocr_result = asyncio.run(_run_ocr())
+    except Exception as e:
+        log.warning("WinRT OCR failed: %r", e)
+        return []
 
     if ocr_result is None:
         return []
@@ -1217,7 +1292,13 @@ def _ocr_winrt(
         sw = bw * extent_w
         sh = bh * extent_h
         results.append((text, int(sx), int(sy), int(sw), int(sh)))
-    log.info("WinRT OCR: %d lines found", len(results))
+    log.info(
+        "WinRT OCR: %d lines found in %dms (%dx%d)",
+        len(results),
+        (time.perf_counter() - ocr_start) * 1000,
+        img_w,
+        img_h,
+    )
     if results:
         log.debug("WinRT OCR sample: %s", [r[0] for r in results[:5]])
     return results
@@ -1463,34 +1544,51 @@ def _ocr_fullscreen_win32() -> list[tuple[str, int, int, int, int]]:
         "Fullscreen OCR: capturing %dx%d (DPI-aware=%s)", w, h, old_ctx is not None
     )
 
-    desktop_hwnd = win32gui.GetDesktopWindow()
-    desktop_dc = win32gui.GetWindowDC(desktop_hwnd)
-    mfc_dc = win32ui.CreateDCFromHandle(desktop_dc)
-    save_dc = mfc_dc.CreateCompatibleDC()
-    bitmap = win32ui.CreateBitmap()
-    bitmap.CreateCompatibleBitmap(mfc_dc, w, h)
-    save_dc.SelectObject(bitmap)
-    save_dc.BitBlt((0, 0), (w, h), mfc_dc, (0, 0), 0x00CC0020)  # SRCCOPY
+    start = time.perf_counter()
+    try:
+        desktop_hwnd = win32gui.GetDesktopWindow()
+        desktop_dc = win32gui.GetWindowDC(desktop_hwnd)
+        mfc_dc = save_dc = bitmap = None
+        try:
+            mfc_dc = win32ui.CreateDCFromHandle(desktop_dc)
+            save_dc = mfc_dc.CreateCompatibleDC()
+            new_bitmap = win32ui.CreateBitmap()
+            new_bitmap.CreateCompatibleBitmap(mfc_dc, w, h)
+            bitmap = new_bitmap
+            save_dc.SelectObject(bitmap)
+            save_dc.BitBlt((0, 0), (w, h), mfc_dc, (0, 0), 0x00CC0020)  # SRCCOPY
 
-    bmp_info = bitmap.GetInfo()
-    bmp_bits = bitmap.GetBitmapBits(True)
-    img = Image.frombuffer(
-        "RGB",
-        (bmp_info["bmWidth"], bmp_info["bmHeight"]),
-        bmp_bits,
-        "raw",
-        "BGRX",
-        0,
-        1,
+            bmp_info = bitmap.GetInfo()
+            bmp_bits = bitmap.GetBitmapBits(True)
+            img = Image.frombuffer(
+                "RGB",
+                (bmp_info["bmWidth"], bmp_info["bmHeight"]),
+                bmp_bits,
+                "raw",
+                "BGRX",
+                0,
+                1,
+            )
+        finally:
+            if save_dc is not None:
+                save_dc.DeleteDC()
+            if mfc_dc is not None:
+                mfc_dc.DeleteDC()
+            win32gui.ReleaseDC(desktop_hwnd, desktop_dc)
+            if bitmap is not None:
+                win32gui.DeleteObject(bitmap.GetHandle())
+    except Exception as e:
+        # pywintypes.error / win32ui.error, e.g. BitBlt refused on a locked
+        # or secure desktop. Nothing above this catches them; no results
+        # makes the callers poll again, as on macOS.
+        log.warning("Fullscreen OCR: capture failed: %s", e)
+        return []
+    finally:
+        if old_ctx:
+            user32.SetThreadDpiAwarenessContext(ctypes.c_ssize_t(old_ctx))
+    log.info(
+        "Fullscreen capture: %dx%d in %dms", w, h, (time.perf_counter() - start) * 1000
     )
-
-    save_dc.DeleteDC()
-    mfc_dc.DeleteDC()
-    win32gui.ReleaseDC(desktop_hwnd, desktop_dc)
-    win32gui.DeleteObject(bitmap.GetHandle())
-
-    if old_ctx:
-        user32.SetThreadDpiAwarenessContext(ctypes.c_ssize_t(old_ctx))
 
     results = _ocr_winrt(img, 0, 0, w, h)
     log.info("Fullscreen OCR: %d text regions found", len(results))
