@@ -94,6 +94,10 @@ class BriefItem:
     text: str
     detail: str = ""
     tone: str = "info"  # "bad" | "warn" | "info"
+    # What the row is about, so the page can draw the matching glyph:
+    # production, science, culture, military, trade, loyalty, diplomacy,
+    # victory, or "" for none in particular.
+    icon: str = ""
     x: int | None = None  # a tile the page can mark on the map
     y: int | None = None
 
@@ -153,6 +157,27 @@ def plural(n: int, word: str, many: str | None = None) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {many or word + 's'}"
 
 
+# Which domain glyph a blocker gets, by a word in its type name.
+_BLOCKER_ICONS = (
+    ("PRODUCTION", "production"),
+    ("RESEARCH", "science"),
+    ("CIVIC", "culture"),
+    ("GOVERNMENT", "culture"),
+    ("UNIT", "military"),
+    ("CITY_RANGE_ATTACK", "military"),
+    ("PILLAGE", "military"),
+    ("RAZE", "military"),
+    ("WORLD_CONGRESS", "diplomacy"),
+    ("DIPLOMACY", "diplomacy"),
+    ("INFLUENCE", "diplomacy"),
+    ("REBELLION", "loyalty"),
+)
+
+
+def blocker_icon(blocking_type: str) -> str:
+    return next((icon for word, icon in _BLOCKER_ICONS if word in blocking_type), "")
+
+
 def blocker_label(blocking_type: str, message: str = "") -> str:
     """A blocker in the player's words.
 
@@ -199,7 +224,13 @@ def blockers_card(blockers: list[tuple[str, str]]) -> BriefCard:
     card.status = ATTENTION
     card.summary = plural(len(blockers), "thing") + " to deal with"
     for blocking_type, message in blockers:
-        card.items.append(BriefItem(blocker_label(blocking_type, message), tone="bad"))
+        card.items.append(
+            BriefItem(
+                blocker_label(blocking_type, message),
+                tone="bad",
+                icon=blocker_icon(blocking_type),
+            )
+        )
     return card
 
 
@@ -214,17 +245,29 @@ def cities_card(empire: queries.EmpireBrief) -> BriefCard:
                 f"{len(idle)} cities are building nothing",
                 ", ".join(c.name for c in idle),
                 tone="bad",
+                icon="production",
             )
         )
     else:
         for c in idle:
             card.items.append(
-                BriefItem(f"{c.name} is building nothing", tone="bad", x=c.x, y=c.y)
+                BriefItem(
+                    f"{c.name} is building nothing",
+                    tone="bad",
+                    icon="production",
+                    x=c.x,
+                    y=c.y,
+                )
             )
     for c in sorted(soon, key=lambda c: c.turns_left):
         when = "this turn" if c.turns_left <= 1 else f"in {c.turns_left} turns"
         card.items.append(
-            BriefItem(f"{c.name} finishes {c.producing} {when}", x=c.x, y=c.y)
+            BriefItem(
+                f"{c.name} finishes {c.producing} {when}",
+                icon="production",
+                x=c.x,
+                y=c.y,
+            )
         )
     if card.items:
         card.status = ATTENTION
@@ -247,15 +290,15 @@ def cities_card(empire: queries.EmpireBrief) -> BriefCard:
 def research_card(empire: queries.EmpireBrief) -> BriefCard:
     card = BriefCard("research", CARD_TITLES["research"], QUIET)
     running = []
-    for kind, name, turns in (
-        ("technology", empire.research, empire.research_turns),
-        ("civic", empire.civic, empire.civic_turns),
+    for kind, icon, name, turns in (
+        ("technology", "science", empire.research, empire.research_turns),
+        ("civic", "culture", empire.civic, empire.civic_turns),
     ):
         if not name:
-            card.items.append(BriefItem(f"No {kind} chosen", tone="bad"))
+            card.items.append(BriefItem(f"No {kind} chosen", tone="bad", icon=icon))
         elif 0 <= turns <= SOON_TURNS:
             when = "this turn" if turns <= 1 else f"in {turns} turns"
-            card.items.append(BriefItem(f"{name} completes {when}"))
+            card.items.append(BriefItem(f"{name} completes {when}", icon=icon))
             running.append(f"{name}, {plural(turns, 'turn')}")
         else:
             running.append(f"{name}, {plural(turns, 'turn')}" if turns >= 0 else name)
@@ -321,6 +364,7 @@ def threats_card(threats: list[Threat]) -> BriefCard:
                 f"{t.owner} {t.unit} {where}",
                 hurt,
                 tone="bad" if t.distance <= 2 else "warn",
+                icon="military",
                 x=t.x,
                 y=t.y,
             )
@@ -339,6 +383,15 @@ def _plain(message: str) -> str:
     if m:
         text = text[: m.end()].capitalize() + text[m.end() :]
     return text
+
+
+# check_empire_warnings' event categories -> the glyph for the row.
+_WARNING_ICONS = {
+    "city": "loyalty",
+    "economy": "trade",
+    "scoreboard": "science",
+    "military": "military",
+}
 
 
 def _tone(priority: int) -> str:
@@ -367,10 +420,11 @@ def trade_card(events: list[lq.TurnEvent]) -> BriefCard:
                     f"{plural(n, 'trade route slot')} unused",
                     "Send an idle Trader, or build one.",
                     tone="warn",
+                    icon="trade",
                 )
             )
         else:
-            card.items.append(BriefItem(_plain(e.message), tone="warn"))
+            card.items.append(BriefItem(_plain(e.message), tone="warn", icon="trade"))
     return card
 
 
@@ -388,7 +442,13 @@ def empire_card(events: list[lq.TurnEvent]) -> BriefCard:
     card.status = ATTENTION
     card.summary = plural(len(rest), "warning")
     for e in sorted(rest, key=lambda e: e.priority):
-        card.items.append(BriefItem(_plain(e.message), tone=_tone(e.priority)))
+        card.items.append(
+            BriefItem(
+                _plain(e.message),
+                tone=_tone(e.priority),
+                icon=_WARNING_ICONS.get(e.category, ""),
+            )
+        )
     return card
 
 
@@ -405,7 +465,9 @@ def victory_card(events: list[lq.TurnEvent]) -> BriefCard:
         else "Rivals are making progress, none close yet."
     )
     for e in sorted(events, key=lambda e: e.priority):
-        card.items.append(BriefItem(_plain(e.message), tone=_tone(e.priority)))
+        card.items.append(
+            BriefItem(_plain(e.message), tone=_tone(e.priority), icon="victory")
+        )
     return card
 
 

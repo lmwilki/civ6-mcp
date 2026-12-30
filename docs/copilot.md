@@ -17,7 +17,7 @@ Civ VI :4318  <-- one connection -->  civ-mcp-broker :43180
 - **The game** accepts one tuner connection. **The broker** (`civ-mcp-broker`) holds it and shares it.
 - **The daemon** (`civ-mcp-copilot`, `src/civ_mcp/copilot/daemon.py`) is one long-lived process. It reads the game through the broker, owns the display state, and serves the page and a small HTTP API on loopback.
 - **Each agent session** starts its own MCP server process. With `CIV_MCP_COPILOT=1` that server has `copilot_*` tools, which are thin HTTP calls to the daemon. Because sessions come and go, nothing about the display lives in an MCP server; a new session calls `copilot_status` to see what is already on screen.
-- **The page** is plain HTML, CSS and JavaScript shipped in the package (`src/civ_mcp/copilot/static/`). No build step and no requests to anywhere but the daemon.
+- **The page** is plain HTML, CSS and JavaScript shipped in the package (`src/civ_mcp/copilot/static/`). No build step and no requests to anywhere but the daemon: the typefaces, icons, civ symbols and leader portraits are in the package too (see "The page's design" below).
 
 The daemon connects to the broker's port only. Without `--direct` it never opens the game's own port, so it cannot take the single connection away from everything else.
 
@@ -55,7 +55,10 @@ game              {civ, leader, civ_type, seed, game_id}
 turn
 brief             {turn, era, civ, leader, turn_active, cards[], threats[], cities[],
                    timings[], gathered_at}
-  cards[]         {id, title, status, summary, items[{text, detail, tone, x, y}], note}
+  cards[]         {id, title, status, summary, items[{text, detail, tone, icon, x, y}], note}
+                  icon names what a row is about (production, science, culture,
+                  military, trade, loyalty, diplomacy, victory) so the page can
+                  draw the matching glyph
                   ids, in display order: blockers, threats, cities, research,
                   trade, empire, victory
                   status: attention | quiet | unavailable | stub
@@ -70,6 +73,17 @@ fog               "player_view"
 Written by the daemon: connection, game, turn, brief, map, orders. Written by the agent through the API: panels, highlights, recommendations. `copilot_clear` only removes the agent's content. A recommendation is dropped when its turns run out. Loading a different game clears the agent's content; the same game restarted keeps it. Agent content is in memory only and is lost when the daemon restarts.
 
 The page shows cards that need attention in rank order, blockers first, and folds the quiet ones into one table. The agent's panel body is a small subset of Markdown (paragraphs, `- ` lists, `**bold**`, `` `code` ``) built as DOM nodes, never as HTML.
+
+## The page's design
+
+The page uses the website's design system (`web/src/app/globals.css`, dark theme) and is denser because it is read at a glance from about a metre.
+
+- **Type.** The site's four faces, self-hosted as WOFF2 with metric-matched system fallbacks: Lora for headings, Albert Sans for text, Geist Mono for aligned numbers only, Cinzel for the wordmark. Five size roles a step of about 1.2 apart (`--t-meta`, `--t-body`, `--t-title`, `--t-section`, `--t-display`) and nothing outside them. The root size is fixed per screen class (16px, 21px from 2200px wide, 15px below 1500px), not fluid.
+- **Imagery.** The player's leader portrait and civ symbol in the header, civ symbols in the map legend, and lucide line icons in Civ VI yield hues on every card, row and standing order, drawn as the site's `CivIcon` draws them.
+- **Layout.** At 1920×1080 a brief with all seven cards needing attention fits without scrolling. The map takes whatever height the agent's advice leaves.
+- **Motion.** The live dot pulses and a card whose content changed is tinted briefly. Both stop under `prefers-reduced-motion`.
+
+`scripts/build_copilot_assets.py` regenerates `civs.json`, `icons.js` and `images/` from the website's registry, images and its installed `lucide-react`. Licences are listed in `src/civ_mcp/copilot/static/NOTICE.md`. The assets add about 1.6 MB to the wheel.
 
 ## HTTP API
 
@@ -177,5 +191,4 @@ Nothing reads these to act. The page says so.
 - **`never_touch` and `plans`**: in the file schema, with no tool or page for editing them.
 - **Persistence**: panels, highlights and pins do not survive a daemon restart.
 - **Map detail**: terrain, borders and cities. No features, resources, districts or own units.
-- **Webfonts**: the page names the site's faces (Albert Sans, Lora, Geist Mono) and falls back to system fonts when they are not installed; none is shipped or fetched.
 - **Hotkeys, an in-game mod, multiplayer**: out of scope for this slice.

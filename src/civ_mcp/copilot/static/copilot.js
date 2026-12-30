@@ -1,9 +1,10 @@
 // Co-pilot page. Subscribes to the daemon's event stream and redraws.
 // Everything is built with DOM nodes and textContent: agent-written text is
-// never parsed as HTML.
+// never parsed as HTML. ICONS comes from icons.js.
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -20,6 +21,9 @@ function h(tag, attrs, ...kids) {
   return el;
 }
 
+const meta = (...kids) => h("span", { class: "meta" }, ...kids);
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+
 // Redraw a section only when its data changed.
 const drawn = {};
 function once(key, data, draw) {
@@ -29,9 +33,113 @@ function once(key, data, draw) {
   draw();
 }
 
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+// ── Glyphs ──
+// Lucide line icons in Civ VI yield hues, as the site's CivIcon draws them:
+// the hue is pulled a third of the way toward the text colour so it stays
+// legible on the dark surface. Decorative; the label beside one carries the
+// meaning. Hues are CIV6_COLORS from web/src/lib/civ-colors.ts.
 
-// ── A small, safe subset of Markdown: paragraphs, "- " lists, **bold**, `code` ──
+const HUE = {
+  science: "#44B3EA",
+  culture: "#AF59F5",
+  gold: "#CEC255",
+  production: "#D38F3D",
+  military: "#BC1616",
+  growth: "#788C46",
+  favor: "#1C9FDC",
+  goldMetal: "#CBB173",
+  marine: "#4D9B93",
+  tourism: "#B57466",
+};
+
+// What a card is about: [icon, hue]. The site's own choice where it has one.
+const CARD_GLYPH = {
+  blockers: ["hourglass", "goldMetal"],
+  threats: ["swords", "military"],
+  cities: ["building-2", "growth"],
+  research: ["flask-conical", "science"],
+  trade: ["coins", "gold"],
+  empire: ["landmark", "favor"],
+  victory: ["trophy", "goldMetal"],
+};
+
+// What a row is about (brief item.icon).
+const ROW_GLYPH = {
+  production: ["hammer", "production"],
+  science: ["flask-conical", "science"],
+  culture: ["palette", "culture"],
+  military: ["swords", "military"],
+  trade: ["coins", "gold"],
+  loyalty: ["heart-crack", "tourism"],
+  diplomacy: ["handshake", "favor"],
+  victory: ["trophy", "goldMetal"],
+};
+
+const TASK_GLYPH = {
+  scouts: ["compass", "marine"],
+  builders: ["pickaxe", "production"],
+  trade_routes: ["coins", "gold"],
+  production_queues: ["hammer", "production"],
+  popups: ["square-x", "favor"],
+  end_turn: ["skip-forward", "goldMetal"],
+};
+
+function icon(name, hue, small) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", small ? "icon sm" : "icon");
+  if (hue) svg.style.color = `color-mix(in oklab, ${HUE[hue] || hue} 68%, var(--foreground))`;
+  for (const [tag, attrs] of ICONS[name] || []) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    svg.append(node);
+  }
+  return svg;
+}
+
+// ── Civ symbols, leader portraits, civ colours ──
+// The lookup is the site's (civ-registry.ts normalize): diacritics and a
+// persona in brackets are ignored.
+
+let registry = { civs: {}, leaders: {} };
+
+function norm(name) {
+  return String(name || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/^(LEADER_|CIVILIZATION_)/i, "")
+    .replace(/\s*\(.*?\)\s*$/, "")
+    .replace(/_/g, " ")
+    .toLowerCase()
+    .trim();
+}
+
+const findCiv = (name) => registry.civs[norm(name)] || null;
+const findLeader = (leader, civ) =>
+  registry.leaders[`${norm(leader)}|${norm(civ)}`] || registry.leaders[norm(leader)] || null;
+
+function civSymbol(name, colors) {
+  const civ = findCiv(name);
+  if (civ && civ.symbol) {
+    return h("img", { class: "symbol", src: `/static/images/civs/${civ.symbol}`, alt: "" });
+  }
+  const c = colors || (civ && civ.colors) || UNKNOWN_COLORS;
+  return h("span", { class: "symbol swatch", style: `background:${c[0]};border-color:${c[1]}` });
+}
+
+function leaderPortrait(leader, civ) {
+  const found = findLeader(leader, civ);
+  if (found && found.portrait) {
+    return h("img", { class: "portrait", src: `/static/images/leaders/${found.portrait}`, alt: "" });
+  }
+  const c = findCiv(civ);
+  return h("span", { class: "portrait", style: `background:${c ? c.colors[0] : "#7A7269"}` });
+}
+
+// ── A small, safe subset of Markdown: paragraphs, "- " lists, **bold**, and
+// `terms`. A backticked word from the agent is a game term, not code, so it
+// is set as emphasis in the text face. ──
 
 function inline(text) {
   const out = [];
@@ -40,7 +148,7 @@ function inline(text) {
   let m;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    out.push(m[1] != null ? h("strong", null, m[1]) : h("code", null, m[2]));
+    out.push(m[1] != null ? h("strong", null, m[1]) : h("em", null, m[2]));
     last = re.lastIndex;
   }
   if (last < text.length) out.push(text.slice(last));
@@ -72,62 +180,112 @@ function prose(text) {
   return box;
 }
 
-// ── Header ──
+// ── Nav: connection state ──
 
-function drawHeader(s) {
+function drawConn(s) {
   const c = s.connection;
   const live = c.state === "connected";
-  const brief = s.brief;
-  const game = s.game;
-
-  const turn = $("turn");
-  turn.hidden = !(game && brief);
-  turn.replaceChildren("Turn ", h("span", { class: "num" }, brief ? brief.turn : ""));
-
-  const who = $("who");
-  who.replaceChildren();
-  if (game) {
-    who.append(h("span", null, game.civ));
-    if (game.leader) who.append(h("span", { class: "sep", "aria-hidden": "true" }, "·"), h("span", null, game.leader));
-    if (brief && brief.era) who.append(h("span", { class: "sep", "aria-hidden": "true" }, "·"), h("span", { class: "era" }, brief.era));
-  }
-
   let label = "Waiting for the game";
   let cls = "dot bad";
-  if (live && brief && !brief.turn_active) {
-    label = "Other players are moving";
-    cls = "dot warn";
-  } else if (live) {
+  if (live) {
     label = "Live";
     cls = "dot live pulse";
   } else if (c.state === "no_game") {
     label = "No game loaded";
     cls = "dot warn";
   }
-  const conn = [h("span", { class: cls }), label];
-  if (live) conn.push(h("small", null, c.via_broker ? "through the broker" : "direct to the game"));
-  $("conn").replaceChildren(...conn);
+  const kids = [h("span", { class: cls }), label];
+  if (live) kids.push(meta(c.via_broker ? "through the broker" : "direct to the game"));
+  $("conn").replaceChildren(...kids);
+}
+
+// ── Game header ──
+
+function drawGameHead(s) {
+  const box = $("game-head");
+  const game = s.game;
+  const brief = s.brief;
+  box.hidden = !(game && brief);
   document.title = game && brief ? `Turn ${brief.turn} · ${game.civ} · Co-pilot` : "Co-pilot · civ6-mcp";
+  if (box.hidden) return;
+
+  const side = h("div", { class: "side" });
+  if (s.connection.state === "connected" && !brief.turn_active) {
+    side.append(h("span", { class: "chip" }, icon("users", null, true), "Other players are moving"));
+  }
+  const at = new Date(brief.gathered_at * 1000);
+  side.append(meta(`read at ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`));
+
+  const who = [game.civ, game.leader ? ` (${game.leader})` : "", brief.era ? ` · ${brief.era}` : ""].join("");
+  box.replaceChildren(
+    leaderPortrait(game.leader, game.civ),
+    h("div", { class: "names" },
+      h("h1", null, `Turn ${brief.turn}`),
+      h("p", { class: "civ meta" }, civSymbol(game.civ), who)),
+    side,
+  );
 }
 
 // ── Turn brief ──
 
-const MAX_ROWS = 6;
+const MAX_ROWS = 5;
+const ASIDE_MAX = 26; // a detail this short sits in the right-hand column
+
+function row(item) {
+  const glyph = ROW_GLYPH[item.icon];
+  const lead = glyph
+    ? icon(glyph[0], glyph[1])
+    : h("span", { class: `dot ${item.tone === "info" ? "" : item.tone}` });
+  const li = h("li", { class: item.tone === "bad" ? "bad" : null }, lead, h("span", { class: "text" }, item.text));
+  if (item.detail && item.detail.length <= ASIDE_MAX) {
+    const numeric = /^[\d\s/.,:%+-]+(HP)?$/.test(item.detail);
+    li.append(h("span", { class: numeric ? "aside meta num" : "aside meta" }, item.detail));
+  } else if (item.detail) {
+    li.append(h("span", { class: "below meta", title: item.detail }, item.detail));
+  }
+  return li;
+}
 
 function rows(items) {
-  const list = h("ul", { class: "rows" });
-  for (const item of items.slice(0, MAX_ROWS)) {
-    list.append(
-      h("li", null,
-        h("span", { class: `dot ${item.tone || "info"}` }),
-        h("span", null, item.text, item.detail ? h("small", null, item.detail) : null)),
-    );
-  }
+  const list = h("ul", { class: "rows" }, items.slice(0, MAX_ROWS).map(row));
   if (items.length > MAX_ROWS) {
-    list.append(h("li", { class: "more" }, `and ${items.length - MAX_ROWS} more`));
+    list.append(h("li", { class: "more meta" }, `and ${items.length - MAX_ROWS} more`));
   }
   return list;
 }
+
+const WAIT_STEPS = [
+  ["Start the tuner broker", "civ-mcp-broker"],
+  ["Start Civilization VI with the tuner on", "EnableTuner=1"],
+  ["Load or start a game", null],
+];
+
+function drawWaiting(box, c) {
+  // How far along we are: nothing answering, broker up, game up, game loaded.
+  const reached = c.state === "connected" ? 3 : c.state === "no_game" ? 2 : c.via_broker ? 1 : 0;
+  const title =
+    c.state === "connected" ? "Reading your turn" :
+    c.state === "no_game" ? "No game loaded yet" :
+    "Waiting for Civilization VI";
+  const steps = h("ol");
+  WAIT_STEPS.forEach(([text, code], i) => {
+    const state = i < reached ? "done" : i === reached ? "next" : "";
+    steps.append(
+      h("li", { class: state },
+        icon(i < reached ? "check" : i === reached ? "hourglass" : "circle-dashed"),
+        h("span", null, text, code ? [" (", h("code", null, code), ")"] : null)),
+    );
+  });
+  box.append(
+    h("div", { class: "waiting" },
+      h("h1", null, title),
+      h("p", null, c.state === "connected" ? "The first brief takes a few seconds." : c.detail),
+      c.state === "connected" ? null : steps,
+      h("p", { class: "meta" }, "This page fills in by itself as each step happens. Nothing here needs clicking.")),
+  );
+}
+
+const cardSigs = {};
 
 function drawBrief(s) {
   const box = $("brief");
@@ -136,88 +294,67 @@ function drawBrief(s) {
   box.replaceChildren();
 
   if (!brief) {
-    const title =
-      c.state === "connected" ? "Reading your turn" :
-      c.state === "no_game" ? "No game loaded yet" :
-      "Waiting for Civilization VI";
-    box.append(
-      h("div", { class: "waiting" },
-        h("h2", null, title),
-        h("p", null, c.state === "connected" ? "The first brief takes a few seconds." : c.detail),
-        h("p", { class: "hint" }, "This page fills in by itself. Nothing here needs clicking.")),
-    );
-    $("brief-meta").textContent = "";
+    drawWaiting(box, c);
     return;
   }
-
   if (c.state !== "connected") {
-    box.append(h("p", { class: "empty" }, `${c.detail} Showing the last turn that was read.`));
+    box.append(h("p", { class: "notice meta" }, icon("triangle-alert", "gold"), `${c.detail} Showing the last turn that was read.`));
   }
 
   const loud = brief.cards.filter((card) => card.status === "attention");
   const rest = brief.cards.filter((card) => card.status !== "attention");
 
   for (const card of loud) {
-    box.append(
-      h("article", { class: card.id === "blockers" ? "card lead" : "card" },
-        h("header", null, h("h3", null, card.title), h("small", null, card.summary)),
-        h("div", { class: "body" }, rows(card.items))),
-    );
+    const glyph = CARD_GLYPH[card.id] || ["circle-dashed", null];
+    const el = h("article", { class: "card" },
+      h("header", null,
+        icon(glyph[0], glyph[1]),
+        h("h3", null, card.title),
+        h("span", { class: card.id === "blockers" ? "chip active" : "chip" }, card.summary.replace(/\.$/, ""))),
+      h("div", { class: "body" }, rows(card.items)));
+    // Tint a card whose content changed since the last draw.
+    const sig = JSON.stringify(card.items);
+    if (cardSigs[card.id] !== undefined && cardSigs[card.id] !== sig) el.classList.add("changed");
+    cardSigs[card.id] = sig;
+    box.append(el);
   }
+  for (const card of rest) cardSigs[card.id] = "quiet";
 
   if (rest.length) {
-    const table = h("table", { class: "quiet" });
+    const list = h("ul", { class: "quiet" });
     for (const card of rest) {
-      const text = card.summary || (card.status === "stub" ? card.note : "");
-      table.append(
-        h("tr", null,
-          h("th", { scope: "row" }, card.title),
-          h("td", { class: card.status === "unavailable" ? "unavailable" : null }, text)),
+      const bad = card.status === "unavailable";
+      const stub = card.status === "stub";
+      list.append(
+        h("li", { class: bad ? "unavailable" : null },
+          icon(bad ? "triangle-alert" : stub ? "circle-dashed" : "check"),
+          h("span", { class: "name" }, card.title),
+          meta(card.summary || card.note)),
       );
     }
     box.append(
       h("article", { class: "card" },
         h("header", null,
+          icon("check", "#8FB09E"),
           h("h3", null, loud.length ? "Nothing needed" : "Nothing needs you right now"),
-          h("small", null, plural(rest.length, "check"))),
-        h("div", { class: "body" }, table)),
+          h("span", { class: "chip" }, plural(rest.length, "check"))),
+        h("div", { class: "body" }, list)),
     );
   }
-
-  const at = new Date(brief.gathered_at * 1000);
-  $("brief-meta").textContent =
-    `read at ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
 }
 
-// ── Agent content ──
+// ── Advice from the agent: pinned recommendations, then panels ──
 
-function drawRecs(s) {
-  const box = $("recs");
+function drawAdvice(s) {
+  const box = $("advice");
   box.replaceChildren();
-  const recs = s.recommendations;
-  $("recs-meta").textContent = recs.length ? plural(recs.length, "pin") : "";
-  if (!recs.length) {
-    box.append(h("p", { class: "empty" }, "Nothing pinned. Ask your co-pilot what to do next and its advice stays here for a few turns."));
-    return;
-  }
-  for (const r of recs) {
-    const left = r.turns_left <= 1
-      ? "last turn"
-      : [h("span", { class: "num" }, r.turns_left), " turns left"];
+  for (const r of s.recommendations) {
+    const left = r.turns_left <= 1 ? "last turn" : `${r.turns_left} turns left`;
     box.append(
       h("article", { class: "card" },
-        h("header", null, h("h3", null, r.title), h("span", { class: "tag" }, left)),
+        h("header", null, icon("pin", "goldMetal"), h("h3", null, r.title), h("span", { class: "chip active" }, left)),
         r.body ? h("div", { class: "body" }, prose(r.body)) : null),
     );
-  }
-}
-
-function drawPanels(s) {
-  const box = $("panels");
-  box.replaceChildren();
-  if (!s.panels.length) {
-    box.append(h("p", { class: "empty" }, "Your co-pilot hasn't put anything up. When you talk through a decision, the summary lands here."));
-    return;
   }
   for (const p of s.panels) {
     const body = h("div", { class: "body" });
@@ -226,11 +363,20 @@ function drawPanels(s) {
     box.append(
       h("article", { class: "card" },
         h("header", null,
+          icon("message-square-text", "marine"),
           h("h3", null, p.title),
-          p.turn != null ? h("span", { class: "tag" }, "turn ", h("span", { class: "num" }, p.turn)) : null),
+          p.turn != null ? h("span", { class: "chip" }, `turn ${p.turn}`) : null),
         body),
     );
   }
+  if (!box.children.length) {
+    box.append(
+      h("p", { class: "notice meta" },
+        icon("pin", "goldMetal"),
+        "Nothing from your co-pilot yet. Ask it what to do next: advice it pins stays here for a few turns, and tiles it marks show on the map."),
+    );
+  }
+  drawMap(); // the map takes whatever height the advice leaves
 }
 
 // ── Standing orders ──
@@ -243,29 +389,31 @@ const TASK_LABELS = {
   popups: "Closing popups",
   end_turn: "Ending the turn",
 };
-const LEVEL_LABELS = { off: "never", ask: "asks first", do_and_report: "does it, then tells you" };
+const LEVEL_LABELS = { off: "Never", ask: "Asks first", do_and_report: "Does it, then tells you" };
 
 function drawOrders(s) {
   const box = $("orders");
   box.replaceChildren(h("h2", null, "What the co-pilot may do on its own"));
   const o = s.orders;
   if (!o) {
-    box.append(h("span", null, "Shown once a game is loaded."));
+    box.append(meta("Shown once a game is loaded."));
     return;
   }
   const list = h("dl");
   for (const [task, level] of Object.entries(o.autonomy)) {
+    const glyph = TASK_GLYPH[task] || ["circle-dashed", null];
     list.append(
       h("div", null,
-        h("dt", null, TASK_LABELS[task] || task),
-        h("dd", { class: level === "off" ? null : "on" }, LEVEL_LABELS[level] || level)),
+        icon(glyph[0], level === "off" ? null : glyph[1]),
+        h("dt", { class: "meta" }, TASK_LABELS[task] || task),
+        h("dd", { class: level === "off" ? "off" : null }, LEVEL_LABELS[level] || level)),
     );
   }
   box.append(list);
-  if (o.problem) box.append(h("span", null, o.problem));
-  if (!o.automation_active) {
-    box.append(h("span", { class: "inactive" }, "Automation isn't built yet: these are saved, and nothing acts on them."));
-  }
+  const notes = [];
+  if (o.problem) notes.push(o.problem);
+  if (!o.automation_active) notes.push("Automation isn't built yet. These are saved; nothing acts on them.");
+  if (notes.length) box.append(h("p", { class: "notice meta" }, icon("circle-dashed"), notes.join(" ")));
 }
 
 // ── Map ──
@@ -297,8 +445,8 @@ const MINOR_COLORS = ["#AEAEAE", "#181818"];
 const UNKNOWN_COLORS = ["#7A7269", "#E0DBD3"];
 const MARK_COLORS = { suggest: "#E8C97A", warn: "#D4A853", danger: "#E0957A", info: "#F5F3EF" };
 const THREAT_COLOR = "#E0957A";
+const MAP_FONT = '"Albert Sans", "Albert Sans Fallback", system-ui, sans-serif';
 
-let civColors = {};
 let mapData = null;
 let mapRev = -1;
 let lastState = null;
@@ -307,11 +455,33 @@ function playerColors(map) {
   const out = { "*": UNKNOWN_COLORS };
   let n = 0;
   for (const p of map.players) {
+    const civ = p.kind === "minor" ? null : findCiv(p.name);
     out[p.slot] = p.kind === "minor"
       ? MINOR_COLORS
-      : civColors[p.name] || FALLBACK_COLORS[n++ % FALLBACK_COLORS.length];
+      : (civ && civ.colors) || FALLBACK_COLORS[n++ % FALLBACK_COLORS.length];
   }
   return out;
+}
+
+function drawLegend(map, colors, threats, marks) {
+  const legend = $("legend");
+  legend.replaceChildren();
+  const seen = new Set(map.owners.join(""));
+  const majors = map.players.filter((p) => p.kind !== "minor" && seen.has(p.slot));
+  majors.sort((a, b) => (b.kind === "me") - (a.kind === "me"));
+  for (const p of majors) {
+    legend.append(
+      h("span", { class: p.kind === "me" ? "pill me" : "pill" },
+        civSymbol(p.name, colors[p.slot]),
+        p.kind === "me" ? `${p.name} (you)` : p.name),
+    );
+  }
+  const key = (mark, text) => legend.append(h("span", { class: "key" }, mark, text));
+  if (map.players.some((p) => p.kind === "minor" && seen.has(p.slot))) {
+    key(h("span", { class: "diamond", style: `background:${MINOR_COLORS[0]};border-color:${MINOR_COLORS[1]}` }), "City-states");
+  }
+  if (threats.length) key(icon("swords", "military", true), "Hostile unit in sight");
+  if (marks.length) key(icon("map-pin", MARK_COLORS.suggest, true), "Marked by your co-pilot");
 }
 
 function drawMap() {
@@ -319,7 +489,11 @@ function drawMap() {
   const canvas = $("map");
   const frame = $("map-frame");
   const map = mapData;
-  $("map-empty").hidden = !!map;
+  const empty = $("map-empty");
+  empty.hidden = !!map;
+  if (!map) {
+    empty.replaceChildren(icon("eye-off"), "The map of what you have explored appears here once a game is loaded.");
+  }
   const dpr = window.devicePixelRatio || 1;
   const W = frame.clientWidth;
   const H = frame.clientHeight;
@@ -330,16 +504,17 @@ function drawMap() {
   g.clearRect(0, 0, W, H);
   if (!map || !W || !H) {
     $("legend").replaceChildren();
-    $("map-meta").textContent = "";
+    $("map-meta").replaceChildren();
     return;
   }
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
 
   // Crop to what has been revealed, with a tile of margin.
   let x0 = map.width, x1 = -1, y0 = map.height, y1 = -1;
   for (let y = 0; y < map.height; y++) {
-    const row = map.terrain[y];
+    const line = map.terrain[y];
     for (let x = 0; x < map.width; x++) {
-      if (row[x] === "?") continue;
+      if (line[x] === "?") continue;
       if (x < x0) x0 = x;
       if (x > x1) x1 = x;
       if (y < y0) y0 = y;
@@ -352,7 +527,7 @@ function drawMap() {
   const cols = x1 - x0 + 1;
   const rowsN = y1 - y0 + 1;
   const pad = 6;
-  const size = Math.min(26, (W - 2 * pad) / (SQRT3 * (cols + 0.5)), (H - 2 * pad) / (1.5 * rowsN + 0.5));
+  const size = Math.min(1.6 * rem, (W - 2 * pad) / (SQRT3 * (cols + 0.5)), (H - 2 * pad) / (1.5 * rowsN + 0.5));
   const offX = (W - SQRT3 * size * (cols + 0.5)) / 2;
   const offY = (H - size * (1.5 * rowsN + 0.5)) / 2;
   const center = (x, y) => [
@@ -419,9 +594,6 @@ function drawMap() {
   }
 
   const inView = (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
-  const me = map.players.find((p) => p.kind === "me");
-  g.textAlign = "center";
-  g.textBaseline = "top";
   for (const c of map.cities) {
     if (!inView(c.x, c.y)) continue;
     const [cx, cy] = center(c.x, c.y);
@@ -434,14 +606,6 @@ function drawMap() {
     g.lineWidth = Math.max(1, size * 0.18);
     g.strokeStyle = col[0];
     g.stroke();
-    if (me && c.slot === me.slot && size >= 7) {
-      g.font = `500 ${Math.max(10, size * 0.95)}px "Albert Sans", system-ui, sans-serif`;
-      g.lineWidth = 3;
-      g.strokeStyle = "rgba(0,0,0,0.75)";
-      g.strokeText(c.name, cx, cy + size * 0.95);
-      g.fillStyle = "#F5F3EF";
-      g.fillText(c.name, cx, cy + size * 0.95);
-    }
   }
 
   // Hostile units in sight (from the brief).
@@ -461,13 +625,14 @@ function drawMap() {
   }
 
   // Tiles the co-pilot marked: its highlights, then tiles of pinned advice.
+  // Labels are set in the meta role's size so they match the page.
   const marks = [];
   if (s) {
     for (const r of s.recommendations) for (const t of r.tiles) marks.push({ ...t, label: t.label || r.title });
     for (const t of s.highlights) marks.push(t);
   }
-  const labelPx = Math.max(12, Math.min(17, size * 1.25));
-  g.font = `600 ${labelPx}px "Albert Sans", system-ui, sans-serif`;
+  g.font = `600 ${0.8125 * rem}px ${MAP_FONT}`;
+  g.textAlign = "center";
   g.textBaseline = "bottom";
   for (const m of marks) {
     if (m.x >= map.width || m.y >= map.height || !inView(m.x, m.y)) continue;
@@ -483,6 +648,7 @@ function drawMap() {
     if (m.label) {
       const ty = cy - size * 1.7;
       g.lineWidth = 3.5;
+      g.lineJoin = "round";
       g.strokeStyle = "rgba(0,0,0,0.85)";
       g.strokeText(m.label, cx, ty);
       g.fillStyle = col;
@@ -490,25 +656,14 @@ function drawMap() {
     }
   }
 
-  // Legend: you and the civilizations whose land is on the map.
-  const legend = $("legend");
-  legend.replaceChildren();
-  const seen = new Set(map.owners.join(""));
-  for (const p of map.players) {
-    if (p.kind === "minor" || !seen.has(p.slot)) continue;
-    const col = colors[p.slot];
-    legend.append(h("span", null, h("i", { style: `background:${col[0]};border-color:${col[1]}` }), p.kind === "me" ? `${p.name} (you)` : p.name));
-  }
-  if ([...seen].some((ch) => map.players.some((p) => p.slot === ch && p.kind === "minor"))) {
-    legend.append(h("span", null, h("i", { style: `background:${MINOR_COLORS[0]};border-color:${MINOR_COLORS[1]}` }), "City-states"));
-  }
-  if (threats.length) legend.append(h("span", null, h("i", { style: `background:${THREAT_COLOR};border-color:${THREAT_COLOR};transform:rotate(45deg) scale(0.8)` }), "Hostile unit in sight"));
-  if (marks.length) legend.append(h("span", null, h("i", { class: "ring", style: `border-color:${MARK_COLORS.suggest}` }), "Marked by your co-pilot"));
-  legend.append(h("span", { class: "fog-note" }, "Only what you have explored. Dimmed land is out of sight."));
-  $("map-meta").textContent = map.turn != null ? `as of turn ${map.turn}` : "";
+  drawLegend(map, colors, threats, marks);
+  $("map-meta").replaceChildren(
+    icon("eye-off", null, true),
+    `Only what you have explored${map.turn != null ? `, as of turn ${map.turn}` : ""}. Dimmed land is out of sight.`,
+  );
 }
 
-async function loadMap(rev) {
+async function loadMap() {
   try {
     const res = await fetch("/api/map");
     const data = await res.json();
@@ -525,22 +680,23 @@ async function loadMap(rev) {
 
 function render(s) {
   lastState = s;
-  once("header", [s.connection, s.game, s.brief && [s.brief.turn, s.brief.era, s.brief.turn_active]], () => drawHeader(s));
-  once("brief", [s.connection, s.brief], () => drawBrief(s));
-  once("recs", s.recommendations, () => drawRecs(s));
-  once("panels", s.panels, () => drawPanels(s));
+  once("conn", s.connection, () => drawConn(s));
+  once("head", [s.connection.state, s.game, s.brief && [s.brief.turn, s.brief.era, s.brief.turn_active, s.brief.gathered_at]], () => drawGameHead(s));
+  once("brief", [s.connection, s.brief && s.brief.cards], () => drawBrief(s));
+  once("advice", [s.recommendations, s.panels], () => drawAdvice(s));
   once("orders", s.orders, () => drawOrders(s));
-  if (s.map_rev !== mapRev) loadMap(s.map_rev);
+  if (s.map_rev !== mapRev) loadMap();
   else once("marks", [s.highlights, s.recommendations, s.brief && s.brief.threats], drawMap);
 }
 
 function daemonLost() {
-  $("conn").replaceChildren(h("span", { class: "dot bad" }), "Lost the co-pilot daemon", h("small", null, "retrying; restart civ-mcp-copilot if this stays"));
-  drawn.header = null;
+  $("conn").replaceChildren(h("span", { class: "dot bad" }), "Lost the co-pilot daemon", meta("retrying; restart civ-mcp-copilot if this stays"));
+  drawn.conn = null;
 }
 
 function start() {
   new ResizeObserver(() => drawMap()).observe($("map-frame"));
+  document.fonts.ready.then(drawMap); // canvas labels need the real face
   // "/?once" draws the current state and stops: for screenshots and for
   // checking the page without holding a stream open.
   if (new URLSearchParams(location.search).has("once")) {
@@ -552,8 +708,8 @@ function start() {
   es.onerror = daemonLost; // EventSource reconnects by itself
 }
 
-fetch("/static/civ-colors.json")
+fetch("/static/civs.json")
   .then((r) => r.json())
-  .then((c) => { civColors = c; })
+  .then((data) => { registry = data; })
   .catch(() => {})
   .finally(start);

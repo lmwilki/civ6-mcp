@@ -1,10 +1,98 @@
-/* Co-pilot page. Same design system as the civ6-mcp site (web/src/app/globals.css):
-   the dark "obsidian temple" marble scale, gold accent, Lora headings in
-   sentence case, Albert Sans text, Geist Mono for numbers only, 2px radii,
-   hairline marble borders. Denser than the site because it is a control
-   panel read from a metre away: tighter spacing and tabular rows, no new
-   decoration. No webfonts are fetched; each face falls back the way the
-   site's does when its font has not loaded. */
+/* Co-pilot page. The same design system as the civ6-mcp site
+   (web/src/app/globals.css, dark "obsidian temple" theme): marble surfaces,
+   gold accent, Lora headings in sentence case, Albert Sans text, Geist Mono
+   for aligned numbers only, the Cinzel wordmark, 2px radii, hairline
+   borders, leader portraits, civ symbols and lucide glyphs in Civ VI hues.
+   Denser than the site because it is a panel read at a glance from about a
+   metre; density comes from tighter spacing and tabular rows. */
+
+/* ── Typefaces: the site's four, self-hosted (SIL OFL, see fonts/OFL-*.txt).
+   Each has a fallback face built from a system font with its metrics
+   adjusted to match, so text does not move when the real font arrives. ── */
+
+@font-face {
+  font-family: "Albert Sans";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/albert-sans-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Albert Sans";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/albert-sans-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Lora";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/lora-500-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Lora";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/lora-500-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/geist-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Cinzel";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("fonts/cinzel-700-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Fallbacks: size-adjust is the web font's average advance over the system
+   font's; the overrides restore the web font's ascent and descent. */
+@font-face {
+  font-family: "Albert Sans Fallback";
+  src: local("Arial"), local("Helvetica Neue"), local("Liberation Sans");
+  size-adjust: 104.3%;
+  ascent-override: 91%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Lora Fallback";
+  src: local("Georgia"), local("Times New Roman");
+  size-adjust: 105%;
+  ascent-override: 95.8%;
+  descent-override: 26.1%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Geist Mono Fallback";
+  src: local("Consolas"), local("Menlo"), local("DejaVu Sans Mono");
+  size-adjust: 109.1%;
+  ascent-override: 92.1%;
+  descent-override: 27%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Cinzel Fallback";
+  src: local("Georgia"), local("Times New Roman");
+  size-adjust: 122.9%;
+  ascent-override: 79.4%;
+  descent-override: 30.3%;
+  line-gap-override: 0%;
+}
 
 :root {
   color-scheme: dark;
@@ -20,35 +108,60 @@
   --marble-700: #c8c1b7;
   --marble-800: #e0dbd3;
   --marble-900: #f5f3ef;
+  --foreground: #e0dbd3;
 
   --gold: #d4a853;
-  --gold-light: #e8c97a;
+  --gold-dark: #d4a853; /* gold as text; the same as gold on the dark theme */
   --gain: #8fb09e;
   --loss: #e0957a;
   --focus: #e8c97a;
-  --patina: #8fb09e;
-  --terracotta: #d4886c;
-  --ocean: #6da4b8;
-
   --status-live: #8fb09e;
   --status-defeat: #d4886c;
   --status-unfinished: #a39b8f;
 
   --map-bg: #1a1a2e; /* strategic-map.tsx canvas background */
 
-  --font-sans: "Albert Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: Lora, Georgia, "Times New Roman", serif;
-  --font-mono: "Geist Mono", ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
-  --font-wordmark: Cinzel, Lora, Georgia, serif;
+  --font-sans: "Albert Sans", "Albert Sans Fallback", ui-sans-serif, system-ui, sans-serif;
+  --font-display: Lora, "Lora Fallback", Georgia, serif;
+  --font-mono: "Geist Mono", "Geist Mono Fallback", ui-monospace, monospace;
+  --font-wordmark: Cinzel, "Cinzel Fallback", Georgia, serif;
+
+  /* Type roles. Five sizes a step of about 1.2 apart; every piece of text
+     on the page uses exactly one of them.
+       meta     labels, counts, captions, chips, legend, notes
+       body     rows and prose
+       title    card titles (the site's panel-head)
+       section  the map heading (the site's section-head)
+       display  the turn */
+  --t-meta: 0.8125rem;
+  --t-body: 1rem;
+  --t-title: 1.1875rem;
+  --t-section: 1.4375rem;
+  --t-display: 2.0625rem;
 
   --radius: 0.125rem; /* the site's rounded-sm */
   --hair: 1px solid color-mix(in srgb, var(--marble-300) 50%, transparent);
   --hair-soft: 1px solid color-mix(in srgb, var(--marble-300) 30%, transparent);
+
+  --icon: 1rem; /* lucide at the site's h-4 */
+  --icon-sm: 0.875rem; /* h-3.5 */
 }
 
-/* One rem is sized for a second monitor in landscape: 18px at 1920 wide. */
+/* A fixed scale for the real scene: a second monitor read from about a
+   metre. 16px on a 1080p panel, larger on a 1440p one, a touch smaller on a
+   small laptop screen. Not fluid: the layout holds still between these. */
 html {
-  font-size: clamp(14px, 0.94vw, 24px);
+  font-size: 16px;
+}
+@media (min-width: 2200px) {
+  html {
+    font-size: 21px;
+  }
+}
+@media (max-width: 1500px) {
+  html {
+    font-size: 15px;
+  }
 }
 
 * {
@@ -62,7 +175,7 @@ body {
   background: var(--marble-50);
   color: var(--marble-800);
   font-family: var(--font-sans);
-  font-size: 1rem;
+  font-size: var(--t-body);
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   display: grid;
@@ -74,14 +187,12 @@ h2,
 h3,
 p,
 ul,
-ol,
 dl,
 dd {
   margin: 0;
 }
 
-ul,
-ol {
+ul {
   padding: 0;
   list-style: none;
 }
@@ -89,7 +200,13 @@ ol {
 h1,
 h2,
 h3 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  color: var(--marble-800);
   text-wrap: balance;
+  /* Lora's old-style figures wander in a heading; use the lining set. Not
+     tabular: in Lora that feature widens the word space as well. */
+  font-variant-numeric: lining-nums;
 }
 
 p,
@@ -97,15 +214,8 @@ li {
   text-wrap: pretty;
 }
 
-.num,
-code {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-code {
-  font-size: 0.9em;
-  color: var(--marble-700);
+[hidden] {
+  display: none !important;
 }
 
 :focus-visible {
@@ -118,84 +228,59 @@ code {
   color: var(--marble-900);
 }
 
-/* ── Header ── */
-
-.top {
-  display: flex;
-  align-items: baseline;
-  gap: 1.5rem;
-  padding: 0.55rem 1.25rem;
-  border-bottom: 1px solid var(--marble-300);
-}
-
-.wordmark {
-  font-family: var(--font-wordmark);
-  font-weight: 700;
-  font-size: 0.85rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--marble-800);
-  white-space: nowrap;
-}
-
-.wordmark span {
-  font-family: var(--font-sans);
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--marble-600);
-  margin-left: 0.5rem;
-}
-
-.turn {
-  font-family: var(--font-display);
-  font-weight: 500;
-  font-size: 2.1rem;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
-  color: var(--marble-900);
-  white-space: nowrap;
-}
-
-.turn .num {
-  font-size: 0.95em;
-  letter-spacing: 0;
-}
-
-.who {
-  display: flex;
-  align-items: baseline;
-  gap: 0.6rem;
-  min-width: 0;
-  font-size: 1.1rem;
-  color: var(--marble-700);
-  white-space: nowrap;
-}
-
-.who .era {
-  color: var(--marble-600);
-}
-
-.who .sep {
-  color: var(--marble-500);
-}
-
-.conn {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  font-size: 0.95rem;
-  font-weight: 600;
-  color: var(--marble-800);
-  white-space: nowrap;
-}
-
-.conn small {
-  font-size: 0.85rem;
+/* The one label treatment: one size, one colour, one weight. */
+.meta {
+  font-size: var(--t-meta);
   font-weight: 400;
+  line-height: 1.35;
   color: var(--marble-600);
+  font-variant-numeric: tabular-nums;
 }
+
+/* Aligned numbers (hit points, counts in a column). Nothing else is mono. */
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Glyphs, symbols, portraits ── */
+
+.icon {
+  flex: none;
+  width: var(--icon);
+  height: var(--icon);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon.sm {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.symbol {
+  flex: none;
+  width: var(--icon);
+  height: var(--icon);
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.portrait {
+  flex: none;
+  width: 3.25rem;
+  height: 3.25rem;
+  border-radius: 50%;
+  border: 2px solid var(--marble-300);
+  object-fit: cover;
+  object-position: top;
+  background: var(--marble-200);
+}
+
+/* ── Status dot (connection state only, as on the site) ── */
 
 .dot {
   flex: none;
@@ -217,8 +302,74 @@ code {
   background: var(--gold);
 }
 
-.dot.info {
-  background: var(--marble-500);
+/* ── Chips (web/src/lib/chip-styles.ts) ── */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex: none;
+  padding: 0.15rem 0.5rem;
+  border: var(--hair);
+  border-radius: var(--radius);
+  background: var(--marble-50);
+  font-size: var(--t-meta);
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--marble-600);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chip.active {
+  border-color: color-mix(in srgb, var(--gold-dark) 50%, transparent);
+  background: color-mix(in srgb, var(--gold-dark) 10%, transparent);
+  color: var(--gold-dark);
+}
+
+.chip.bad {
+  border-color: color-mix(in srgb, var(--loss) 45%, transparent);
+  background: color-mix(in srgb, var(--loss) 10%, transparent);
+  color: var(--loss);
+}
+
+/* ── Nav (web/src/components/nav-bar.tsx) ── */
+
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  min-height: 2.75rem;
+  padding: 0 1.5rem;
+  border-bottom: 1px solid var(--marble-300);
+  background: var(--marble-50);
+}
+
+.wordmark {
+  font-family: var(--font-wordmark);
+  font-weight: 700;
+  font-size: var(--t-body);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--marble-800);
+  white-space: nowrap;
+}
+
+.nav .here {
+  font-size: var(--t-body);
+  font-weight: 600;
+  color: var(--gold-dark);
+}
+
+.conn {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: var(--t-body);
+  font-weight: 600;
+  color: var(--marble-800);
+  white-space: nowrap;
 }
 
 /* ── Layout ── */
@@ -226,37 +377,74 @@ code {
 main {
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 37fr) minmax(0, 63fr);
-  gap: 1rem;
-  padding: 0.9rem 1.25rem;
+  grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
+  gap: 1.25rem;
+  padding: 0.875rem 1.5rem;
 }
 
 .col {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 0.625rem;
 }
 
 .col-right {
+  min-height: 0;
   display: grid;
-  grid-template-rows: minmax(0, 56fr) minmax(0, 44fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 0.75rem;
 }
 
-.advice {
+.stack {
   min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 1rem;
-}
-
-.advice > section {
-  min-height: 0;
+  flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.375rem;
+  /* Sized to fit a full brief at 1080p; if a turn still outgrows the
+     column it scrolls instead of being cut off. */
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--marble-300) transparent;
+}
+
+/* ── Game header (web/src/components/agent-overview.tsx) ── */
+
+.game-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3.25rem;
+}
+
+.game-head .names {
+  min-width: 0;
+  flex: 1;
+}
+
+.game-head h1 {
+  font-size: var(--t-display);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--marble-900);
+}
+
+.game-head .civ {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.15rem;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.game-head .side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.3rem;
 }
 
 .section-head {
@@ -264,239 +452,260 @@ main {
   align-items: baseline;
   justify-content: space-between;
   gap: 1rem;
-  font-family: var(--font-display);
-  font-weight: 500;
-  font-size: 1.25rem;
-  line-height: 1.25;
-  letter-spacing: -0.015em;
-  color: var(--marble-800);
 }
 
-.section-head small {
-  font-family: var(--font-sans);
-  font-size: 0.8rem;
-  letter-spacing: 0;
-  color: var(--marble-600);
+.section-head h2 {
+  font-size: var(--t-section);
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+/* ── Cards (the site's panel: hairline border, 2px radius) ── */
+
+.card {
+  flex: none;
+  border: var(--hair);
+  border-radius: var(--radius);
+  background: var(--marble-50);
+}
+
+.card > header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.2rem 0.75rem;
+}
+
+.card h3 {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--t-title);
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card .body {
+  border-top: var(--hair-soft);
+  padding: 0.2rem 0.75rem 0.3rem;
+}
+
+/* A card whose content just changed is tinted for a moment, so a glance
+   catches what moved. State, not decoration. */
+@media (prefers-reduced-motion: no-preference) {
+  .card.changed {
+    animation: changed 900ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .dot.live.pulse {
+    animation: pulse 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes changed {
+  from {
+    background: color-mix(in srgb, var(--gold) 16%, var(--marble-50));
+    border-color: color-mix(in srgb, var(--gold) 50%, transparent);
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* Rows: glyph, text, and a right-hand column for a short value. */
+.rows li {
+  display: grid;
+  grid-template-columns: var(--icon) minmax(0, 1fr) auto;
+  column-gap: 0.6rem;
+  align-items: start;
+  padding: 0.08rem 0;
+  color: var(--marble-700);
+}
+
+.rows li > .icon,
+.rows li > .dot {
+  margin-top: 0.2rem;
+}
+
+.rows li > .dot {
+  justify-self: center;
+  margin-top: 0.45rem;
+}
+
+.rows li.bad {
+  color: var(--marble-900);
+}
+
+.rows .text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.rows .aside {
+  padding-top: 0.15rem;
+  text-align: right;
   white-space: nowrap;
 }
 
-.stack {
-  min-height: 0;
+.rows .below {
+  grid-column: 2 / -1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rows li.more {
+  grid-template-columns: minmax(0, 1fr);
+  padding-left: 1.6rem;
+}
+
+/* Checks with nothing to do: one line each. */
+.quiet li {
+  display: grid;
+  grid-template-columns: var(--icon) 13.5rem minmax(0, 1fr);
+  column-gap: 0.6rem;
+  align-items: center;
+  padding: 0.12rem 0;
+}
+
+.quiet .icon {
+  color: var(--gain);
+}
+
+.quiet li.unavailable .icon {
+  color: var(--loss);
+}
+
+.quiet .name {
+  color: var(--marble-700);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quiet .meta {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Waiting ── */
+
+.waiting {
+  max-width: 34rem;
+  padding-top: 0.25rem;
+}
+
+.waiting h1 {
+  font-size: var(--t-display);
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+}
+
+.waiting p {
+  margin-top: 0.6rem;
+  color: var(--marble-700);
+}
+
+.waiting ol {
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.waiting ol li {
+  display: grid;
+  grid-template-columns: var(--icon) minmax(0, 1fr);
+  column-gap: 0.6rem;
+  align-items: center;
+  padding: 0.2rem 0;
+  color: var(--marble-700);
+}
+
+.waiting ol li.done {
+  color: var(--marble-600);
+}
+
+.waiting ol li.done .icon {
+  color: var(--gain);
+}
+
+.waiting ol li.next .icon {
+  color: var(--gold);
+}
+
+.waiting code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  color: var(--marble-900);
+}
+
+.notice {
   display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-  /* A bad turn can outgrow the column. Scroll, do not cut it off. */
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* ── Advice from the agent ── */
+
+.advice {
+  min-height: 0;
+  max-height: 42vh;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: 0.5rem 0.75rem;
+  align-content: start;
+  align-items: start;
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--marble-300) transparent;
 }
 
-#brief {
-  flex: 1;
+.prose {
+  max-width: 68ch;
+  color: var(--marble-700);
 }
 
-/* ── Cards (the site's panel: hairline border, 2px radius, no stripe) ── */
-
-.card {
-  border: var(--hair);
-  border-radius: var(--radius);
-  background: var(--marble-50);
-  flex: none;
-}
-
-.card > header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.4rem 0.75rem;
-}
-
-.card h3 {
-  font-family: var(--font-display);
-  font-weight: 500;
-  font-size: 1.125rem;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
-  color: var(--marble-800);
-}
-
-.card > header small {
-  font-size: 0.85rem;
-  color: var(--marble-600);
-  white-space: nowrap;
-}
-
-.card .body {
-  border-top: var(--hair-soft);
-  padding: 0.45rem 0.75rem 0.55rem;
-}
-
-/* The blockers card leads, so it is set a size up. */
-.card.lead h3 {
-  font-size: 1.35rem;
-}
-
-.card.lead .rows li {
-  font-size: 1.15rem;
-}
-
-.rows li {
-  display: grid;
-  grid-template-columns: 0.5rem minmax(0, 1fr);
-  column-gap: 0.6rem;
-  align-items: baseline;
-  padding: 0.14rem 0;
-  color: var(--marble-800);
-}
-
-.rows li .dot {
-  position: relative;
-  top: -0.12em;
-}
-
-.rows li small {
-  display: block;
-  font-size: 0.85rem;
-  color: var(--marble-600);
-}
-
-.rows li.more {
-  grid-template-columns: minmax(0, 1fr);
-  padding-left: 1.1rem;
-  font-size: 0.85rem;
-  color: var(--marble-600);
-}
-
-.note {
+.prose p + p,
+.prose p + ul,
+.prose ul + p,
+.prose + ul.items {
   margin-top: 0.3rem;
-  font-size: 0.8rem;
-  color: var(--marble-600);
 }
 
-/* Cards with nothing to do fold into one table. */
-.quiet {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9rem;
-}
-
-.quiet th,
-.quiet td {
-  padding: 0.22rem 0;
-  text-align: left;
-  vertical-align: baseline;
-  font-weight: 400;
-  border-top: var(--hair-soft);
-}
-
-.quiet tr:first-child th,
-.quiet tr:first-child td {
-  border-top: 0;
-}
-
-.quiet th {
-  width: 38%;
-  padding-right: 0.75rem;
-  color: var(--marble-700);
-  font-weight: 500;
-}
-
-.quiet td {
-  color: var(--marble-600);
-}
-
-.quiet td.unavailable {
-  color: var(--loss);
-}
-
-/* ── Empty and waiting states ── */
-
-.empty {
-  border: var(--hair);
-  border-radius: var(--radius);
-  padding: 0.6rem 0.75rem;
-  font-size: 0.95rem;
-  color: var(--marble-600);
-}
-
-.waiting {
-  margin-top: 0.5rem;
-  max-width: 34rem;
-}
-
-.waiting h2 {
-  font-family: var(--font-display);
-  font-weight: 500;
-  font-size: 1.9rem;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-  color: var(--marble-800);
-}
-
-.waiting p {
-  margin-top: 0.6rem;
-  font-size: 1.05rem;
-  color: var(--marble-700);
-}
-
-.waiting p.hint {
-  font-size: 0.9rem;
-  color: var(--marble-600);
-}
-
-/* ── Agent content ── */
-
-.card .prose p + p,
-.card .prose p + ul,
-.card .prose ul + p {
-  margin-top: 0.35rem;
-}
-
-.card .prose {
-  font-size: 0.98rem;
-  color: var(--marble-700);
-}
-
-.card .prose strong {
+.prose strong,
+.prose em {
+  font-style: normal;
   font-weight: 600;
   color: var(--marble-900);
 }
 
-.card .prose ul li,
-.card ul.items li {
+.prose ul li,
+ul.items li {
   position: relative;
   padding-left: 0.95rem;
 }
 
-.card .prose ul li::before,
-.card ul.items li::before {
+.prose ul li::before,
+ul.items li::before {
   content: "";
   position: absolute;
   left: 0.1rem;
-  top: 0.62em;
+  top: 0.68em;
   width: 0.3rem;
   height: 1px;
   background: var(--marble-500);
 }
 
-.card ul.items {
-  font-size: 0.98rem;
+ul.items {
   color: var(--marble-800);
-}
-
-.card .prose + ul.items {
-  margin-top: 0.35rem;
-}
-
-.tag {
-  font-size: 0.85rem;
-  color: var(--marble-600);
-  white-space: nowrap;
-}
-
-.tag .num {
-  color: var(--gold);
 }
 
 /* ── Map ── */
@@ -524,134 +733,215 @@ main {
   height: 100%;
 }
 
-.map-frame .empty {
+.map-frame .placeholder {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 1rem;
   text-align: center;
 }
 
+/* Legend pills (web/src/components/map-legend.tsx) */
 .legend {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.2rem 1rem;
-  font-size: 0.8rem;
-  color: var(--marble-600);
-  min-height: 1.2rem;
+  gap: 0.35rem 0.4rem;
+  min-height: 1.6rem;
 }
 
-.legend span {
+.legend .pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.375rem;
+  padding: 0.15rem 0.6rem 0.15rem 0.3rem;
+  border: 1px solid var(--marble-300);
+  border-radius: 999px;
+  background: var(--marble-50);
+  font-weight: 500;
   white-space: nowrap;
 }
 
-.legend i {
-  width: 0.7rem;
-  height: 0.7rem;
+.legend .pill.me {
+  border-color: color-mix(in srgb, var(--gold-dark) 50%, transparent);
+  color: var(--marble-800);
+}
+
+.legend .symbol,
+.legend .swatch {
+  width: 1rem;
+  height: 1rem;
   border: 2px solid;
-  border-radius: 1px;
-}
-
-.legend i.ring {
   border-radius: 50%;
-  background: transparent !important;
 }
 
-.legend .fog-note {
-  margin-left: auto;
+.legend .key {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0 0.3rem;
+  white-space: nowrap;
 }
 
-/* ── Standing orders strip ── */
+.legend .diamond {
+  width: 0.5rem;
+  height: 0.5rem;
+  margin: 0 0.15rem;
+  transform: rotate(45deg);
+  border: 1.5px solid;
+}
+
+#map-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+/* ── Standing orders: compact key/value cells (the site's yield pills) ── */
 
 .orders {
   display: flex;
-  align-items: baseline;
-  gap: 1.25rem;
-  padding: 0.5rem 1.25rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1.5rem;
   border-top: 1px solid var(--marble-300);
-  font-size: 0.9rem;
-  color: var(--marble-600);
 }
 
 .orders h2 {
+  max-width: 9.5rem;
+  margin-right: 0.5rem;
   font-family: var(--font-sans);
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--marble-800);
-  white-space: nowrap;
+  font-size: var(--t-meta);
+  font-weight: 400;
+  line-height: 1.3;
+  color: var(--marble-600);
 }
 
 .orders dl {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.1rem 1.25rem;
+  gap: 0.4rem;
 }
 
-.orders dl div {
-  display: flex;
-  gap: 0.4rem;
-  white-space: nowrap;
+/* Value over label, glyph alongside: dt comes first in the markup. */
+.orders dl > div {
+  display: grid;
+  grid-template-columns: auto auto;
+  column-gap: 0.5rem;
+  align-items: center;
+  padding: 0.25rem 0.6rem;
+  border-radius: var(--radius);
+  background: var(--marble-100);
+}
+
+.orders dl .icon {
+  grid-row: 1 / span 2;
+}
+
+.orders dd {
+  grid-row: 1;
+  grid-column: 2;
 }
 
 .orders dt {
-  color: var(--marble-700);
+  grid-row: 2;
+  grid-column: 2;
 }
 
-.orders dd.on {
+.orders dd {
+  font-size: var(--t-meta);
+  font-weight: 500;
+  line-height: 1.3;
   color: var(--marble-800);
+  white-space: nowrap;
 }
 
-.orders .inactive {
+.orders dd.off {
+  color: var(--marble-600);
+}
+
+.orders dt {
+  white-space: nowrap;
+}
+
+.orders .notice {
   margin-left: auto;
-  color: var(--gold);
-  white-space: nowrap;
+  max-width: 21rem;
 }
 
-.orders .read {
-  white-space: nowrap;
-}
+/* ── Narrow screens: one column, the page scrolls ── */
 
 @media (max-width: 900px) {
   body {
     height: auto;
+    min-height: 100vh;
     overflow: auto;
   }
 
   main {
     grid-template-columns: minmax(0, 1fr);
+    padding: 0.75rem 1rem;
+  }
+
+  .nav,
+  .orders {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+
+  .nav {
+    gap: 1rem;
+  }
+
+  .conn .meta {
+    display: none;
+  }
+
+  .stack,
+  .advice {
+    overflow: visible;
+    max-height: none;
   }
 
   .col-right {
-    grid-template-rows: 60vw auto;
+    grid-template-rows: auto auto;
+  }
+
+  .map-frame {
+    height: 62vw;
   }
 
   .advice {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .top,
+  .quiet li {
+    grid-template-columns: var(--icon) minmax(0, 1fr);
+  }
+
+  .quiet .meta {
+    grid-column: 2;
+    white-space: normal;
+  }
+
+  .section-head {
+    flex-wrap: wrap;
+  }
+
   .orders {
     flex-wrap: wrap;
   }
-}
 
-@media (prefers-reduced-motion: no-preference) {
-  .dot.live.pulse {
-    animation: pulse 2.4s ease-in-out infinite;
+  .orders h2 {
+    max-width: none;
+    flex-basis: 100%;
   }
-}
 
-@keyframes pulse {
-  50% {
-    opacity: 0.45;
+  .orders .notice {
+    margin-left: 0;
+    max-width: none;
   }
-}
-
-[hidden] {
-  display: none !important;
 }

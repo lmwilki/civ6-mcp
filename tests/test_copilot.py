@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import shutil
 import socket
+import subprocess
+import zipfile
+from pathlib import Path
 
 import pytest
 import uvicorn
@@ -18,13 +23,14 @@ from civ_mcp.connection import LuaError
 from civ_mcp.copilot import brief as brief_mod
 from civ_mcp.copilot import orders as orders_mod
 from civ_mcp.copilot import queries, tools
-from civ_mcp.copilot.app import close_streams, create_app
+from civ_mcp.copilot.app import STATIC_DIR, close_streams, create_app
 from civ_mcp.copilot.brief import BriefBuilder
 from civ_mcp.copilot.daemon import CopilotDaemon, game_id
 from civ_mcp.copilot.state import CONNECTED, NO_GAME, WAITING, DisplayState
 from civ_mcp.game_state import GameState
 
 BASE = "http://127.0.0.1:43181"
+BRIEF_SOURCE = Path(brief_mod.__file__).read_text(encoding="utf-8")
 
 
 def run(coro):
@@ -316,6 +322,7 @@ class TestBrief:
             "A city needs something to build",
             "Read the new thing",  # unknown type: the game's own wording
         ]
+        assert [i.icon for i in c.items] == ["production", ""]
 
     def test_no_blockers_is_quiet(self):
         conn = FakeConn()
@@ -348,6 +355,7 @@ class TestBrief:
         b, _ = self.gather()
         c = b.card("research")
         assert [i.text for i in c.items] == ["No technology chosen"]
+        assert c.items[0].icon == "science"
         assert c.summary == "Cold War, 4 turns"
 
     def test_threats_are_hostile_units_near_a_city(self):
@@ -362,6 +370,7 @@ class TestBrief:
         (item,) = b.card("threats").items
         assert item.text == "Barbarian Man At Arms 2 tiles from Amsterdam"
         assert (item.detail, item.x, item.y) == ("60/100 HP", 63, 34)
+        assert item.icon == "military"
 
     def test_trade_and_empire_warnings_split(self):
         b, _ = self.gather()
@@ -372,6 +381,8 @@ class TestBrief:
         assert any(t.startswith("Loyalty crisis: Ratumacos") for t in empire)
         assert any(t.startswith("Deficit: Gold -10/t") for t in empire)
         assert not any("TRADE" in t.upper() for t in empire)
+        assert {i.icon for i in b.card("empire").items} == {"loyalty", "trade"}
+        assert trade.items[0].icon == "trade"
 
     def test_victory_watch(self):
         b, _ = self.gather()
@@ -709,15 +720,94 @@ def api(tmp_path):
 
 
 class TestHttpApi:
-    def test_page_and_static_files_need_no_network(self, api):
+    def test_page_needs_no_network_and_builds_no_html(self, api):
         page = api.get("/")
         assert page.status_code == 200 and "Co-pilot" in page.text
-        for path in ("copilot.css", "copilot.js", "civ-colors.json"):
-            assert api.get(f"/static/{path}").status_code == 200
-        shipped = page.text + api.get("/static/copilot.css").text
-        shipped += api.get("/static/copilot.js").text
+        shipped = page.text
+        for name in ("copilot.css", "copilot.js", "icons.js"):
+            shipped += api.get(f"/static/{name}").text
+        # The only absolute URLs are the SVG namespace and the icon credit.
+        for allowed in ("http://www.w3.org/2000/svg", "https://lucide.dev"):
+            shipped = shipped.replace(allowed, "")
         assert "http://" not in shipped and "https://" not in shipped
         assert "innerHTML" not in shipped
+
+    def test_every_referenced_asset_exists_and_is_served(self, api):
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        css = (STATIC_DIR / "copilot.css").read_text(encoding="utf-8")
+        js = (STATIC_DIR / "copilot.js").read_text(encoding="utf-8")
+        refs = set(re.findall(r'(?:href|src)="(/static/[^"]+)"', html))
+        refs |= {f"/static/{u}" for u in re.findall(r'url\("([^")]+)"\)', css)}
+        refs |= set(re.findall(r'"(/static/[\w./-]+\.\w+)"', js))
+        registry = json.loads((STATIC_DIR / "civs.json").read_text(encoding="utf-8"))
+        symbols = {c["symbol"] for c in registry["civs"].values() if c["symbol"]}
+        portraits = {
+            leader["portrait"]
+            for leader in registry["leaders"].values()
+            if leader["portrait"]
+        }
+        refs |= {f"/static/images/civs/{name}" for name in symbols}
+        refs |= {f"/static/images/leaders/{name}" for name in portraits}
+        assert len(refs) > 120 and "/static/fonts/lora-500-latin.woff2" in refs
+        for ref in sorted(refs):
+            assert (STATIC_DIR / ref.removeprefix("/static/")).is_file(), ref
+            assert api.get(ref).status_code == 200, ref
+        # Nothing is shipped that the page does not use (notices aside).
+        on_disk = {
+            "/static/" + f.relative_to(STATIC_DIR).as_posix()
+            for f in STATIC_DIR.rglob("*")
+            if f.is_file()
+        }
+        extra = on_disk - refs - {"/static/index.html", "/static/NOTICE.md"}
+        assert all(e.startswith("/static/fonts/OFL-") for e in extra), extra
+        assert len(extra) == 4  # one licence text per typeface
+
+    def test_every_icon_the_page_draws_is_in_the_sprite(self, api):
+        js = (STATIC_DIR / "copilot.js").read_text(encoding="utf-8")
+        sprite = (STATIC_DIR / "icons.js").read_text(encoding="utf-8")
+        icons = json.loads(sprite[sprite.index("const ICONS = ") + 14 :].rstrip(";\n"))
+        used = set(re.findall(r'icon\(\s*"([a-z0-9-]+)"', js))
+        used |= set(re.findall(r'\["([a-z0-9-]+)", (?:"\w+"|null)\]', js))
+        assert len(used) >= 20 and used <= set(icons), used - set(icons)
+        assert set(icons) <= used, set(icons) - used  # no unused icons shipped
+        assert "ISC License" in sprite
+        # Every domain the brief can name has a glyph on the page.
+        named = set(re.findall(r'icon="(\w+)"', BRIEF_SOURCE))
+        named |= {v for _, v in brief_mod._BLOCKER_ICONS}
+        named |= set(brief_mod._WARNING_ICONS.values())
+        row_glyphs = js[js.index("const ROW_GLYPH") : js.index("const TASK_GLYPH")]
+        assert named and all(f"{name}:" in row_glyphs for name in named), named
+
+    def test_leader_and_civ_lookup_matches_the_site(self):
+        registry = json.loads((STATIC_DIR / "civs.json").read_text(encoding="utf-8"))
+        assert registry["civs"]["netherlands"]["symbol"] == "netherlands.webp"
+        assert registry["civs"]["netherlands"]["colors"] == ["#FF8112", "#004FCE"]
+        assert registry["civs"]["maori"]["name"] == "Maori"  # the game says Māori
+        assert registry["leaders"]["wilhelmina"]["portrait"] == "wilhelmina.webp"
+        # A leader of two civilizations is found under either.
+        assert "eleanor of aquitaine|france" in registry["leaders"]
+        assert "eleanor of aquitaine|england" in registry["leaders"]
+
+    def test_the_wheel_ships_the_page(self, tmp_path):
+        uv = shutil.which("uv")
+        if uv is None:
+            pytest.skip("uv is not on PATH")
+        repo = STATIC_DIR.parents[3]
+        built = subprocess.run(
+            [uv, "build", "--wheel", "--out-dir", str(tmp_path), str(repo)],
+            capture_output=True,
+            text=True,
+        )
+        if built.returncode != 0:
+            pytest.skip(f"could not build a wheel here: {built.stderr[-300:]}")
+        (wheel,) = tmp_path.glob("*.whl")
+        with zipfile.ZipFile(wheel) as z:
+            packed = set(z.namelist())
+        for f in STATIC_DIR.rglob("*"):
+            if f.is_file():
+                name = "civ_mcp/copilot/static/" + f.relative_to(STATIC_DIR).as_posix()
+                assert name in packed, name
+        assert wheel.stat().st_size < 3_000_000  # the page adds about 1.6 MB
 
     def test_health(self, api):
         assert api.get("/api/health").json()["service"] == "civ-mcp-copilot"

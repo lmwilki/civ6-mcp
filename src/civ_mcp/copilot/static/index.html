@@ -5,48 +5,40 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="darkreader-lock" content="true">
 <title>Co-pilot · civ6-mcp</title>
+<link rel="preload" href="/static/fonts/albert-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/lora-500-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/copilot.css">
 </head>
 <body>
 
-<header class="top">
-  <div class="wordmark">civ6-mcp<span>Co-pilot</span></div>
-  <div class="turn" id="turn" hidden></div>
-  <div class="who" id="who"></div>
-  <div class="conn" id="conn" role="status"><span class="dot"></span>Connecting to the co-pilot…</div>
+<header class="nav">
+  <span class="wordmark">civ6-mcp</span>
+  <span class="here" aria-current="page">Co-pilot</span>
+  <div class="conn" id="conn" role="status"><span class="dot"></span>Connecting</div>
 </header>
 
 <main>
-  <div class="col" id="brief-col" aria-live="polite">
-    <h2 class="section-head"><span>This turn</span><small id="brief-meta"></small></h2>
+  <div class="col" aria-live="polite">
+    <div class="game-head" id="game-head" hidden></div>
     <div class="stack" id="brief"></div>
   </div>
 
   <div class="col-right">
     <section class="map" aria-label="Map of what you have explored">
-      <h2 class="section-head"><span>Explored map</span><small id="map-meta"></small></h2>
+      <div class="section-head"><h2>Explored map</h2><span class="meta" id="map-meta"></span></div>
       <div class="map-frame" id="map-frame">
         <canvas id="map"></canvas>
-        <p class="empty" id="map-empty">The map appears once a game is loaded.</p>
+        <p class="placeholder meta" id="map-empty"></p>
       </div>
-      <div class="legend" id="legend"></div>
+      <div class="legend meta" id="legend"></div>
     </section>
-
-    <div class="advice">
-      <section aria-live="polite">
-        <h2 class="section-head"><span>Pinned advice</span><small id="recs-meta"></small></h2>
-        <div class="stack" id="recs"></div>
-      </section>
-      <section aria-live="polite">
-        <h2 class="section-head"><span>From your co-pilot</span></h2>
-        <div class="stack" id="panels"></div>
-      </section>
-    </div>
+    <div class="advice" id="advice" aria-live="polite"></div>
   </div>
 </main>
 
 <footer class="orders" id="orders"></footer>
 
+<script src="/static/icons.js"></script>
 <script src="/static/copilot.js"></script>
 </body>
 </html>
