@@ -67,6 +67,21 @@ class TelemetrySink(Protocol):
 # ── Local sink (always on) ───────────────────────────────────────────────
 
 
+def _append_jsonl(path: Path, line: str) -> None:
+    """Append one JSON line, starting on a fresh line.
+
+    An earlier append that failed part-way (disk full, process killed) can
+    leave the file ending without a newline. Writing straight after it would
+    glue the new record onto the torn one and make both unreadable.
+    """
+    with open(path, "ab+") as f:
+        if f.seek(0, 2) > 0:
+            f.seek(-1, 2)
+            if f.read(1) != b"\n":
+                f.write(b"\n")
+        f.write(line.encode("utf-8") + b"\n")
+
+
 class LocalSink:
     """Writes JSONL files to ~/.civ6-mcp/, preserving existing file layout.
 
@@ -164,8 +179,7 @@ class LocalSink:
             log.warning("LocalSink: unknown event type %s", event_type)
             return
 
-        with open(path, "a") as f:
-            f.write(json.dumps(data, separators=(",", ":")) + "\n")
+        _append_jsonl(path, json.dumps(data, separators=(",", ":")))
 
     def _path(self, file_type: str) -> Path:
         """Build the file path for a given type."""

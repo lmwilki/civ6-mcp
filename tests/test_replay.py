@@ -39,7 +39,8 @@ Game = {
 local function gtable(rows, col)
     local t = {}
     for i, name in ipairs(rows) do
-        local row = { Index = i - 1, IsWonder = (name == "BUILDING_PYRAMIDS") }
+        local row = { Index = i - 1, IsWonder = (name == "BUILDING_PYRAMIDS"),
+            MakeTradeRoute = (name == "UNIT_TRADER") }
         row[col] = name
         t[i - 1] = row
         t[name] = row
@@ -315,6 +316,7 @@ class TestSnapshotLua:
             table.remove(WORLD[0].units, 2)                           -- settler founds a city
             table.insert(WORLD[0].cities, { id = 131072, x = 2, y = 0, pop = 1, name = "LOC_X", orig = 0,
                 routes = { { TraderUnitID = 7, DestinationCityPlayer = 1, DestinationCityID = 65536 } } })
+            table.insert(WORLD[0].units, { id = 7, type = 2, x = 2, y = 0 })   -- the trader on that route
             PLOTS[4].feature = -1                                     -- forest chopped
             PLOTS[4].pillaged = true
             PLOTS[5].owner = -1; PLOTS[5].district = -1; VISIBLE[5] = nil; REVEALED[5] = nil
@@ -324,7 +326,10 @@ class TestSnapshotLua:
         )
         snap = world.snapshot()
         assert snap.turn == 11 and not snap.is_key
-        assert snap.set["units"] == {"0:65536": [1, 1, 0, 70, 100, 0, 1, -1, -1]}
+        assert snap.set["units"] == {
+            "0:65536": [1, 1, 0, 70, 100, 0, 1, -1, -1],
+            "0:7": [2, 2, 0, 100, 100, 0, 1, -1, -1],
+        }
         assert sorted(snap.delete["units"]) == ["0:131073", "1:65536"]
         assert list(snap.set["cities"]) == ["0:131072"]
         assert snap.set["routes"] == {"0:7": [131072, 1, 65536]}
@@ -377,6 +382,26 @@ class TestSnapshotLua:
     def test_request_id_cannot_break_out_of_the_lua_string(self):
         code = lq.build_replay_snapshot(request_id='a"] os.exit() --')
         assert 'local REQ = "aosexit"' in code
+
+    def test_a_route_ends_when_its_trader_is_gone(self, world):
+        # The game keeps the route record after the trader dies or is captured.
+        world.do(
+            """
+            WORLD[0].cities[1].routes = { { TraderUnitID = 7, DestinationCityPlayer = 1, DestinationCityID = 65536 } }
+            table.insert(WORLD[0].units, { id = 7, type = 2, x = 0, y = 0 })
+            """
+        )
+        assert list(world.snapshot().set["routes"]) == ["0:7"]
+        world.do("table.remove(WORLD[0].units)   -- trader killed; route record stays")
+        snap = world.snapshot()
+        assert snap.delete["routes"] == ["0:7"]
+        assert "routes" not in snap.set
+
+    def test_a_route_without_a_live_trader_is_never_recorded(self, world):
+        world.do(
+            "WORLD[0].cities[1].routes = { { TraderUnitID = 99, DestinationCityPlayer = 1, DestinationCityID = 65536 } }"
+        )
+        assert "routes" not in world.snapshot().set
 
 
 class TestSnapshotParser:
@@ -1144,3 +1169,28 @@ class TestReader:
                 "args": [0, 7, 3, 4],
             }
         ]
+
+
+class TestAppendStartsOnAFreshLine:
+    def test_a_record_after_a_torn_write_is_still_readable(self, tmp_path):
+        from civ_mcp.telemetry import _append_jsonl
+
+        path = tmp_path / "replay.jsonl"
+        _append_jsonl(path, '{"turn":1,"key":true}')
+        with open(path, "ab") as f:
+            f.write(b'{"turn":2,"ke')  # a write that failed part-way
+        _append_jsonl(path, '{"turn":3,"key":true}')
+        lines = path.read_text().splitlines()
+        assert lines == [
+            '{"turn":1,"key":true}',
+            '{"turn":2,"ke',
+            '{"turn":3,"key":true}',
+        ]
+
+    def test_a_clean_file_gets_no_blank_lines(self, tmp_path):
+        from civ_mcp.telemetry import _append_jsonl
+
+        path = tmp_path / "log.jsonl"
+        for i in range(3):
+            _append_jsonl(path, str(i))
+        assert path.read_bytes() == b"0\n1\n2\n"

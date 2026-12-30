@@ -2386,6 +2386,10 @@ async def end_turn(
 
     if "GAME OVER" in result:
         heartbeat.write("finished", turn=_diary_turn or 0)
+        if not turn_advanced:
+            # The final state, and the events that ended the game, belong in
+            # the replay too. (An advancing turn was captured above.)
+            await _get_replay_capture(ctx).capture(gs.conn)
         try:
             gameover = gs._last_game_over
             if gameover is None:

@@ -198,6 +198,15 @@ local cities = {}
 local routes = {}
 local ccIdx = try(function() return GameInfo.Districts["DISTRICT_CITY_CENTER"].Index end, -1)
 for _, i in ipairs(alive) do
+    local traders = {}
+    pcall(function()
+        for _, u in Players[i]:GetUnits():Members() do
+            local info = GameInfo.Units[u:GetType()]
+            if info and info.MakeTradeRoute and u:GetX() >= 0 then
+                traders[u:GetID()] = true
+            end
+        end
+    end)
     for _, c in Players[i]:GetCities():Members() do
         local garHP, garMax, wallHP, wallMax = 0, 0, 0, 0
         pcall(function()
@@ -228,9 +237,13 @@ for _, i in ipairs(alive) do
             local out = c:GetTrade():GetOutgoingRoutes()
             if not out then return end
             for _, r in ipairs(out) do
-                routes[i .. ":" .. r.TraderUnitID] = table.concat({
-                    c:GetID(), r.DestinationCityPlayer, r.DestinationCityID,
-                }, ",")
+                -- The game keeps a route record after its trader is killed
+                -- or captured; only a live trader has a route.
+                if traders[r.TraderUnitID] then
+                    routes[i .. ":" .. r.TraderUnitID] = table.concat({
+                        c:GetID(), r.DestinationCityPlayer, r.DestinationCityID,
+                    }, ",")
+                end
             end
         end)
     end
