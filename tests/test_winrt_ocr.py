@@ -61,16 +61,27 @@ def test_raw_pixels_read_the_same_as_png(launcher, monkeypatch, size):
         raw_calls.append(image.size)
         return real_raw(image)
 
+    png_calls = []
+    real_png = launcher._winrt_bitmap_png
+
+    def png_spy(image):
+        png_calls.append(image.size)
+        return real_png(image)
+
     monkeypatch.setattr(launcher, "_winrt_bitmap_raw", spy)
+    monkeypatch.setattr(launcher, "_winrt_bitmap_png", png_spy)
     # An origin and an extent unlike the image's, to cover the mapping too
     raw = launcher._ocr_winrt(img, 100, 50, size[0] // 2, size[1] // 2)
     assert raw_calls == [size]
+    # The raw pass must not have fallen back, or both results would be PNG's.
+    assert png_calls == []
 
     def no_raw(_image):
         raise OSError("raw path unavailable")
 
     monkeypatch.setattr(launcher, "_winrt_bitmap_raw", no_raw)
     png = launcher._ocr_winrt(img, 100, 50, size[0] // 2, size[1] // 2)
+    assert png_calls == [size]
 
     assert [r[0] for r in raw] == [label for label, _ in LABELS]
     assert [r[0] for r in png] == [r[0] for r in raw]
