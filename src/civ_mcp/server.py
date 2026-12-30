@@ -34,6 +34,7 @@ from civ_mcp.diary import (
 from civ_mcp.game_state import GameState
 from civ_mcp.logger import GameLogger
 from civ_mcp.map_capture import MapCapture
+from civ_mcp.mod_bridge import create_connection
 from civ_mcp.spatial import SpatialTracker
 from civ_mcp.spectator import CameraController, PopupWatcher
 from civ_mcp.telemetry import (
@@ -366,7 +367,7 @@ def _web_server(gs: GameState) -> uvicorn.Server | None:
 
 @asynccontextmanager
 async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
-    conn = GameConnection()
+    conn = create_connection()  # FireTuner unless CIV_MCP_TRANSPORT=modbridge
 
     # Telemetry emitter — routes events to local JSONL + optional cloud sink
     emitter = TelemetryEmitter()
