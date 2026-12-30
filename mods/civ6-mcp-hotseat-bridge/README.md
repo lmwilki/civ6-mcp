@@ -10,9 +10,11 @@ writes a command into a file in the mod's folder, the mod picks it up, runs
 it in the game's UI Lua state, and prints the reply to `Lua.log`, which the
 server reads.
 
-**Status: prototype. It has not been run in the game yet.** The Python side
-and the mod's own logic are tested offline (see "What is tested"); everything
-that depends on how the game behaves is on the checklist at the end.
+**Status: prototype.** The transport and the basic tools were run in a real
+hotseat game on 30 December 2026 (see "Verified in a live game"). The
+hand-off handling, the Start Turn command and the GameCore fixes added after
+that run have only been tested offline; they are on the "still to verify"
+list at the end.
 
 ## Hotseat only
 
@@ -23,6 +25,8 @@ InGame UI loads, the mod asks the game:
 - `GameConfiguration.IsNetworkMultiplayer()` must return `false`;
 - `IsInternetMultiplayer()`, `IsLanMultiplayer()` and `IsPlayByCloud()` must
   not return `true` (a build that lacks one of these three is fine).
+
+`IsAnyMultiplayer()` is not used: it is `true` in hotseat too.
 
 If a required check is missing, raises, or returns anything unexpected, that
 counts as "not hotseat". When the bridge is off it registers no update
@@ -35,12 +39,74 @@ C6HotseatBridge: C6HB|0|S|off|1|raw-lua|0|not a hotseat session
 ```
 
 The `.modinfo` cannot express this rule. Its only multiplayer flag,
-`SupportsMultiplayer`, is believed to cover hotseat as well as network play,
-so it is left at 1 for the mod to load in hotseat at all. The run-time check
-is what keeps the bridge out of network games.
+`SupportsMultiplayer`, covers hotseat as well as network play, so it is 1
+for the mod to load in hotseat at all. The run-time check is what keeps the
+bridge out of network games.
 
 The mod is UI only: no gameplay scripts, no database changes,
-`AffectsSavedGames` is 0. It does not read or bypass hotseat passwords.
+`AffectsSavedGames` is 0.
+
+## Always pin the server to its seat
+
+Hotseat has one "local player", and it changes at every hand-off. On a
+seat's Start Turn screen, before anyone has clicked anything,
+`Game.GetLocalPlayer()` is **already that seat**, and every query answers
+with that seat's cities, units and map. An unpinned server therefore shows
+an agent the human's position the moment the human's hand-off screen comes
+up.
+
+Set `CIV_MCP_BRIDGE_SEAT` to the agent's player id. The server then sends
+that id with every command and the mod refuses to run one while any other
+player is local. The tools answer `Waiting: it is seat N's turn at the
+keyboard...` instead of data. Only two commands are ever sent unpinned, and
+neither returns game state: the connection handshake and the `status`
+command (who is local, the turn number, whether a hand-off screen is up).
+
+The pin is read by `create_connection()` and by `ModBridgeConnection()`
+constructed without a `seat` argument. `ModBridgeConnection(seat=None)` is
+explicitly unpinned.
+
+Hotseat passwords: the bridge reports whether the local seat has one
+(yes/no, never the password) and will not press Start Turn for a seat that
+does. It does not read, enter or bypass passwords.
+
+## A hotseat turn, from the agent's side
+
+The server registers two extra tools when `CIV_MCP_TRANSPORT=modbridge`:
+
+- `hotseat_status`: who is at the keyboard, the game turn, whether a Start
+  Turn screen is showing, whether that seat has a password. Works whoever's
+  turn it is.
+- `begin_hotseat_turn`: does what the Start Turn button does (the steps of
+  `OnOk` in the game's `PlayerChange.lua`: resume effects, take back the
+  seat's pause, `LuaEvents.PlayerChange_Close`, dequeue the popup), for the
+  pinned seat only.
+
+`end_turn` behaves differently on the bridge, because in hotseat the game
+turn number only goes up after every human seat has played:
+
+| Situation | What `end_turn` returns |
+| --- | --- |
+| Turn ended, next human seat is up | `HOTSEAT: turn N ended for seat S. Seat T (LEADER) is now at the keyboard; the game turn is still N until every human seat has played. Your tools are locked until your seat comes round: check with hotseat_status, then call begin_hotseat_turn.` |
+| Turn ended, this was the last human seat, the AI players have moved | `HOTSEAT: turn N ended for seat S. The other players have moved and game turn N+1 has begun with seat T at the keyboard. ...` |
+| Turn ended and the same seat is up again (no other living human) | `HOTSEAT: turn N ended for seat S. Turn N+1 has begun and it is your seat again: the Start Turn screen is up. Call begin_hotseat_turn.` |
+| Another seat is at the keyboard | `Waiting: it is seat T's turn at the keyboard, not seat S's. Nothing was sent to the game. ...` |
+| Own Start Turn screen still up | `Cannot end turn: seat S's Start Turn screen is still up ... Call begin_hotseat_turn first.` (or, with a password, that a person must type it) |
+| The request did not take (turn still active after 8 s) | The usual blocker report, or `End turn requested (turn is still N) but seat S's turn is still active and no blocker was found...`. Never the single-player `HANG:` result, which would trigger kill-and-reload recovery. |
+| Turn ended but no hand-off within 10 minutes | `End turn was accepted for seat S (turn N), but the game has not handed off to another seat after 600s...` |
+| The game ended while the AI players moved | The usual `GAME OVER` text |
+
+While it waits, the server reads `Lua.log` for the mod's turn-began line and
+sends only an occasional `status` command; it does not poll the game in a
+tight loop while AI players are moving.
+
+After a hand-off the server does not read anything more from the game: the
+diary row for the turn was written before the request, and the logger turn,
+map capture and replay capture are left for the seat's next turn
+(`begin_hotseat_turn` records the new turn and takes the replay capture).
+The "what happened since your last turn" event list that single-player
+`end_turn` returns is not produced in hotseat yet; use `get_notifications`
+after `begin_hotseat_turn`.
 
 ## Command surface: which mode this prototype uses
 
@@ -58,7 +124,7 @@ and a switch at the top of the file, `ALLOW_RAW_LUA`.
   error reply. Only kind `call` works: a name looked up in the `COMMANDS`
   table plus a list of plain arguments (strings, numbers, booleans). Nothing
   from the command file is compiled. Each command checks its own arguments.
-  Three commands exist today as a sketch: `ping`, `seat` and `echo`. A
+  The table has `ping`, `status`, `begin_turn` and `echo` today. A
   publishable mod needs one entry per thing the server may do (read units,
   move a unit, set production, end turn and so on), and the server's Lua
   builders moved into the mod to match. `ModBridgeConnection.call(name,
@@ -73,8 +139,8 @@ Request: `UI/c6hb_command.lua`, replaced in one step by the server (write a
 temporary file, then rename over), so the mod never reads half a file.
 
 ```lua
-C6HB_COMMAND = { id = "1a2b-18f3c0a1b2c-7", kind = "lua", code = "print(1)" }
-C6HB_COMMAND = { id = "1a2b-18f3c0a1b2c-8", seat = 2, kind = "call", name = "echo", args = { "hi" } }
+C6HB_COMMAND = { id = "1a2b-18f3c0a1b2c-7", seat = 0, kind = "lua", code = "print(1)" }
+C6HB_COMMAND = { id = "1a2b-18f3c0a1b2c-8", kind = "call", name = "status", args = { } }
 ```
 
 `id` is letters, digits, `_` and `-`, at most 64 characters. The mod re-reads
@@ -99,7 +165,7 @@ the server raises an error if any is missing instead of returning a short
 answer. Compile and run-time errors come back as an `E` chunk and status
 `error`. `<seat>` is `Game.GetLocalPlayer()` and `<turn>` the game turn when
 the command finished. The mod also prints `C6HB|0|T|<seat>|<turn>` each time
-a hotseat turn begins.
+a hotseat turn begins for a seat.
 
 ## Install by hand
 
@@ -107,133 +173,166 @@ a hotseat turn begins.
    folder. On Windows that is
    `Documents\My Games\Sid Meier's Civilization VI\Mods\`, giving
    `...\Mods\civ6-mcp-hotseat-bridge\Civ6McpHotseatBridge.modinfo`.
-2. Start the game (it finds new mods only at launch). Under Additional
-   Content, enable **civ6-mcp Hotseat Bridge**.
+2. Start the game (it finds new mods only at launch). A newly installed mod
+   is disabled: enable **civ6-mcp Hotseat Bridge** under Additional Content.
 3. Start or load a hotseat game (Multiplayer > Hotseat).
 4. Look in `Lua.log` (Windows:
    `%LOCALAPPDATA%\Firaxis Games\Sid Meier's Civilization VI\Logs\Lua.log`)
    for the `C6HB|0|S|on|...` line.
 
+After changing the mod's files, copy them again and reload the game.
 To remove it, disable the mod and delete the folder. It leaves nothing in
 saved games.
 
 ## Point the server at it
 
-Environment variables for the civ6-mcp server:
-
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `CIV_MCP_TRANSPORT` | `tuner` or `modbridge` | `tuner` (FireTuner, as before) |
+| `CIV_MCP_BRIDGE_SEAT` | The player id this server plays. **Set it for any agent.** | not set (acts for whoever is local) |
 | `CIV_MCP_MODS_DIR` | The game's user Mods folder (the one that contains `civ6-mcp-hotseat-bridge`) | Windows: `Documents\My Games\Sid Meier's Civilization VI\Mods` |
 | `CIV_MCP_LUA_LOG` | Full path of `Lua.log` | Windows: `%LOCALAPPDATA%\Firaxis Games\Sid Meier's Civilization VI\Logs\Lua.log` |
-| `CIV_MCP_BRIDGE_SEAT` | Optional player id. Every command is sent with it and the mod refuses to run one while another player is at the keyboard | not set |
 
 The macOS and Linux defaults in `src/civ_mcp/mod_bridge.py` are best guesses
 that nobody has checked; set both paths explicitly there.
 
-## Known limits
+## One Lua state: what that changes
 
-- **UI context only.** There is no GameCore Lua state to send to. The
-  server's `execute_read` calls (which use GameCore over FireTuner) run in
-  the mod's UI context instead. Queries that depend on GameCore behaviour are
-  expected to fail or to answer differently. Ones noticed while reading the
-  code, none rewritten: `build_skip_unit` and `build_skip_remaining_units`
-  (`UnitManager.FinishMoves`), `build_set_research_gamecore` and
-  `build_set_civic_gamecore` (the GameCore fallback setters),
-  `build_gameover_check_gamecore`, and the turn-advance, threat-scan and fog
-  polls in `end_turn.py`. The other `execute_read` users in `game_state.py`
-  (tech/civics, strategic map, settle advisor, promotions, units) may work
-  but have not been tried.
-- **A mod context is not InGame.** Over FireTuner, write commands run in the
-  game's own `InGame` state. Here they run in this mod's context, a child of
-  InGame. Game APIs (`UnitManager`, `CityManager`, `UI`, `Players`) should
-  be the same; control lookups and anything that relies on InGame's own
-  Lua globals may not be.
-- **Popups.** The fork that pioneered this approach reports that some popups
-  (tech or civic completed, wonders, era screens) cannot be closed from a
-  mod context and need an ESC key press sent to the game window. Nothing
-  here sends keys.
-- **Hand-off.** After End Turn the game shows the next player's
-  "Start Turn" screen and the local player is already that next player. The
-  bridge reports the seat with every reply and can be pinned to one seat
-  (`CIV_MCP_BRIDGE_SEAT`), but the server's `end_turn` tool knows nothing
-  about the hand-off screen yet.
-- **World Congress**, and a turn where the AI players move before the next
-  human, are untested.
-- **Game lifecycle tools** (launch, kill, load a save from the main menu)
-  use the tuner port and process control. They do not work through the
-  bridge; the mod only exists inside a loaded game.
+Over FireTuner the server uses two Lua states: GameCore for most reads (and
+a few writes that only work there) and InGame for commands. Through the
+bridge there is only the mod's own UI context.
+
+Queries that depended on GameCore-only functions, found by comparing every
+Lua builder against the functions the game's own UI Lua calls, and what was
+done about each. The fixes are feature tests inside the Lua, so the
+FireTuner path runs exactly what it ran before.
+
+| Query | GameCore-only function | In a UI context |
+| --- | --- | --- |
+| `get_tech_civics` | `Culture:GetTurnsLeftOnCurrentCivic()` (failed live) | Uses `GetTurnsToProgressCivic(civic)` when the first is missing |
+| `skip_unit`, `skip_remaining_units`, and `end_turn`'s auto-skip of units with no moves | `UnitManager.FinishMoves(unit)` | Requests `UNITOPERATION_SKIP_TURN`; `ERR:CANNOT_SKIP` if the game refuses |
+| `promote_unit` | `Experience:SetPromotion`, `ChangeStoredPromotions`, `Unit:SetDamage` | Requests `UnitCommandTypes.PROMOTE` as the promotion popup does and answers `PROMOTE_REQUESTED`; confirm with `get_unit_promotions`. The project's notes say this request can silently fail in InGame, which is why GameCore was used |
+| `set_research` / `set_civic` fallback (`build_set_*_gamecore`), used only when the game ignored the normal request | `Techs:SetResearchingTech`, `Culture:SetProgressingCivic` | No equivalent: `ERR:UNSUPPORTED|The game did not accept ...` |
+| `end_turn`'s clearing of stale promotion blockers | `Experience:GetStoredPromotions`, `ChangeStoredPromotions` | Already inside `pcall`; in a UI context nothing is cleared and the blocker is reported |
+| `get_map_area`, `get_settle_advisor`, `get_global_settle_advisor` | `Plot:IsFreshWater`, `Plot:IsCoastalLand` appear only in gameplay scripts | `get_map_area` worked live, so they exist in UI contexts too; the two advisors are untested |
+| `check_game_over` GameCore fallback | none | Not reached: the InGame check runs first. (The fallback builder is not exported from `civ_mcp.lua`, so it fails on FireTuner as well; left alone) |
+| Position, visibility and "did it take" re-reads after `move_unit`, `found_city`, `set_research`, `set_civic`, `set_city_production` | none | Same Lua, now run in the UI context one command (about 0.2 s) later; `move_unit`, `found_city`, `set_research` and `set_city_production` worked live |
+
+Other consequences:
+
+- **Code for another Lua state is refused.** `execute_in_state` raises
+  instead of running in the bridge's context, where a popup's
+  `ContextPtr:SetHide(true)` would hide the bridge itself and stop it. So
+  `dismiss_popup` cannot close the popups that must be closed from their own
+  state (tech or civic completed, natural wonder, wonder built, era
+  screens, historic moments), nor the tutorial advisor. A person presses ESC.
+  Popups it closes by name from InGame are unaffected.
+- **Paths, not `Controls`.** Every `ContextPtr:LookUpControl` in the
+  builders uses an absolute `/InGame/...` path and none uses `Controls.*`,
+  so they do not depend on running inside InGame itself. `LuaEvents` are
+  shared between UI contexts.
+- **Game lifecycle tools** (launch, kill, load a save from the main menu,
+  hang recovery) use the tuner port and process control. They do not work
+  through the bridge; the mod only exists inside a loaded game.
 - **One server at a time.** A second process writing the command file
   would overwrite the first one's command.
-- **Speed.** One command takes up to 0.2 s to be picked up, plus however
-  long the game takes to flush `Lua.log`.
+- **Speed.** About 0.2 s per command.
 
-## What is tested, and how
+## Tests and the live audit
 
-`uv run --frozen pytest tests/test_mod_bridge.py tests/test_hotseat_bridge_lua.py`
+```
+uv run --frozen pytest tests/test_mod_bridge.py tests/test_hotseat_bridge_lua.py tests/test_hotseat.py tests/test_ui_context_lua.py
+```
 
-- `tests/test_hotseat_bridge_lua.py` runs the mod's real Lua under lupa
-  (Lua 5.1) with the game stubbed: `include`, `print`, `GameConfiguration`,
-  `Game`, `Players`, `ContextPtr`, `Events`. It covers the hotseat-only rule,
-  once-per-id execution, framing, chunking, errors, the seat guard and
-  allow-list mode.
-- `tests/test_mod_bridge.py` drives the Python transport against that same
-  Lua in a thread, and against scripted replies for the cases the mod never
+- `test_hotseat_bridge_lua.py` runs the mod's real Lua under lupa (Lua 5.1)
+  with the game stubbed.
+- `test_mod_bridge.py` drives the Python transport against that same Lua in
+  a thread, and against scripted replies for the cases the mod never
   produces (lost chunks, other ids, no end marker, a log that starts over).
+- `test_hotseat.py` runs the real `end_turn` and the hotseat tools against
+  the stub, whose model of hotseat is a seat order, a hand-off screen flag
+  and a turn counter.
+- `test_ui_context_lua.py` runs the GameCore-or-UI builders in a stub with
+  and without the GameCore-only functions.
 
-The stubs answer the way the game is believed to. Nothing in these tests
-shows that the game does.
+The stubs answer the way the game is believed to. For what the game really
+does there is a script to run against a live hotseat game:
 
-## Must verify in a live hotseat game
+```
+uv run python scripts/hotseat_bridge_audit.py --seat 0
+```
 
-In this order; each step depends on the ones before it.
+It calls every read-only query the server has and prints one line each: OK
+with timing, PART if a Lua error was swallowed on the way, FAIL with the Lua
+error and the line of generated Lua it points at, SKIP if the game has
+nothing to ask about. It changes nothing in the game. With `--actions`, on a
+throwaway game only, it also starts the turn, founds a city, sets research
+and production, moves, fortifies and skips units, ends the turn and presses
+Start Turn for the next seat. Stop the MCP server before running it.
 
-1. **The mod loads.** It appears under Additional Content, can be enabled,
-   and stays enabled in a hotseat game. (`SupportsMultiplayer` 1 is assumed
-   to be what hotseat needs.)
-2. **The context runs.** `Lua.log` gets a `C6HotseatBridge: C6HB|0|S|...`
-   line when a game loads, with that context name as the prefix.
-3. **The hotseat check API.** In a hotseat game the line says `on`. In a
-   single-player game, and in a LAN or internet game, it says `off` with a
-   sensible reason. This confirms the names `GameConfiguration.IsHotseat`
-   and `IsNetworkMultiplayer` and what they return.
-4. **Update ticks.** `ContextPtr:SetHide(false)` plus `SetUpdate` gives the
-   context ticks, with nothing drawn and no input swallowed. Check the game
-   still takes clicks and key presses normally.
-5. **`include` re-reads a changed file** in the current build. Edit
-   `c6hb_command.lua` in the installed folder by hand to
-   `C6HB_COMMAND = { id = "t1", kind = "call", name = "ping" }` and look for
-   `C6HB|t1|O|1|pong` in `Lua.log`. Change the id to `t2`: it must answer
-   again without restarting the game. Also check the game does not spam the
-   log with an include message 5 times a second.
-6. **`Lua.log` flushes promptly.** Time from saving the file to the reply
-   line being readable. If it is buffered for seconds, the transport needs
-   another reply channel.
-7. **`loadstring` exists** in the UI state and the replaced `print` is
-   picked up by the command's code: send
-   `{ id = "t3", kind = "lua", code = "print(Game.GetLocalPlayer())" }`.
-8. **The server connects.** With `CIV_MCP_TRANSPORT=modbridge`, a read tool
-   such as `get_game_overview` returns. Then go through the read tools and
-   note which fail (see "UI context only").
-9. **Long replies.** A tool with a large reply (`get_map_area` with a big
-   radius) comes back complete, with no truncation error.
-10. **Actions from the UI context.** Move a unit, fortify, found a city, set
-    city production, set research, send a diplomatic action, each for the
-    player at the keyboard. Confirm each takes effect in the game.
-11. **End turn and the hand-off.** End the turn through the server. Note what
-    the game shows, what `Game.GetLocalPlayer()` reports before and after
-    "Start Turn" is pressed, and whether the `C6HB|0|T|...` line appears at
-    the right moment.
-12. **An agent seat cannot read the human seat's view.** While the *human's*
-    hand-off screen or turn is up, call the read tools and check what comes
-    back: with `CIV_MCP_BRIDGE_SEAT` set to the agent's player id every
-    command must be refused; without it, record exactly what the tools
-    reveal (they answer for whoever is the local player). Check the reverse
-    too: on the agent's turn, the tools show only what that player can see.
-13. **Hotseat passwords.** With a password on the human seat, confirm that
-    nothing the server does gets past the password screen.
-14. **Popups** that block the agent's turn, and whether they can be closed
-    without a key press.
-15. **Reload.** Load another save while the server is running: the new Lua
-    state must print a fresh start line, must not re-run the last command,
-    and the server must carry on (or reconnect cleanly).
+## Verified in a live game
+
+30 December 2026, game build 1.0.12.74, Gathering Storm rules, two human
+seats and four AI players:
+
+- The mod loads with `SupportsMultiplayer` 1 once enabled, and the context
+  runs: `Lua.log` shows `InGame: Loading InGame UI - .../UI/C6HotseatBridge`
+  and the `C6HotseatBridge: C6HB|0|S|on|1|raw-lua|0|local hotseat session`
+  line, then `C6HB|0|T|0|1`.
+- In a single-player save the line is `...|S|off|1|raw-lua|0|not a hotseat
+  session` and the server's `connect()` fails with the "switched itself off"
+  error. The tuner port is closed in hotseat, as expected.
+- `include` re-reads the changed command file every time: many consecutive
+  ids ran with no restart. A round trip takes about 190 to 250 ms.
+- `loadstring` and the replaced `print` work. One printed line of 8,947
+  characters came back intact. `error("boom")` came back as a `LuaError`.
+- `GameConfiguration.IsHotseat()` is true; `IsAnyMultiplayer()` is also true.
+- Through `GameState` on the bridge, for both seats: `get_game_overview`,
+  `get_units`, `get_cities`, `found_city`, `set_research`,
+  `list_city_production`, `set_city_production`, `move_unit`,
+  `fortify_unit`, `get_map_area`, `get_notifications`,
+  `get_diplomacy_sessions`.
+- The end-turn request goes through: the game shows the next seat's
+  hand-off screen and the mod prints `C6HB|0|T|1|1`. (The server call then
+  never returned, which the hand-off handling above replaces.)
+- On a seat's hand-off screen `Game.GetLocalPlayer()` is already that seat
+  and unpinned tools return its data. With the pin set to the other seat the
+  mod refuses the command.
+
+## Still to verify in a live game
+
+Added since that run, tested offline only:
+
+1. `hotseat_status` reads the hand-off screen correctly:
+   `ContextPtr:LookUpControl("/InGame/PlayerChange")` and
+   `.../PopupAlphaIn` from the mod's context, in the three states (no
+   screen, Start Turn, please wait), and the `humans`, `password` and
+   `paused` fields.
+2. `begin_hotseat_turn` closes the Start Turn screen, unpauses, and leaves
+   the game playable: input works, the screen comes back correctly for the
+   next seat, nothing is stuck paused.
+3. `end_turn` returns promptly at the hand-off with the messages above, in
+   all three cases: next human seat, last human seat (AI players then move),
+   and the game-over case. Whether the local seat's turn reads as inactive
+   while AI players move, which the waiting relies on.
+4. `get_tech_civics` now answers, and the civic turn count is right.
+5. `skip_unit` and `skip_remaining_units` through `UNITOPERATION_SKIP_TURN`,
+   including for a unit with no moves left.
+6. `promote_unit` through the UI request actually applies the promotion.
+7. Everything else the audit script reports as FAIL or PART.
+
+Not exercised yet at all:
+
+8. **Hotseat passwords.** With a password on the agent's seat,
+   `begin_hotseat_turn` must refuse and nothing the server does may get past
+   the password screen. With a password on the human's seat, same.
+9. **Popups during the agent's turn** (tech or civic completed, wonders, era
+   screens) and whether the turn can go on without a key press.
+10. **World Congress** in hotseat.
+11. **LAN and internet sessions** report `off`.
+12. **Loading a save mid-session:** the new Lua state prints a fresh start
+    line, does not re-run the last command, and the server carries on or
+    reconnects cleanly.
+13. An agent seat, pinned, cannot learn anything about the human seat from
+    any tool while the human's hand-off screen or turn is up (the pin was
+    seen refusing; a full pass over the tools has not been done).

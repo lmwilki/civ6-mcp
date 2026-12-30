@@ -21,7 +21,9 @@ Request file (``UI/c6hb_command.lua``), replaced atomically::
     C6HB_COMMAND = { id = "<id>", kind = "call", name = "ping", args = { ... } }
 
 An optional ``seat = <n>`` makes the mod refuse the command unless player
-``n`` is the local player.
+``n`` is the local player. A pinned connection sends it with everything but
+the handshake and the ``status`` command; the refusal is raised as
+``SeatNotLocalError``.
 
 Reply lines in ``Lua.log`` (the game prefixes each with ``<Context>: ``)::
 
@@ -40,15 +42,19 @@ Limits of this transport, all of them consequences of having only the
 game's UI Lua state:
 
 * There is no GameCore state. ``execute_read`` runs in the UI context like
-  ``execute_write``; a query that needs a GameCore-only API fails with a
-  ``LuaError`` (or returns less) instead of working.
+  ``execute_write``. The builders that needed a GameCore-only function
+  feature-test it and take a UI path instead (see the table in the mod's
+  README); one that has no UI equivalent prints ``ERR:UNSUPPORTED|...``.
+* No other Lua state can be addressed: ``execute_in_state`` always raises,
+  so popups that must be closed from their own state stay open.
 * The game lifecycle tools (launch, kill, load a save from the menu) are
   built on the tuner port and process control and do not apply.
 * One server per game: nothing stops a second process from overwriting
   the command file.
 
-Nothing here has been run against a live game yet; see the mod's README
-for what must be checked there.
+The hotseat turn flow built on this transport is in ``civ_mcp.hotseat``.
+The mod's README records what has been seen working in a live game and
+what is still to be checked there.
 """
 
 from __future__ import annotations
@@ -85,6 +91,9 @@ LUA_LOG_ENV = "CIV_MCP_LUA_LOG"
 BRIDGE_SEAT_ENV = "CIV_MCP_BRIDGE_SEAT"
 
 _GAME_NAME = "Sid Meier's Civilization VI"
+_SEAT_REFUSAL = (
+    "seat: command is for seat "  # the mod's refusal, see handle() in the mod
+)
 
 _FRAME_RE = re.compile(
     r"^(?:[^|]*?: )?C6HB\|(?P<id>[A-Za-z0-9_-]+)\|(?P<kind>[STBPOEX])\|(?P<rest>.*)$"
@@ -97,6 +106,28 @@ class BridgeReplyError(LuaError):
     A ``LuaError`` rather than a ``ConnectionError`` on purpose: the command
     did run in the game, so nothing may treat this as "not sent, try again".
     """
+
+
+class SeatNotLocalError(Exception):
+    """A command for one hotseat seat was refused: another player is local.
+
+    Deliberately neither a ``LuaError`` nor a ``ConnectionError``. Nothing is
+    wrong with the Lua or the connection, nothing was run, and the server
+    reports it as "not your turn yet" instead of as a failure.
+    """
+
+    def __init__(self, required_seat: int, local_seat: int | None):
+        self.required_seat = required_seat
+        self.local_seat = local_seat
+        who = "another player" if local_seat is None else f"seat {local_seat}"
+        super().__init__(
+            f"Waiting: it is {who}'s turn at the keyboard, not seat "
+            f"{required_seat}'s. Nothing was sent to the game. Call hotseat_status "
+            "to see when your seat comes round."
+        )
+
+
+_ENV_SEAT = object()  # "read CIV_MCP_BRIDGE_SEAT", as opposed to None = unpinned
 
 
 # ---------------------------------------------------------------------------
@@ -334,10 +365,21 @@ class ModBridgeConnection:
     """Runs Lua in a hotseat game through the hotseat bridge mod.
 
     Drop-in for ``GameConnection`` where the server holds one. There is one
-    Lua state, the mod's UI context; ``execute_read``, ``execute_write`` and
-    ``execute_in_state`` all run there, and ``gamecore_index`` and
-    ``ingame_index`` are both 0 once the bridge has answered.
+    Lua state, the mod's UI context; ``execute_read`` and ``execute_write``
+    both run there, and ``gamecore_index`` and ``ingame_index`` are both 0
+    once the bridge has answered. ``execute_in_state`` always fails: code
+    written for another context's Lua state (a popup's ``Close``,
+    ``ContextPtr:SetHide``) must not run in the bridge's own context.
+
+    ``seat`` pins the connection to one player id: the mod then refuses
+    every command while another player is local, and the refusal surfaces
+    as ``SeatNotLocalError``. Left out, it is read from
+    ``CIV_MCP_BRIDGE_SEAT``; pass ``None`` for an unpinned connection that
+    acts for whoever is at the keyboard. A hotseat hand-off screen already
+    exposes the next seat's data, so an agent should always run pinned.
     """
+
+    has_gamecore = False  # read by code that must not rely on GameCore
 
     poll_interval = 0.05  # seconds between looks at Lua.log while waiting
     min_timeout = 2.0  # the mod polls every 0.2 s and the log is not instant
@@ -349,8 +391,10 @@ class ModBridgeConnection:
         self,
         mods_dir: Path | str | None = None,
         lua_log: Path | str | None = None,
-        seat: int | None = None,
+        seat: int | None | object = _ENV_SEAT,
     ):
+        if seat is _ENV_SEAT:
+            seat = bridge_seat()
         mods = Path(mods_dir) if mods_dir is not None else default_mods_dir()
         self.mod_dir = mods / MOD_DIR_NAME
         self.command_path = self.mod_dir / "UI" / COMMAND_FILE_NAME
@@ -371,6 +415,7 @@ class ModBridgeConnection:
         self._lock = asyncio.Lock()
         self._connected = False
         self._ids = itertools.count(1)
+        self.turn_lines = 0  # hand-off ("T") lines seen in Lua.log so far
 
     # -- GameConnection surface ------------------------------------------
 
@@ -404,8 +449,12 @@ class ModBridgeConnection:
             )
         async with self._lock:
             try:
+                # Not pinned: the handshake only proves the bridge is alive,
+                # which it is whoever's turn it happens to be.
                 lines = await self._round_trip(
-                    code='print("C6HB_PONG")', timeout=self.connect_timeout
+                    code='print("C6HB_PONG")',
+                    timeout=self.connect_timeout,
+                    pinned=False,
                 )
             except LuaError as e:
                 raise ConnectionError(
@@ -416,7 +465,7 @@ class ModBridgeConnection:
         self._connected = True
         mode = self.status.mode if self.status else "unknown mode"
         self.app_identity = f"civ6-mcp hotseat bridge (protocol {PROTOCOL}, {mode})"
-        self.lua_states = {0: "C6HotseatBridge (UI context, hotseat bridge)"}
+        self.lua_states = {}  # no other state can be addressed
         self.gamecore_index = 0
         self.ingame_index = 0
         log.info("Hotseat bridge connected, local seat %s", self.local_seat)
@@ -443,16 +492,50 @@ class ModBridgeConnection:
     async def execute_in_state(
         self, state_index: int, lua_code: str, timeout: float = 5.0
     ) -> list[str]:
-        """Run Lua in the UI context; ``state_index`` is ignored (one state)."""
-        return await self._execute(lua_code, timeout)
+        """Refused: the bridge cannot reach any Lua state but its own."""
+        raise LuaError(
+            "ERR:UNSUPPORTED|The hotseat bridge runs Lua in its own UI context "
+            "only; it cannot run code in another Lua state (state "
+            f"{state_index})."
+        )
 
     # -- Extras ------------------------------------------------------------
 
-    async def call(self, name: str, *args: object, timeout: float = 5.0) -> list[str]:
-        """Run one of the mod's named (allow-list) commands."""
+    async def call(
+        self, name: str, *args: object, timeout: float = 5.0, pinned: bool = True
+    ) -> list[str]:
+        """Run one of the mod's named (allow-list) commands.
+
+        ``pinned=False`` sends it without the seat pin, for the commands
+        that must answer whoever is local (``status``, ``ping``).
+        """
         await self.ensure_connected()
         async with self._lock:
-            return await self._round_trip(name=name, args=args, timeout=timeout)
+            return await self._round_trip(
+                name=name, args=args, timeout=timeout, pinned=pinned
+            )
+
+    async def wait_for_turn_line(self, seen: int, timeout: float) -> bool:
+        """Wait, without sending anything to the game, for a hand-off line.
+
+        ``seen`` is the value of ``turn_lines`` the caller last looked at.
+        True as soon as the mod has printed another "a turn began" line
+        (which also updates ``local_seat`` and ``game_turn``), False on
+        timeout. Reading the log does not touch the game, so this is safe
+        while AI players are moving.
+        """
+        deadline = time.monotonic() + timeout
+        async with self._lock:
+            while True:
+                for line in self._tail.read_lines():
+                    m = _FRAME_RE.match(line)
+                    if m and m.group("id") == "0":
+                        self._note_unsolicited(m.group("kind"), m.group("rest"))
+                if self.turn_lines > seen:
+                    return True
+                if time.monotonic() >= deadline:
+                    return False
+                await asyncio.sleep(self.poll_interval)
 
     # -- Internals ---------------------------------------------------------
 
@@ -526,6 +609,7 @@ class ModBridgeConnection:
             if len(parts) == 2:
                 self.local_seat = _to_int(parts[0])
                 self.game_turn = _to_int(parts[1])
+                self.turn_lines += 1
 
     async def _round_trip(
         self,
@@ -534,6 +618,7 @@ class ModBridgeConnection:
         code: str | None = None,
         name: str | None = None,
         args: tuple[object, ...] = (),
+        pinned: bool = True,
     ) -> list[str]:
         """Send one command and return its printed lines. Hold the lock."""
         request_id = self._next_id()
@@ -542,7 +627,7 @@ class ModBridgeConnection:
             code=code,
             name=name,
             args=args,
-            seat=self.required_seat,
+            seat=self.required_seat if pinned else None,
         )
         timeout = max(timeout, self.min_timeout)
         # Whatever was logged before this command is not its reply.
@@ -634,6 +719,11 @@ class ModBridgeConnection:
         if partial:
             raise BridgeReplyError(
                 "ERR:hotseat bridge reply is truncated: it ends in the middle of a line."
+            )
+        if errors and errors[0].startswith(_SEAT_REFUSAL):
+            raise SeatNotLocalError(
+                self.required_seat if self.required_seat is not None else -1,
+                self.local_seat,
             )
         if status == "error" or errors:
             raise LuaError("ERR:" + (" / ".join(errors) or "the command failed"))

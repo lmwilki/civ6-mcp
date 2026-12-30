@@ -7,6 +7,7 @@ import logging
 from typing import TYPE_CHECKING
 
 import civ_mcp.narrate as nr
+from civ_mcp import hotseat
 from civ_mcp import lua as lq
 from civ_mcp.connection import LuaError
 from civ_mcp.game_lifecycle import cleanup_old_autosaves, save_game
@@ -513,6 +514,12 @@ async def execute_end_turn(gs: GameState) -> str:
             "must play forward from a single starting save. No further "
             "actions will be processed."
         )
+
+    # 0b. Hotseat (bridge transport only; None, None on FireTuner): refuse
+    # while another seat is at the keyboard or our Start Turn screen is up.
+    hotseat_turn, hotseat_refusal = await hotseat.end_turn_guard(gs)
+    if hotseat_refusal is not None:
+        return hotseat_refusal
 
     # 0. Game-over check — don't try to advance a finished game
     gameover = await gs.check_game_over()
@@ -1021,6 +1028,7 @@ async def execute_end_turn(gs: GameState) -> str:
                 if blocking_type == "ENDTURN_BLOCKING_UNITS":
                     try:
                         check_lua = (
+                            f"{lq.LUA_SKIP_UNIT}; "
                             f"local me = Game.GetLocalPlayer(); "
                             f"local anyMoves = false; "
                             f"for _, u in Players[me]:GetUnits():Members() do "
@@ -1028,7 +1036,7 @@ async def execute_end_turn(gs: GameState) -> str:
                             f"    anyMoves = true; break end end; "
                             f"if not anyMoves then "
                             f"  for _, u in Players[me]:GetUnits():Members() do "
-                            f"    if u:GetX() ~= -9999 then UnitManager.FinishMoves(u) end "
+                            f"    if u:GetX() ~= -9999 then civmcpSkipUnit(u) end "
                             f'  end; print("AUTO_SKIPPED") '
                             f'else print("UNITS_NEED_ORDERS") end; '
                             f'print("{lq.SENTINEL}")'
@@ -1164,9 +1172,27 @@ async def execute_end_turn(gs: GameState) -> str:
         if gs._pending_end_turn_from is not None:
             turn_before = gs._pending_end_turn_from
     else:
+        if hotseat_turn is not None:
+            hotseat_turn.mark()
         await gs.conn.execute_write(lua)
         gs._pending_end_turn = True
         gs._pending_end_turn_from = turn_before
+
+    # Hotseat: the game turn number does not advance until every human seat
+    # has played, so polling for it would never return. Wait for the hand-off
+    # to the next seat instead. A message ends the call; no message means the
+    # seat's turn is still active (the request did not take), and the checks
+    # below say what is blocking it. The polling phases are skipped either way.
+    if hotseat_turn is not None:
+        hotseat_msg, hotseat_ended = await hotseat_turn.wait(gs, turn_before)
+        if hotseat_msg is not None:
+            if (
+                hotseat_msg.startswith(hotseat.HANDOFF_PREFIX)
+                or "GAME OVER" in hotseat_msg
+            ):
+                gs._pending_end_turn = False
+                gs._pending_end_turn_from = None
+            return hotseat_msg
 
     # Poll for turn advancement using GameCore-only queries.
     # CRITICAL: Do NOT send InGame queries while AI civs are processing
@@ -1177,7 +1203,7 @@ async def execute_end_turn(gs: GameState) -> str:
     advanced = False
 
     # Phase 1: Quick check (4s) — turn sometimes advances within 1-2s
-    for _ in range(8):
+    for _ in range(0 if hotseat_turn is not None else 8):
         await asyncio.sleep(0.5)
         turn_after = await _get_turn_number(gs)
         if (
@@ -1191,7 +1217,7 @@ async def execute_end_turn(gs: GameState) -> str:
     # A tutorial advisor popup can appear during the end-turn transition and
     # holds the AI turns until it is answered. One check, in the advisor's own
     # Lua state (not InGame, and not repeated while the AI is processing).
-    if not advanced:
+    if not advanced and hotseat_turn is None:
         try:
             if await gs.dismiss_advisor_popup():
                 log.info("Advisor popup dismissed after end-turn request")
@@ -1200,7 +1226,7 @@ async def execute_end_turn(gs: GameState) -> str:
 
     # Phase 2: Slow polling (5 min) — AI can take 1-5 min on large maps,
     # especially during wars with many units. GameCore-only queries.
-    if not advanced:
+    if not advanced and hotseat_turn is None:
         # 10 min total: AI can take several minutes on large maps with wars.
         # Quick polls early (catch fast turns), then escalate to 30s intervals.
         diplomacy_probed = False
@@ -1337,6 +1363,14 @@ async def execute_end_turn(gs: GameState) -> str:
         except Exception:
             log.debug("Post-timeout dismiss failed", exc_info=True)
 
+    if not advanced and hotseat_turn is not None:
+        # The checks above may have let the request through after all.
+        hotseat_msg = await hotseat_turn.recheck(turn_before)
+        if hotseat_msg is not None:
+            gs._pending_end_turn = False
+            gs._pending_end_turn_from = None
+            return hotseat_msg
+
     if not advanced:
         # Final verification — turn may have slipped through
         await asyncio.sleep(2.0)
@@ -1415,6 +1449,15 @@ async def execute_end_turn(gs: GameState) -> str:
         # No blockers, no diplomacy, no game over — true AI turn hang.
         # Return structured HANG: prefix so server.py can auto-recover.
         turn_num = turn_after or turn_before
+        if hotseat_turn is not None:
+            # No HANG marker in hotseat: it would start the single-player
+            # recovery (kill the game, load an autosave) under other players.
+            return (
+                f"End turn requested (turn is still {turn_num}) but seat "
+                f"{hotseat_turn.seat}'s turn is still active and no blocker was "
+                "found. Check get_notifications and dismiss_popup, then call "
+                "end_turn again."
+            )
         if turn_num is not None:
             from .autosave import get_autosave_for_turn
 

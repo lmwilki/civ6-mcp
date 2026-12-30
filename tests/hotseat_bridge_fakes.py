@@ -5,8 +5,9 @@ Two of them, and it matters which one a test uses:
 ``LuaGame``
     Runs the mod's real Lua (``mods/civ6-mcp-hotseat-bridge/UI``) under
     lupa (Lua 5.1) with the game's globals stubbed: ``include``, ``print``,
-    ``GameConfiguration``, ``Game``, ``Players``, ``ContextPtr`` and
-    ``Events``. The mod's logic is real; everything the game would supply is
+    ``GameConfiguration``, ``Game``, ``Players``, ``PlayerConfigurations``,
+    ``ContextPtr`` (including the hand-off screen's controls), ``UIManager``,
+    ``Events`` and a three-line model of hotseat turn order. The mod's logic is real; everything the game would supply is
     not. In particular ``include`` here re-reads the command file from disk
     on every call because this stub was written to; whether the game's
     ``include`` does is a thing to verify in the game.
@@ -46,13 +47,95 @@ Game = {
     GetCurrentGameTurn = function() return STUB.turn end,
 }
 Players = setmetatable({}, { __index = function()
-    return { IsTurnActive = function() return true end }
+    return { IsTurnActive = function() return STUB.active end }
 end })
+PlayerConfigurations = setmetatable({}, { __index = function(_, seat)
+    return {
+        GetHotseatPassword = function() return STUB.passwords[seat] or "" end,
+        GetWantsPause = function() return STUB.paused end,
+        SetWantsPause = function(_, wants) STUB.paused = wants end,
+        GetLeaderTypeName = function() return "LEADER_SEAT" .. seat end,
+    }
+end })
+PlayerManager = { GetAliveMajors = function()
+    local out = {}
+    for _, id in ipairs(STUB.humans) do
+        out[#out + 1] = { IsHuman = function() return true end, GetID = function() return id end }
+    end
+    out[#out + 1] = { IsHuman = function() return false end, GetID = function() return 9 end }
+    return out
+end }
+-- The hand-off screen (PlayerChange) as seen from another context.
+local playerChange = { IsHidden = function() return STUB.screen == "none" end }
+local popupBox = {
+    IsHidden = function() return STUB.screen ~= "handoff" end,
+    SetHide = function(_, hide) STUB.box_hidden = hide end,
+    SetToBeginning = function() end,
+}
 ContextPtr = {
     SetHide = function(self, hidden) STUB.hidden = hidden end,
     SetUpdate = function(self, fn) STUB.update = fn end,
+    LookUpControl = function(self, path)
+        if STUB.no_controls then return nil end
+        if path == "/InGame/PlayerChange" then return playerChange end
+        if path == "/InGame/PlayerChange/PopupAlphaIn" then return popupBox end
+        return nil
+    end,
 }
+UIManager = { DequeuePopup = function(self, context)
+    assert(context == playerChange, "DequeuePopup got the wrong context")
+    STUB.screen = "none"
+end }
+EffectsManager = { ResumeAllEffects = function() STUB.effects_resumed = true end }
+Network = { BroadcastPlayerInfo = function() STUB.broadcasts = (STUB.broadcasts or 0) + 1 end }
+LuaEvents = { PlayerChange_Close = function(seat) STUB.closed_for = seat end }
 Events = { LocalPlayerTurnBegin = { Add = function(fn) STUB.turn_begin = fn end } }
+
+-- A hotseat game's turn order, as far as the bridge can see it. Ending a
+-- turn hands the keyboard to the next human seat after STUB.handoff_ticks
+-- update ticks; after the last one, the turn is inactive for STUB.ai_ticks
+-- ticks ("AI players moving") and then the next game turn begins at the
+-- first human seat. STUB.block_end makes the request do nothing (a blocker).
+ActionTypes = { ACTION_ENDTURN = 1 }
+UI = {
+    CanEndTurn = function() return not STUB.block_end end,
+    RequestAction = function(action)
+        assert(action == ActionTypes.ACTION_ENDTURN)
+        STUB.end_requests = (STUB.end_requests or 0) + 1
+        if STUB.block_end or STUB.screen ~= "none" or not STUB.active then return end
+        STUB.countdown = STUB.handoff_ticks
+    end,
+}
+local function nextSeat()
+    for i, id in ipairs(STUB.humans) do
+        if id == STUB.seat then return STUB.humans[i + 1] end
+    end
+end
+local function handOff(seat)
+    STUB.seat = seat
+    STUB.active = true
+    STUB.screen = "handoff"
+    STUB.paused = true
+    if STUB.turn_begin then STUB.turn_begin() end
+end
+function STUB_Tick()
+    if STUB.countdown == nil then return end
+    STUB.countdown = STUB.countdown - 1
+    if STUB.countdown > 0 then return end
+    STUB.countdown = nil
+    if STUB.ai_running then
+        STUB.ai_running = false
+        STUB.turn = STUB.turn + 1
+        handOff(STUB.humans[1])
+        return
+    end
+    local seat = nextSeat()
+    if seat ~= nil then handOff(seat) return end
+    STUB.active = false
+    STUB.screen = "wait"
+    STUB.ai_running = true
+    STUB.countdown = STUB.ai_ticks
+end
 """
 
 
@@ -78,6 +161,11 @@ class LuaGame:
         seat: int = 3,
         turn: int = 41,
         allow_raw_lua: bool = True,
+        humans: tuple[int, ...] = (3, 5),
+        screen: str = "none",
+        passwords: dict[int, str] | None = None,
+        handoff_ticks: int = 2,
+        ai_ticks: int = 4,
     ):
         from lupa import lua51
 
@@ -95,6 +183,13 @@ class LuaGame:
         self.stub.cloud = cloud
         self.stub.seat = seat
         self.stub.turn = turn
+        self.stub.active = True
+        self.stub.screen = screen
+        self.stub.paused = screen == "handoff"
+        self.stub.humans = self.lua.table_from(list(humans))
+        self.stub.passwords = self.lua.table_from(passwords or {})
+        self.stub.handoff_ticks = handoff_ticks
+        self.stub.ai_ticks = ai_ticks
         core = (MOD_UI / "C6HotseatBridgeCore.lua").read_text(encoding="utf-8")
         assert core.count(RAW_LUA_SWITCH) == 1
         if not allow_raw_lua:
@@ -132,7 +227,8 @@ class LuaGame:
         self.lua.execute((MOD_UI / "C6HotseatBridge.lua").read_text(encoding="utf-8"))
 
     def tick(self, seconds: float = 0.2) -> None:
-        """One update tick, if the mod asked for ticks."""
+        """One update tick: the stub game's turn order, then the mod."""
+        self.lua.globals().STUB_Tick()
         update = self.stub.update
         if update is not None:
             update(seconds)
@@ -191,7 +287,9 @@ def lua_game_thread(
         box["game"] = LuaGame(command_file, log_file, **options)
         box["game"].start()
 
-    return GameThread(lambda: box["game"].tick(0.2), setup)
+    thread = GameThread(lambda: box["game"].tick(0.2), setup)
+    thread.box = box  # the LuaGame, for assertions after the thread has stopped
+    return thread
 
 
 # ---------------------------------------------------------------------------

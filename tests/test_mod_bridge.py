@@ -28,6 +28,7 @@ from civ_mcp.mod_bridge import (
     BridgeReplyError,
     LogTail,
     ModBridgeConnection,
+    SeatNotLocalError,
     create_connection,
     default_lua_log,
     default_mods_dir,
@@ -55,6 +56,7 @@ class Env:
         self.log.write_bytes(b"InGame: some earlier line\r\n")
 
     def connection(self, **kw) -> ModBridgeConnection:
+        kw.setdefault("seat", None)  # unpinned unless the test pins it
         conn = ModBridgeConnection(mods_dir=self.mods, lua_log=self.log, **kw)
         conn.poll_interval = 0.005
         return conn
@@ -81,21 +83,24 @@ def test_round_trip_through_the_real_mod_lua(env):
         await conn.connect()
         assert conn.is_connected
         assert (conn.gamecore_index, conn.ingame_index) == (0, 0)
-        assert list(conn.lua_states) == [0]
+        assert conn.lua_states == {} and conn.has_gamecore is False
         assert conn.status.active and conn.status.mode == "raw-lua"
         written = await conn.execute_write(
             f'print("A|1|x") print("B|2|y") print("{SENTINEL}") print("late")'
         )
         read = await conn.execute_read('print(1 + 1) print("---END---")')
-        in_state = await conn.execute_in_state(7, 'print("z")')
-        return conn, written, read, in_state
+        no_sentinel = await conn.execute_write('print("z")')
+        # Code meant for another Lua state must never run in the bridge's own.
+        with pytest.raises(LuaError, match="ERR:UNSUPPORTED"):
+            await conn.execute_in_state(7, "ContextPtr:SetHide(true)")
+        return conn, written, read, no_sentinel
 
     with lua_game_thread(env.command_file, env.log, seat=2, turn=17):
-        conn, written, read, in_state = asyncio.run(run())
+        conn, written, read, no_sentinel = asyncio.run(run())
     # Same shape as GameConnection: printed lines up to the sentinel.
     assert written == ["A|1|x", "B|2|y"]
     assert read == ["2"]
-    assert in_state == ["z"]  # no sentinel printed: everything comes back
+    assert no_sentinel == ["z"]  # no sentinel printed: everything comes back
     assert (conn.local_seat, conn.game_turn) == (2, 17)
     # The command file is idle again and no temporary file is left behind.
     assert "C6HB_COMMAND = nil" in env.command_file.read_text(encoding="utf-8")
@@ -173,17 +178,40 @@ def test_bridge_off_outside_hotseat_fails_to_connect(env):
 
 
 @lua_mod
-def test_seat_guard_and_named_commands(env):
+def test_seat_pin_and_named_commands(env):
     async def run():
-        conn = env.connection(seat=4)
-        with pytest.raises(ConnectionError, match="seat: command is for seat 4"):
-            await conn.connect()
-        conn = env.connection(seat=3)
-        await conn.connect()
-        return await conn.call("ping"), await conn.call("echo", "hi")
+        other = env.connection(seat=4)
+        await other.connect()  # the handshake is not pinned: the bridge is alive
+        with pytest.raises(SeatNotLocalError) as info:
+            await other.execute_write("RAN = true print(1)")
+        assert (info.value.required_seat, info.value.local_seat) == (4, 3)
+        assert "it is seat 3's turn" in str(info.value)
+        assert not isinstance(info.value, (LuaError, ConnectionError))
+        assert other.is_connected
+        with pytest.raises(SeatNotLocalError):
+            await other.call("echo", "x")
+        # ...but an unpinned call answers whoever is local.
+        status = await other.call("status", pinned=False)
+        mine = env.connection(seat=3)
+        return status, await mine.call("ping"), await mine.call("echo", "hi")
 
-    with lua_game_thread(env.command_file, env.log, seat=3, allow_raw_lua=True):
-        assert asyncio.run(run()) == (["pong"], ["hi"])
+    with lua_game_thread(env.command_file, env.log, seat=3) as thread:
+        status, ping, echo = asyncio.run(run())
+    assert status[0].startswith("seat=3|turn=41|active=yes|screen=none|")
+    assert (ping, echo) == (["pong"], ["hi"])
+    assert thread.box["game"].lua.globals().RAN is None
+
+
+def test_direct_construction_reads_the_seat_pin_from_the_environment(env, monkeypatch):
+    monkeypatch.setenv("CIV_MCP_BRIDGE_SEAT", "2")
+    assert ModBridgeConnection(mods_dir=env.mods, lua_log=env.log).required_seat == 2
+    assert env.connection(seat=None).required_seat is None  # explicitly unpinned
+    assert env.connection(seat=5).required_seat == 5
+    monkeypatch.delenv("CIV_MCP_BRIDGE_SEAT")
+    assert ModBridgeConnection(mods_dir=env.mods, lua_log=env.log).required_seat is None
+    monkeypatch.setenv("CIV_MCP_BRIDGE_SEAT", "two")
+    with pytest.raises(ValueError, match="CIV_MCP_BRIDGE_SEAT"):
+        ModBridgeConnection(mods_dir=env.mods, lua_log=env.log)
 
 
 # ---------------------------------------------------------------------------
@@ -516,3 +544,20 @@ def test_server_builds_its_connection_through_the_setting():
     source = inspect.getsource(server.lifespan)
     assert "create_connection()" in source
     assert "GameConnection()" not in source
+
+
+def test_turn_lines_are_counted_and_can_be_waited_for(env):
+    async def run():
+        conn = env.connection()
+        await conn.connect()
+        seen = conn.turn_lines
+        assert await conn.wait_for_turn_line(seen, timeout=0.05) is False
+        mod.append(["C6HB|0|T|5|12"])
+        assert await conn.wait_for_turn_line(seen, timeout=1.0) is True
+        assert (conn.local_seat, conn.game_turn, conn.turn_lines) == (5, 12, seen + 1)
+        # Already seen: a caller with an old count does not wait.
+        assert await conn.wait_for_turn_line(seen, timeout=0.0) is True
+
+    mod = env.scripted()
+    with mod.thread():
+        asyncio.run(run())

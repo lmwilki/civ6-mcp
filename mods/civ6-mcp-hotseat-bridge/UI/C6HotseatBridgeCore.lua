@@ -201,7 +201,7 @@ end
 -- argument it uses: type, range, and that it names something the seat at
 -- the keyboard may see or do. Nothing here may compile text from the
 -- command file. This table is the whole command surface when ALLOW_RAW_LUA
--- is false; the three entries below are the sketch to grow from.
+-- is false; the entries below are the start of it.
 -- ---------------------------------------------------------------------------
 local COMMANDS = {}
 
@@ -210,17 +210,154 @@ function COMMANDS.ping(args, write)
 	write("pong")
 end
 
--- Who is at the keyboard: seat, game turn, and whether that seat's turn is active.
-function COMMANDS.seat(args, write)
-	local seat = localSeat()
-	local active = "unknown"
-	local ok, value = pcall(function()
-		return Players[seat]:IsTurnActive()
+-- The state of the hotseat hand-off screen (PlayerChange, a context of the
+-- game's own InGame UI), read from outside it:
+--   "none"     not showing
+--   "handoff"  showing "<PLAYER> - Save Game / Start Turn" for the local player
+--   "wait"     showing "please wait" (turns are being processed)
+--   "unknown"  could not be read
+-- Returns the state, the screen's context and its dialog box.
+local function handoffScreen()
+	local found, context = pcall(function()
+		return ContextPtr:LookUpControl("/InGame/PlayerChange")
 	end)
-	if ok and type(value) == "boolean" then
-		active = tostring(value)
+	if not found or context == nil then
+		return "unknown"
 	end
-	write(table.concat({ tostring(seat), tostring(gameTurn()), active }, "|"))
+	local read, hidden = pcall(function()
+		return context:IsHidden()
+	end)
+	if not read or type(hidden) ~= "boolean" then
+		return "unknown"
+	end
+	if hidden then
+		return "none", context
+	end
+	local foundBox, box = pcall(function()
+		return ContextPtr:LookUpControl("/InGame/PlayerChange/PopupAlphaIn")
+	end)
+	if not foundBox or box == nil then
+		return "unknown", context
+	end
+	local readBox, boxHidden = pcall(function()
+		return box:IsHidden()
+	end)
+	if not readBox or type(boxHidden) ~= "boolean" then
+		return "unknown", context
+	end
+	if boxHidden then
+		return "wait", context, box
+	end
+	return "handoff", context, box
+end
+
+-- Whether the seat has a hotseat password: "yes", "no" or "unknown". The
+-- password itself never leaves this function.
+local function seatHasPassword(seat)
+	local ok, password = pcall(function()
+		return PlayerConfigurations[seat]:GetHotseatPassword()
+	end)
+	if not ok or type(password) ~= "string" then
+		return "unknown"
+	end
+	if password == "" then
+		return "no"
+	end
+	return "yes"
+end
+
+local function yesNo(fn)
+	local ok, value = pcall(fn)
+	if ok and type(value) == "boolean" then
+		return value and "yes" or "no"
+	end
+	return "unknown"
+end
+
+-- Whose turn it is on this PC and what is on screen. One line of
+-- key=value fields separated by "|":
+--   seat      Game.GetLocalPlayer()
+--   turn      the game turn
+--   active    is that seat's turn active (yes/no/unknown)
+--   screen    the hand-off screen: none/handoff/wait/unknown
+--   password  does that seat have a hotseat password (yes/no/unknown)
+--   paused    has that seat asked for a pause, as the hand-off screen does
+--   humans    the living human seats, comma separated
+--   leader    that seat's leader type
+function COMMANDS.status(args, write)
+	local seat = localSeat()
+	local screen = handoffScreen()
+	local humans = {}
+	pcall(function()
+		for _, player in ipairs(PlayerManager.GetAliveMajors()) do
+			if player:IsHuman() then
+				humans[#humans + 1] = tostring(player:GetID())
+			end
+		end
+	end)
+	local leader = "unknown"
+	pcall(function()
+		local name = PlayerConfigurations[seat]:GetLeaderTypeName()
+		if type(name) == "string" then
+			leader = string.gsub(name, "[^%w_]", "_")
+		end
+	end)
+	write(table.concat({
+		"seat=" .. seat,
+		"turn=" .. gameTurn(),
+		"active=" .. yesNo(function()
+			return Players[seat]:IsTurnActive()
+		end),
+		"screen=" .. screen,
+		"password=" .. seatHasPassword(seat),
+		"paused=" .. yesNo(function()
+			return PlayerConfigurations[seat]:GetWantsPause()
+		end),
+		"humans=" .. table.concat(humans, ","),
+		"leader=" .. leader,
+	}, "|"))
+end
+
+-- Start the local player's turn from the hand-off screen: the steps of the
+-- screen's own Start Turn button (OnOk in the game's PlayerChange.lua),
+-- done from outside its context. It never enters, reads out or skips a
+-- hotseat password: if the seat has one, a person must type it. Replies:
+--   STARTED|<seat>|<turn>
+--   NOT_AT_HANDOFF|<screen state>     nothing to press
+--   PASSWORD_REQUIRED|<seat>          a person must enter the password
+function COMMANDS.begin_turn(args, write)
+	local seat = localSeat()
+	local screen, context, box = handoffScreen()
+	if screen ~= "handoff" then
+		write("NOT_AT_HANDOFF|" .. screen)
+		return
+	end
+	local password = seatHasPassword(seat)
+	if password == "yes" then
+		write("PASSWORD_REQUIRED|" .. seat)
+		return
+	elseif password ~= "no" then
+		error("cannot tell whether seat " .. seat .. " has a hotseat password; not starting the turn", 0)
+	end
+	pcall(function()
+		EffectsManager:ResumeAllEffects()
+	end)
+	-- The screen pauses the game for the seat; Start Turn takes the pause back.
+	local config = PlayerConfigurations[seat]
+	if config:GetWantsPause() then
+		config:SetWantsPause(false)
+		Network.BroadcastPlayerInfo()
+	end
+	LuaEvents.PlayerChange_Close(seat)
+	UIManager:DequeuePopup(context)
+	box:SetHide(true)
+	pcall(function()
+		box:SetToBeginning()
+	end)
+	pcall(function()
+		ContextPtr:LookUpControl("/InGame/PlayerChange/PopupSlideIn"):SetToBeginning()
+	end)
+	write("STARTED|" .. seat .. "|" .. gameTurn())
 end
 
 -- Returns its one string argument. Shows the argument checks a real command needs.

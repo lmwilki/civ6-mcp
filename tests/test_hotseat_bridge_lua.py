@@ -311,7 +311,10 @@ def test_named_commands_work_in_both_modes(command_file):
         command_file.write_text("C6HB_COMMAND = nil\n", encoding="utf-8")
         game = _start_with(command_file, allow_raw_lua=allow_raw)
         assert send(game, "p1", name="ping")[1] == "C6HB|p1|O|1|pong"
-        assert send(game, "p2", name="seat")[1] == "C6HB|p2|O|1|3|41|true"
+        assert send(game, "p2", name="status")[1] == (
+            "C6HB|p2|O|1|seat=3|turn=41|active=yes|screen=none|password=no"
+            "|paused=no|humans=3,5|leader=LEADER_SEAT3"
+        )
         assert send(game, "p3", name="echo", args=("hi there",))[1] == (
             "C6HB|p3|O|1|hi there"
         )
@@ -358,3 +361,76 @@ def test_modinfo_is_a_ui_only_mod_and_lists_its_files():
         "UI/C6HotseatBridgeCore.lua",
         "UI/c6hb_command.lua",
     }
+
+
+# ---------------------------------------------------------------------------
+# Hand-off screen
+# ---------------------------------------------------------------------------
+
+
+def test_status_reports_the_handoff_screen(command_file):
+    game = _start_with(command_file, screen="handoff", passwords={3: "secret"})
+    line = send(game, "s1", name="status")[1]
+    assert "|screen=handoff|password=yes|paused=yes|" in line
+    assert "secret" not in "".join(game.printed)
+    game.stub.screen = "wait"
+    assert "|screen=wait|" in send(game, "s2", name="status")[1]
+    game.stub.no_controls = True
+    assert "|screen=unknown|" in send(game, "s3", name="status")[1]
+
+
+def test_begin_turn_does_what_the_start_turn_button_does(command_file):
+    game = _start_with(command_file, screen="handoff")
+    frames = send(game, "b1", name="begin_turn")
+    assert frames[1:] == ["C6HB|b1|O|1|STARTED|3|41", "C6HB|b1|X|1|ok|3|41"]
+    assert game.stub.screen == "none"  # dequeued
+    assert game.stub.paused is False and game.stub.broadcasts == 1
+    assert game.stub.closed_for == 3  # LuaEvents.PlayerChange_Close(seat)
+    assert game.stub.box_hidden is True and game.stub.effects_resumed is True
+    # A second press has nothing to press.
+    assert send(game, "b2", name="begin_turn")[1] == "C6HB|b2|O|1|NOT_AT_HANDOFF|none"
+
+
+def test_begin_turn_never_gets_past_a_password(command_file):
+    game = _start_with(command_file, screen="handoff", passwords={3: "secret"})
+    frames = send(game, "b1", name="begin_turn")
+    assert frames[1] == "C6HB|b1|O|1|PASSWORD_REQUIRED|3"
+    assert game.stub.screen == "handoff" and game.stub.paused is True
+    assert game.stub.closed_for is None and game.stub.broadcasts is None
+    assert "secret" not in "".join(game.printed)
+
+
+def test_begin_turn_refuses_when_the_password_cannot_be_read(command_file):
+    game = _start_with(
+        command_file,
+        "PlayerConfigurations = setmetatable({}, { __index = function() return {} end })",
+        screen="handoff",
+    )
+    frames = send(game, "b1", name="begin_turn")
+    assert frames[1].startswith(
+        "C6HB|b1|E|1|call begin_turn: cannot tell whether seat 3"
+    )
+    assert game.stub.screen == "handoff"
+
+
+def test_begin_turn_respects_the_seat_pin(command_file):
+    game = _start_with(command_file, screen="handoff")
+    frames = send(game, "b1", name="begin_turn", seat=5)
+    assert frames[1].startswith("C6HB|b1|E|1|seat: command is for seat 5")
+    assert game.stub.screen == "handoff"
+
+
+def test_stub_turn_order_hands_off_and_prints_turn_lines(command_file):
+    game = _start_with(command_file, handoff_ticks=1, ai_ticks=2)
+    send(game, "e1", "UI.RequestAction(ActionTypes.ACTION_ENDTURN)")
+    game.tick()
+    assert (game.stub.seat, game.stub.turn, game.stub.screen) == (5, 41, "handoff")
+    assert game.frames()[-1] == "C6HB|0|T|5|41"
+    send(game, "b1", name="begin_turn")
+    send(game, "e2", "UI.RequestAction(ActionTypes.ACTION_ENDTURN)")
+    game.tick()
+    assert (game.stub.seat, game.stub.active, game.stub.screen) == (5, False, "wait")
+    game.tick()
+    game.tick()
+    assert (game.stub.seat, game.stub.turn, game.stub.screen) == (3, 42, "handoff")
+    assert game.frames()[-1] == "C6HB|0|T|3|42"

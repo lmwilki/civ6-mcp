@@ -309,6 +309,7 @@ from civ_mcp.lua.units import (  # noqa: F401
     build_repair_improvement,
     build_sacrifice_builder_charges,
     build_skip_remaining_units,
+    LUA_SKIP_UNIT,
     build_skip_unit,
     build_sleep_unit,
     build_threat_scan_query,
