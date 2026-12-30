@@ -52,6 +52,8 @@ Enable the FireTuner debug interface and configure recommended settings:
 ~/.local/share/aspyr-media/Sid Meier's Civilization VI/AppOptions.txt
 ```
 
+That is the native Linux port. If you run the Windows build under Proton, the file is inside the Proton prefix instead; see the Linux notes below.
+
 <details>
 <summary><strong>Windows: additional setup</strong></summary>
 

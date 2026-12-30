@@ -7,7 +7,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from civ_mcp import game_lifecycle
+from civ_mcp import end_turn, game_lifecycle
 from civ_mcp import lua as lq
 from civ_mcp.game_state import GameState
 
@@ -104,3 +104,20 @@ class TestSetPoliciesWarning:
         gs = _state(None, [])
         gs.get_diplomacy_sessions = AsyncMock(side_effect=RuntimeError("tuner"))
         assert "Try a different policy" in run(gs.set_policies({0: "POLICY_AGOGE"}))
+
+
+class TestResendAfterDismissal:
+    def test_advisor_alone_does_not_resend_end_turn(self):
+        assert not end_turn._dismissal_needs_resend("Dismissed: AdvisorPopup")
+        assert not end_turn._dismissal_needs_resend(
+            "Dismissed: AdvisorPopup. Also: diplomacy session active — use respond_to_diplomacy."
+        )
+        assert not end_turn._dismissal_needs_resend(
+            "Dismissed: AdvisorPopup (incoming trade deal pending — use get_pending_trades)"
+        )
+
+    def test_other_popups_still_resend(self):
+        assert end_turn._dismissal_needs_resend("Dismissed: WonderBuiltPopup")
+        assert end_turn._dismissal_needs_resend(
+            "Dismissed: BoostUnlockedPopup, AdvisorPopup"
+        )

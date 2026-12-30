@@ -489,6 +489,19 @@ def _check_save_scumming(gs: GameState) -> tuple[list[lq.TurnEvent], bool]:
     return events, False
 
 
+def _dismissal_needs_resend(dismissed: str) -> bool:
+    """Whether the end-turn request must be sent again after a dismissal.
+
+    The tutorial advisor popup only holds the AI turns: the original request
+    is still in flight and goes ahead once the popup is answered, so sending
+    another would end the next turn as well. Other popups swallow it.
+    """
+    _, _, names = dismissed.partition("Dismissed:")
+    names = names.split(". Also:")[0].split(" (incoming")[0]
+    popups = [n.strip() for n in names.split(",") if n.strip()]
+    return popups != ["AdvisorPopup"]
+
+
 async def execute_end_turn(gs: GameState) -> str:
     """End the turn with snapshot-diff event detection."""
     # 0a. Run aborted due to save scumming — refuse to advance
@@ -1309,7 +1322,8 @@ async def execute_end_turn(gs: GameState) -> str:
             dismissed = await gs.dismiss_popup()
             if "Dismissed" in dismissed:
                 log.info("Post-timeout popup dismissed: %s", dismissed)
-                await gs.conn.execute_write(lua)
+                if _dismissal_needs_resend(dismissed):
+                    await gs.conn.execute_write(lua)
                 for _ in range(5):
                     await asyncio.sleep(2.0)
                     turn_after = await _get_turn_number(gs)
