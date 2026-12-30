@@ -1175,6 +1175,16 @@ async def execute_end_turn(gs: GameState) -> str:
             advanced = True
             break
 
+    # A tutorial advisor popup can appear during the end-turn transition and
+    # holds the AI turns until it is answered. One check, in the advisor's own
+    # Lua state (not InGame, and not repeated while the AI is processing).
+    if not advanced:
+        try:
+            if await gs.dismiss_advisor_popup():
+                log.info("Advisor popup dismissed after end-turn request")
+        except Exception:
+            log.debug("Advisor popup dismiss failed", exc_info=True)
+
     # Phase 2: Slow polling (5 min) — AI can take 1-5 min on large maps,
     # especially during wars with many units. GameCore-only queries.
     if not advanced:
