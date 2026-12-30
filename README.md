@@ -215,8 +215,8 @@ The server is configured through environment variables set in your MCP client's 
 | `CIV_MCP_BROKER` | on | Before connecting to the game, the server checks for a tuner broker (below) and uses it if one answers. Set to `0` to always connect to the game directly. |
 | `CIV_MCP_BROKER_PORT` | `43180` | Port to look for the broker on. |
 | `CIV_MCP_TUNER_HOST` / `CIV_MCP_TUNER_PORT` | `127.0.0.1` / unset | Pin the host and port to connect to, instead of "broker if running, else the game on 4318". |
-| `CIV_MCP_COPILOT` | unset | Set to `1` when a person is playing and the agent advises (see [Co-pilot mode](#co-pilot-mode-you-play-the-agent-advises)). Adds the `copilot_*` tools, stops the server closing popups and moving the camera, and withholds the tools that would play for you. |
-| `CIV_MCP_COPILOT_ALLOW` | unset | In co-pilot mode, a comma-separated list of withheld tool groups to hand back: `end_turn`, `popups`, `lifecycle`, `diplomacy`. |
+| `CIV_MCP_COPILOT` | unset | Set to `1` when a person is playing and the agent advises (see [Co-pilot mode](#co-pilot-mode-you-play-the-agent-advises)). Adds the `copilot_*` tools, stops the server closing popups and moving the camera, and turns off the tools that would play for you. |
+| `CIV_MCP_COPILOT_ALLOW` | unset | In co-pilot mode, a comma-separated list of turned-off tool groups to allow: `end_turn`, `popups`, `lifecycle`, `diplomacy`. |
 | `CIV_MCP_COPILOT_HOST` / `CIV_MCP_COPILOT_PORT` | `127.0.0.1` / `43181` | Where the co-pilot daemon listens, and where the `copilot_*` tools look for it. |
 | `CIV_MCP_COPILOT_ALLOW_REMOTE` | unset | The co-pilot daemon refuses to listen on anything but loopback unless this is `1`. Its API has no authentication. |
 | `CIV_MCP_AUTO_RECOVER` | unset | Set to `1` to let the server force-kill, relaunch and reload the game by itself: after 5 consecutive tool calls that cannot reach the game, and when `end_turn` detects a stuck AI turn. Unset, those cases return an explanation and leave the game alone; `restart_and_load` remains available as an explicit tool. The benchmark harness sets it. |
@@ -256,7 +256,8 @@ With `CIV_MCP_COPILOT=1` the MCP server:
 
 - adds `copilot_status`, `copilot_show_panel`, `copilot_highlight_tiles`, `copilot_pin_recommendation`, `copilot_clear` and `copilot_set_autonomy`;
 - does not start the popup watcher (which closes popups after a second) or the camera controller;
-- withholds these tools unless `CIV_MCP_COPILOT_ALLOW` names their group:
+- tells the agent, in the server's instructions, that a person is playing and it is there to advise;
+- turns off these tools unless `CIV_MCP_COPILOT_ALLOW` names their group. They stay in the tool list; calling one does nothing to the game and returns a message saying why it is off and which setting allows it:
 
 | Group | Tools |
 |-------|-------|

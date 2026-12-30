@@ -5,8 +5,10 @@ server then:
 
 * adds the ``copilot_*`` tools, which drive the side-monitor page by posting
   to the co-pilot daemon;
-* withholds the tools in ``HUMAN_PLAY_GATES`` that would take the game out
-  of the player's hands, unless ``CIV_MCP_COPILOT_ALLOW`` names their group;
+* turns off the tools in ``HUMAN_PLAY_GATES`` that would take the game out
+  of the player's hands, unless ``CIV_MCP_COPILOT_ALLOW`` names their group.
+  They stay listed; a call does nothing and says how to allow the tool;
+* tells the agent so in the server's instructions;
 * does not start the popup watcher or the camera controller (see
   ``server.lifespan``).
 
@@ -17,6 +19,7 @@ The replies are short on purpose: the reader is a voice agent.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
@@ -27,9 +30,10 @@ from civ_mcp import settings
 from civ_mcp.copilot import client
 
 # Tools that act for the player in ways a person at the keyboard would not
-# expect, by group. In co-pilot mode a group's tools are removed from the
-# server unless CIV_MCP_COPILOT_ALLOW lists the group. run_lua is not gated
-# here: it keeps its own switch (CIV_MCP_DISABLE_LUA).
+# expect, by group. In co-pilot mode a group's tools refuse to run unless
+# CIV_MCP_COPILOT_ALLOW lists the group. run_lua is not gated here: it keeps
+# its own switch (CIV_MCP_DISABLE_LUA), and the instructions tell the agent
+# not to use it to get round a gate.
 HUMAN_PLAY_GATES: dict[str, tuple[str, ...]] = {
     # Ends the turn, resolving blockers and dismissing popups on the way;
     # skip_remaining_units uses up every unit's moves.
@@ -50,8 +54,59 @@ HUMAN_PLAY_GATES: dict[str, tuple[str, ...]] = {
 }
 
 
+# Why each group is off, for the refusal and the instructions.
+GATE_REASONS: dict[str, str] = {
+    "end_turn": "it would end the turn or use up units' moves for them",
+    "popups": "it would close a popup they may be reading",
+    "lifecycle": "it would load over, close or relaunch their game",
+    "diplomacy": "it would answer another leader for them",
+}
+
+DEFAULT_INSTRUCTIONS = (
+    "Read game state and issue commands to a running Civ 6 game. "
+    "Call get_game_overview first to orient yourself."
+)
+
+
+def refusal_message(tool: str, group: str) -> str:
+    """What a gated tool returns in place of running."""
+    return (
+        f"{tool} is off: a person is playing this game and "
+        f"{GATE_REASONS[group]}. Nothing was done. To allow it, set "
+        f"{settings.COPILOT_ALLOW_ENV}={group} in the MCP server's environment "
+        "and restart the server."
+    )
+
+
+def server_instructions(environ: Mapping[str, str] | None = None) -> str:
+    """The MCP server's instructions: the usual ones, or the co-pilot brief."""
+    if not settings.copilot_enabled(environ):
+        return DEFAULT_INSTRUCTIONS
+    lines = [
+        "Co-pilot mode: a person is playing this Civ 6 game themselves. You "
+        "advise; you do not play. Read the game with the get_* tools and put "
+        "what you say on their side display with the copilot_* tools. Call "
+        "copilot_status first to see the turn brief and what is already on "
+        "screen. Act on the game only when the player asks you to.",
+    ]
+    off = withheld_tools(environ)
+    if off:
+        lines.append("These tools are off and refuse when called:")
+        lines += [
+            f"- {', '.join(tools)}: {GATE_REASONS[group]}. "
+            f"Allowed with {settings.COPILOT_ALLOW_ENV}={group}."
+            for group, tools in off.items()
+        ]
+        lines.append(
+            f"{settings.COPILOT_ALLOW_ENV} takes a comma-separated list of "
+            "groups; the player sets it and restarts the server. Do not use "
+            "run_lua to do what a tool that is off would have done."
+        )
+    return "\n".join(lines)
+
+
 def withheld_tools(environ: Mapping[str, str] | None = None) -> dict[str, list[str]]:
-    """group -> tools withheld under the current settings ({} outside co-pilot mode)."""
+    """group -> tools turned off under the current settings ({} outside co-pilot mode)."""
     if not settings.copilot_enabled(environ):
         return {}
     allowed = settings.copilot_allowed_groups(environ)
@@ -132,7 +187,7 @@ def narrate_status(state: dict[str, Any], withheld: dict[str, list[str]]) -> str
         lines.append(f"Standing orders (not acted on yet): {levels}.")
     if withheld:
         names = ", ".join(t for tools in withheld.values() for t in tools)
-        lines.append(f"Withheld while a person plays: {names}.")
+        lines.append(f"Off while a person plays: {names}.")
     return "\n".join(lines)
 
 
@@ -265,19 +320,45 @@ COPILOT_TOOLS: tuple[tuple[Callable[..., Awaitable[str]], ToolAnnotations], ...]
 )
 
 
+def _refuse(tool: Any, group: str) -> None:
+    """Make a registered tool refuse, keeping its name and arguments.
+
+    The tool's function is swapped for one that returns the refusal, so
+    nothing the real tool does is reached: no game call, no logging, no
+    diary entry, no telemetry.
+    """
+    message = refusal_message(tool.name, group)
+
+    @functools.wraps(tool.fn)
+    async def refused(*args: Any, **kwargs: Any) -> str:
+        return message
+
+    tool.fn = refused
+    tool.is_async = True
+    tool.description = (
+        f"OFF while a person is playing "
+        f"({settings.COPILOT_ALLOW_ENV}={group} allows it). "
+        f"{tool.description or ''}"
+    )
+
+
 def configure(
     mcp: MCPServer, environ: Mapping[str, str] | None = None
 ) -> dict[str, list[str]]:
-    """Apply co-pilot mode to ``mcp``. Returns the tools withheld, by group.
+    """Apply co-pilot mode to ``mcp``. Returns the tools turned off, by group.
 
-    Does nothing, and returns {}, unless CIV_MCP_COPILOT is set.
+    Does nothing, and returns {}, unless CIV_MCP_COPILOT is set. A tool that
+    is turned off stays listed and refuses when called; with its group in
+    CIV_MCP_COPILOT_ALLOW it is left exactly as it was.
     """
     if not settings.copilot_enabled(environ):
         return {}
     withheld = withheld_tools(environ)
-    for tools in withheld.values():
+    for group, tools in withheld.items():
         for name in tools:
-            mcp.remove_tool(name)
+            tool = mcp._tool_manager.get_tool(name)
+            if tool is not None:  # e.g. removed by another switch
+                _refuse(tool, group)
     for fn, hints in COPILOT_TOOLS:
         mcp.add_tool(fn, annotations=hints)
     return withheld

@@ -477,7 +477,8 @@ async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
 
 mcp = MCPServer(
     "Civilization VI",
-    instructions="Read game state and issue commands to a running Civ 6 game. Call get_game_overview first to orient yourself.",
+    # In co-pilot mode (CIV_MCP_COPILOT=1) these say a person is playing.
+    instructions=copilot_tools.server_instructions(),
     version=VERSION,
     lifespan=lifespan,
 )
@@ -3176,10 +3177,10 @@ def main():
     if os.environ.get("CIV_MCP_DISABLE_LUA"):
         mcp._tool_manager.remove_tool("run_lua")
 
-    # Co-pilot mode (CIV_MCP_COPILOT=1): add the copilot_* tools and withhold
-    # the ones that would take the game out of a human player's hands.
+    # Co-pilot mode (CIV_MCP_COPILOT=1): add the copilot_* tools and make the
+    # ones that would take the game out of a human player's hands refuse.
     withheld = copilot_tools.configure(mcp)
     if withheld:
-        log.info("Co-pilot mode: withheld tools %s", withheld)
+        log.info("Co-pilot mode: tools turned off %s", withheld)
 
     mcp.run(transport="stdio")

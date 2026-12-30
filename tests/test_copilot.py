@@ -9,6 +9,7 @@ import socket
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
+from mcp import Client
 from mcp.server.mcpserver import MCPServer
 
 from civ_mcp import lua as lq
@@ -965,7 +966,7 @@ class TestTools:
         text = tools.narrate_status(
             DisplayState().snapshot(), {"end_turn": ["end_turn"]}
         )
-        assert "Withheld while a person plays: end_turn." in text
+        assert "Off while a person plays: end_turn." in text
 
 
 # ---------------------------------------------------------------------------
@@ -976,15 +977,26 @@ REAL_TOOLS = {t.name for t in run(server.mcp.list_tools())}
 GATED = {name for group in tools.HUMAN_PLAY_GATES.values() for name in group}
 
 
-def stand_in_server() -> MCPServer:
-    """A server with the real tool names, so the real one is never edited."""
-    mcp = MCPServer("stand-in")
+CALLED: list[str] = []
 
-    async def noop() -> str:
-        return ""
+
+def stand_in_server() -> MCPServer:
+    """A server with the real tool names, so the real one is never edited.
+
+    Each stand-in records that it ran, as the real tool would reach the game.
+    """
+    mcp = MCPServer("stand-in")
+    CALLED.clear()
+
+    def make(name: str):
+        async def tool(save_name: str = "") -> str:
+            CALLED.append(name)
+            return f"{name} ran"
+
+        return tool
 
     for name in sorted(REAL_TOOLS):
-        mcp.add_tool(noop, name=name, description=name)
+        mcp.add_tool(make(name), name=name, description=f"Does {name}.")
     return mcp
 
 
@@ -992,9 +1004,29 @@ def names(mcp: MCPServer) -> set[str]:
     return {t.name for t in run(mcp.list_tools())}
 
 
+def call(mcp: MCPServer, name: str, args: dict | None = None) -> str:
+    async def go() -> str:
+        async with Client(mcp) as client:
+            result = await client.call_tool(name, args or {})
+            return result.content[0].text
+
+    return run(go())
+
+
+COPILOT_TOOL_NAMES = {
+    "copilot_status",
+    "copilot_show_panel",
+    "copilot_highlight_tiles",
+    "copilot_pin_recommendation",
+    "copilot_clear",
+    "copilot_set_autonomy",
+}
+
+
 class TestToolGating:
     def test_the_table_names_real_tools(self):
         assert GATED <= REAL_TOOLS
+        assert set(tools.HUMAN_PLAY_GATES) == set(tools.GATE_REASONS)
         assert set(tools.HUMAN_PLAY_GATES) == {
             "end_turn",
             "popups",
@@ -1017,30 +1049,84 @@ class TestToolGating:
 
     def test_default_mode_is_unchanged(self):
         mcp = stand_in_server()
+        before = {t.name: t.description for t in run(mcp.list_tools())}
         assert tools.configure(mcp, {}) == {}
         assert tools.configure(mcp, {"CIV_MCP_COPILOT": "0"}) == {}
         # Opt-ins mean nothing without co-pilot mode.
         assert tools.configure(mcp, {"CIV_MCP_COPILOT_ALLOW": "end_turn"}) == {}
-        assert names(mcp) == REAL_TOOLS
+        assert {t.name: t.description for t in run(mcp.list_tools())} == before
+        assert call(mcp, "end_turn") == "end_turn ran"
+        assert len(REAL_TOOLS) == 76
         assert not any(n.startswith("copilot_") for n in REAL_TOOLS)
 
-    def test_copilot_mode_hides_the_gated_tools_and_adds_its_own(self):
+    def test_the_real_server_is_untouched_by_default(self):
+        assert tools.configure(server.mcp, {}) == {}
+        listed = run(server.mcp.list_tools())
+        assert {t.name for t in listed} == REAL_TOOLS
+        assert not any("OFF while" in t.description for t in listed)
+        assert server.mcp.instructions == tools.DEFAULT_INSTRUCTIONS
+
+    def test_gated_tools_stay_listed_and_refuse(self):
         mcp = stand_in_server()
         withheld = tools.configure(mcp, {"CIV_MCP_COPILOT": "1"})
         assert withheld == {g: list(t) for g, t in tools.HUMAN_PLAY_GATES.items()}
-        now = names(mcp)
-        assert not (GATED & now)
-        assert now - REAL_TOOLS == {
-            "copilot_status",
-            "copilot_show_panel",
-            "copilot_highlight_tiles",
-            "copilot_pin_recommendation",
-            "copilot_clear",
-            "copilot_set_autonomy",
+        assert names(mcp) == REAL_TOOLS | COPILOT_TOOL_NAMES
+
+        for group, gated in tools.HUMAN_PLAY_GATES.items():
+            for name in gated:
+                reply = call(mcp, name, {"save_name": "x"})
+                assert reply == tools.refusal_message(name, group)
+                assert reply.startswith(f"{name} is off: a person is playing")
+                assert "Nothing was done" in reply
+                assert f"CIV_MCP_COPILOT_ALLOW={group}" in reply
+                assert len(reply) < 260  # short enough to relay aloud
+        assert CALLED == []  # not one of them reached its real body
+
+        # Everything else, run_lua included, still runs.
+        assert call(mcp, "get_units") == "get_units ran"
+        assert call(mcp, "run_lua") == "run_lua ran"
+        assert call(mcp, "unit_action") == "unit_action ran"
+        assert CALLED == ["get_units", "run_lua", "unit_action"]
+
+    def test_the_real_tool_bodies_are_never_entered(self, monkeypatch):
+        """The server's own functions, on a server with no game behind it.
+
+        Any of them that got as far as its first line would fail on the
+        missing lifespan context, and _logged would have been called.
+        """
+        logged = []
+        monkeypatch.setattr(server, "_logged", lambda *a, **k: logged.append(a))
+        monkeypatch.setattr(server, "_get_game", lambda ctx: logged.append(ctx))
+        mcp = MCPServer("real functions, no game")
+        for name in sorted(GATED):
+            mcp.add_tool(getattr(server, name))
+        tools.configure(mcp, {"CIV_MCP_COPILOT": "1"})
+        real = {t.name: t for t in run(server.mcp.list_tools())}
+        listed = {t.name: t for t in run(mcp.list_tools())}
+        args = {
+            "end_turn": dict.fromkeys(
+                ("tactical", "strategic", "tooling", "planning", "hypothesis"), "x"
+            ),
+            "load_save": {"save_index": 1},
+            "load_game_save": {"save_name": "x"},
+            "respond_to_diplomacy": {"other_player_id": 1, "response": "POSITIVE"},
+            "respond_to_trade": {"other_player_id": 1, "accept": True},
         }
-        assert REAL_TOOLS - now == GATED
-        # run_lua and the read tools are as they were.
-        assert {"run_lua", "get_units", "get_game_overview", "list_saves"} <= now
+        for name in sorted(GATED):
+            assert listed[name].input_schema == real[name].input_schema
+            assert "is off" in call(mcp, name, args.get(name))
+        assert logged == []
+
+    def test_a_refusing_tool_keeps_its_arguments_and_says_it_is_off(self):
+        plain = {t.name: t for t in run(stand_in_server().list_tools())}
+        mcp = stand_in_server()
+        tools.configure(mcp, {"CIV_MCP_COPILOT": "1"})
+        gated = {t.name: t for t in run(mcp.list_tools())}
+        for name in GATED:
+            assert gated[name].input_schema == plain[name].input_schema
+            assert gated[name].description.startswith("OFF while a person is playing")
+            assert gated[name].description.endswith(f"Does {name}.")
+        assert gated["get_units"].description == "Does get_units."
 
     @pytest.mark.parametrize("group", sorted(tools.HUMAN_PLAY_GATES))
     def test_each_opt_in_restores_its_group_only(self, group):
@@ -1048,16 +1134,53 @@ class TestToolGating:
         env = {"CIV_MCP_COPILOT": "1", "CIV_MCP_COPILOT_ALLOW": f" {group.upper()} "}
         withheld = tools.configure(mcp, env)
         assert group not in withheld
-        back = set(tools.HUMAN_PLAY_GATES[group])
-        assert back <= names(mcp)
-        assert not ((GATED - back) & names(mcp))
+        allowed = set(tools.HUMAN_PLAY_GATES[group])
+        for name in sorted(GATED):
+            reply = call(mcp, name)
+            if name in allowed:
+                assert reply == f"{name} ran"
+            else:
+                assert "is off" in reply
+        assert sorted(CALLED) == sorted(allowed)
+        listed = {t.name: t.description for t in run(mcp.list_tools())}
+        assert all(listed[name] == f"Does {name}." for name in allowed)
 
     def test_all_opt_ins_restore_everything(self):
         mcp = stand_in_server()
         allow = ",".join(tools.HUMAN_PLAY_GATES)
         env = {"CIV_MCP_COPILOT": "1", "CIV_MCP_COPILOT_ALLOW": allow}
         assert tools.configure(mcp, env) == {}
-        assert REAL_TOOLS <= names(mcp)
+        for name in sorted(GATED):
+            assert call(mcp, name) == f"{name} ran"
+
+    def test_a_gated_tool_removed_by_another_switch_is_skipped(self):
+        mcp = stand_in_server()
+        mcp.remove_tool("dismiss_popup")
+        tools.configure(mcp, {"CIV_MCP_COPILOT": "1"})
+        assert "dismiss_popup" not in names(mcp)
+
+    def test_instructions_default(self):
+        assert tools.server_instructions({}) == tools.DEFAULT_INSTRUCTIONS
+        assert "get_game_overview" in tools.DEFAULT_INSTRUCTIONS
+
+    def test_instructions_in_copilot_mode(self):
+        text = tools.server_instructions({"CIV_MCP_COPILOT": "1"})
+        assert "a person is playing" in text and "You advise" in text
+        assert "copilot_status" in text and "side display" in text
+        for group, gated in tools.HUMAN_PLAY_GATES.items():
+            assert f"CIV_MCP_COPILOT_ALLOW={group}" in text
+            assert all(name in text for name in gated)
+        assert "Do not use run_lua" in text
+
+    def test_instructions_leave_out_groups_that_are_allowed(self):
+        env = {"CIV_MCP_COPILOT": "1", "CIV_MCP_COPILOT_ALLOW": "end_turn,popups"}
+        text = tools.server_instructions(env)
+        assert "skip_remaining_units" not in text and "dismiss_popup" not in text
+        assert "kill_game" in text and "respond_to_diplomacy" in text
+        everything = {**env, "CIV_MCP_COPILOT_ALLOW": ",".join(tools.GATE_REASONS)}
+        text = tools.server_instructions(everything)
+        assert "are off" not in text and "run_lua" not in text
+        assert "a person is playing" in text
 
     def test_copilot_tools_are_described_and_annotated(self):
         mcp = stand_in_server()

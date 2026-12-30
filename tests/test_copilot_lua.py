@@ -233,8 +233,11 @@ def test_map_respects_fog(game):
     # Land of a player we have not met is owned by "someone".
     assert m.owners[2][3] == queries.UNKNOWN_OWNER
 
-    # Ours, and met players' cities on revealed tiles. Not Memphis (never
-    # revealed) and not Pasargadae (owner not met).
+    # Ours, and met players' cities on revealed tiles: Thebes is out of sight
+    # at (4, 1), and is listed because the game's own banner refresh shows a
+    # city on any revealed plot. Not Memphis (never revealed) and not
+    # Pasargadae (owner not met, which is stricter than the game).
+    assert m.terrain[1][4].islower()
     assert {c.name for c in m.cities} == {"Amsterdam", "Nij/megen", "Thebes", "Geneva"}
 
 

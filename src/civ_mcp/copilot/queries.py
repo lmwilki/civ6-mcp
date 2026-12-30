@@ -326,9 +326,20 @@ def build_map_query(full_knowledge: bool = False) -> str:
     """GameCore: terrain, borders and cities of the revealed map, in one call.
 
     Fog rule: a tile the player has not revealed is "?" and carries no owner.
-    A revealed tile shows its terrain and current owner, as the in-game
-    mini-map does; an owner the player has not met is "*". Foreign cities are
-    listed only on revealed tiles and only for players that have been met.
+    A revealed tile shows its terrain and current owner; an owner the player
+    has not met is "*". Foreign cities are listed only on revealed tiles and
+    only for players that have been met.
+
+    That is the game's own rule, not an approximation of it. Its city banner
+    manager shows a banner for every city on a plot the local player has
+    revealed, and re-applies that at the start of each of the player's turns
+    (CityBannerManager.lua, OnRefreshBannerPositions, called from
+    OnPlayerTurnActivated), so a city founded in the fog on explored land
+    has its banner by the player's next turn. Its mini-map and plot tooltips
+    read the current owner of any revealed plot (MinimapPanel.lua,
+    ShowMinimapTooltips; PlotToolTip.lua). The visibility API offers only
+    IsVisible, IsRevealed and GetState per plot: there is no "last seen
+    owner" to read. Requiring the owner to be met is stricter than the game.
     ``full_knowledge`` lifts all of that and is off (see ``copilot.fog``).
     """
     return (

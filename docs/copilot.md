@@ -101,11 +101,23 @@ The existing `build_cities_query` is not used, because it removes a ghost entry 
 
 The rule: the co-pilot shows what the local player has revealed or can currently see, and nothing else.
 
-- **Map**: an unrevealed tile is blank and has no owner. A revealed tile shows terrain and current owner, as the in-game mini-map does, dimmed when out of sight. Land owned by a player who has not been met is drawn as "someone's". Foreign cities are listed only on revealed tiles and only for met players. One approximation: a city founded on a tile you revealed earlier but cannot see now is shown, where the game would show it only once seen.
+- **Map**: an unrevealed tile is blank and has no owner. A revealed tile shows terrain and current owner, as the in-game mini-map does, dimmed when out of sight. Land owned by a player who has not been met is drawn as "someone's". Foreign cities are listed only on revealed tiles and only for met players. This is what the game itself shows, checked against its UI code and a live game; see "What the game shows in fog" below.
 - **Threats**: units on tiles in view right now, belonging to barbarians or a player you are at war with, within 5 tiles of one of your cities.
 - **Victory watch and empire warnings**: met players only.
 
 The switch for a later full-knowledge mode is `civ_mcp/copilot/fog.py`: `FULL_KNOWLEDGE = False`. Nothing sets it and there is no environment variable for it. Today only the map query honours it.
+
+### What the game shows in fog
+
+The map follows the game's own UI rather than a guess at it.
+
+- **Cities.** `CityBannerManager.lua` (`DLC/Expansion2/UI/CityBanners/`, and the base game's copy) has `OnRefreshBannerPositions`, which walks every city of every player and shows its banner when the plot is visible or merely revealed. `OnPlayerTurnActivated` calls it at the start of each of the local player's turns. So a city founded in the fog on land you explored earlier has its banner by your next turn, and the map, which is read at the start of your turn, lists the same cities. On the live game (turn 203) the game's banner manager was showing 33 foreign banners, 5 on plots in view and 28 on revealed plots out of sight, none hidden on a revealed plot; the map query listed the same 33. Showing only cities in view would have drawn 5.
+- **Borders.** The game's mini-map tooltip (`MinimapPanel.lua`, `ShowMinimapTooltips`) and plot tooltip (`PlotToolTip.lua`) read `plot:GetOwner()`, the current owner, for any revealed plot, and the tooltip names the owning city. The map does the same.
+- **No "last seen" state.** The visibility object offers `IsVisible`, `IsRevealed` and `GetState` per plot. Nothing in the game's Lua reads a remembered owner or a "city was seen" flag, so there is nothing stricter to query.
+
+The map is stricter than the game in one way: it names a foreign city or owner only for players you have met.
+
+Not checked on a live game: a city actually being founded in the fog and its banner appearing next turn. That part rests on the UI code above.
 
 The existing advisors are not shown on the page, because some of them read past the fog:
 
@@ -115,7 +127,15 @@ The existing advisors are not shown on the page, because some of them read past 
 
 ## Tools that act for the player
 
-With `CIV_MCP_COPILOT=1` the server removes the tools in `copilot/tools.py` `HUMAN_PLAY_GATES` unless `CIV_MCP_COPILOT_ALLOW` lists their group, and does not start the popup watcher or camera controller. `run_lua` is unchanged and keeps its own switch.
+With `CIV_MCP_COPILOT=1` the tools in `copilot/tools.py` `HUMAN_PLAY_GATES` stay listed but are turned off unless `CIV_MCP_COPILOT_ALLOW` lists their group. A call to one returns a short message, for example:
+
+> end_turn is off: a person is playing this game and it would end the turn or use up units' moves for them. Nothing was done. To allow it, set CIV_MCP_COPILOT_ALLOW=end_turn in the MCP server's environment and restart the server.
+
+The gate swaps the tool's function for the refusal, from the one table, so none of the real tool runs: no game call, no tool log, no diary entry, no telemetry. The tool keeps its name and arguments, and its description starts with "OFF while a person is playing". With the group allowed the tool is left exactly as it is in normal mode.
+
+The server's instructions change too: they tell the agent that a person is playing, that it advises and drives the side display, which tools are off and how each group is allowed, and not to use `run_lua` to do what a tool that is off would have done. `run_lua` itself is unchanged and keeps its own switch, so that last part is an instruction, not an enforcement.
+
+The server also does not start the popup watcher or camera controller.
 
 Left as they are, and worth knowing about:
 

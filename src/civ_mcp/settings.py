@@ -96,7 +96,7 @@ def copilot_enabled(environ: Mapping[str, str] | None = None) -> bool:
     """Whether the MCP server runs in co-pilot mode (a human is playing).
 
     Off by default. On, the server adds the copilot_* tools, does not start
-    the popup watcher or the camera controller, and withholds the tools that
+    the popup watcher or the camera controller, and turns off the tools that
     would take the game out of the player's hands (see
     ``civ_mcp.copilot.tools.HUMAN_PLAY_GATES``).
     """

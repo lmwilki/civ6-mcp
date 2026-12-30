@@ -10,6 +10,11 @@ is a product decision, not a debugging aid. Code that filters by fog asks
 ``full_knowledge()`` and passes the answer down to the Lua builders, so
 this file is the only place to change.
 
+What "revealed" allows is taken from the game's own UI: it shows the banner
+of any city on a revealed plot and reports the current owner of any revealed
+plot, so the mini-map does the same and no more (see
+``queries.build_map_query``).
+
 Today only the mini-map query honours the switch. The threat scan and the
 turn checks are fog-correct by construction and have no full-knowledge
 variant.
