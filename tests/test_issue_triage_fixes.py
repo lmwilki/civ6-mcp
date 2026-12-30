@@ -7,6 +7,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
+
 from civ_mcp import end_turn, game_lifecycle
 from civ_mcp import lua as lq
 from civ_mcp.game_state import GameState
@@ -121,3 +123,88 @@ class TestResendAfterDismissal:
         assert end_turn._dismissal_needs_resend(
             "Dismissed: BoostUnlockedPopup, AdvisorPopup"
         )
+
+
+# A ranged unit at (5,5) with range 2 and a barbarian two tiles away at (7,5).
+# Anything the query asks for that is not defined here answers 0 / nothing.
+_UNITS_WORLD = """
+local function fallback(default)
+    return setmetatable({}, {__index = function() return function() return default end end})
+end
+local function rows(list)
+    return setmetatable(list, {__call = function()
+        local i = 0
+        return function() i = i + 1; return list[i] end
+    end})
+end
+local archer = setmetatable({
+    GetX = function() return 5 end, GetY = function() return 5 end,
+    GetID = function() return 65536 end, GetType = function() return 1 end,
+    GetName = function() return "Archer" end, GetOwner = function() return 0 end,
+    GetMovesRemaining = function() return 2 end,
+    GetGreatPerson = function() return nil end,
+}, {__index = function() return function() return 0 end end})
+local barbarian = setmetatable({
+    GetOwner = function() return 63 end, GetType = function() return 2 end,
+    GetMaxDamage = function() return 100 end, GetDamage = function() return 40 end,
+}, {__index = function() return function() return 0 end end})
+Game = { GetLocalPlayer = function() return 0 end }
+Locale = { Lookup = function(s) return s end }
+local unitRows = rows({})
+unitRows[1] = { Index = 1, UnitType = "UNIT_ARCHER", Combat = 15, RangedCombat = 25, Range = 2 }
+unitRows[2] = { Index = 2, UnitType = "UNIT_WARRIOR", Combat = 20, RangedCombat = 0, Range = 0 }
+GameInfo = setmetatable({ Units = unitRows }, {__index = function() return rows({}) end})
+Players = { [0] = {
+    GetUnits = function() return { Members = function()
+        local done = false
+        return function() if not done then done = true; return 1, archer end end
+    end } end,
+    GetDiplomacy = function() return { IsAtWarWith = function() return false end } end,
+} }
+Map = setmetatable({
+    GetPlotDistance = function(x1, y1, x2, y2) return math.max(math.abs(x1 - x2), math.abs(y1 - y2)) end,
+    GetUnitsAt = function(x, y)
+        if x == 7 and y == 5 then
+            return { Units = function()
+                local done = false
+                return function() if not done then done = true; return barbarian end end
+            end }
+        end
+    end,
+}, {__index = function() return function() return nil end end})
+UnitOperationTypes = setmetatable({}, {__index = function() return 1 end})
+UnitCommandTypes = setmetatable({}, {__index = function() return 1 end})
+"""
+
+
+def _run_units_query(unit_manager: str) -> str:
+    lupa = pytest.importorskip("lupa.lua51")
+    lua = lupa.LuaRuntime(unpack_returned_tuples=True)
+    lines: list[str] = []
+    lua.globals().print = lambda *v: lines.append("\t".join(str(x) for x in v))
+    lua.execute(_UNITS_WORLD + unit_manager)
+    lua.execute(lq.build_units_query())
+    return "\n".join(lines)
+
+
+class TestUnitsQueryOutsideInGame:
+    TARGET = "UNIT_WARRIOR@7,5(60hp)"
+
+    def test_no_unit_manager_at_all(self):
+        assert self.TARGET in _run_units_query("UnitManager = nil")
+
+    def test_gamecore_unit_manager_without_can_start_operation(self):
+        # What a live game has in GameCore: the table exists, the function does not.
+        assert self.TARGET in _run_units_query("UnitManager = {}")
+
+    def test_ingame_line_of_sight_refusal_still_excludes_the_target(self):
+        out = _run_units_query(
+            "UnitManager = { CanStartOperation = function() return false end }"
+        )
+        assert self.TARGET not in out
+
+    def test_ingame_line_of_sight_ok_lists_the_target(self):
+        out = _run_units_query(
+            "UnitManager = { CanStartOperation = function() return true end }"
+        )
+        assert self.TARGET in out
