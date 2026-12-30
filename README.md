@@ -52,6 +52,8 @@ Enable the FireTuner debug interface and configure recommended settings:
 ~/.local/share/aspyr-media/Sid Meier's Civilization VI/AppOptions.txt
 ```
 
+That is the native Linux port. If you run the Windows build under Proton, the file is inside the Proton prefix instead; see the Linux notes below.
+
 <details>
 <summary><strong>Windows: additional setup</strong></summary>
 
@@ -70,7 +72,11 @@ The SDK is only needed if you want Firaxis's own `FireTuner.exe` GUI. To install
 <details>
 <summary><strong>Linux: additional notes</strong></summary>
 
-- The **native Linux port** is required — the FireTuner debug interface is built into the native binary. Proton/Wine builds do not expose it.
+- The tuner works with the **native Linux port**. The Windows build under Proton has also been reported to work (GE-Proton; stock Proton is untested, see [#50](https://github.com/lmwilki/civ6-mcp/issues/50)). Under Proton, `AppOptions.txt` is inside the Proton prefix, not the `aspyr-media` path above:
+  ```
+  ~/.local/share/Steam/steamapps/compatdata/289070/pfx/drive_c/users/steamuser/AppData/Local/Firaxis Games/Sid Meier's Civilization VI/AppOptions.txt
+  ```
+  Save loading and launch automation have only been tested with the native port.
 - The game runs as a single `Civ6` process launched via Steam Linux Runtime (scout-on-soldier).
 - GUI automation (OCR-based menu navigation) requires **X11**. On Wayland, the game typically runs under XWayland which should work, but a native X11 session is most reliable.
 </details>
