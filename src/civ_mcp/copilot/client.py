@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 import urllib.error
 import urllib.request
 from typing import Any
@@ -35,6 +36,12 @@ def not_running_message() -> str:
 
 
 def _request(method: str, path: str, payload: dict[str, Any] | None, timeout: float):
+    # Windows takes about two seconds to report a refused loopback connection.
+    # A local daemon that is up accepts at once, so look first and give up fast.
+    try:
+        socket.create_connection(settings.copilot_endpoint(), timeout=0.5).close()
+    except OSError as e:
+        raise DaemonUnavailable(str(e)) from e
     data = None
     headers = {"Accept": "application/json"}
     if payload is not None:

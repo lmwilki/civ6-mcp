@@ -96,6 +96,7 @@ class CopilotDaemon:
         self._turn_active = True
         self._last_gather = 0.0
         self._failed_at = 0.0
+        self._lost_reason = ""
         self._last_hook_try = 0.0
         self._force = False
         self._wake = asyncio.Event()
@@ -165,10 +166,13 @@ class CopilotDaemon:
                 "Start civ-mcp-broker, then Civilization VI.",
                 False,
             )
-        log.info("Waiting for the game: %s", reason)
+        if reason != self._lost_reason:  # say it once, not every retry
+            log.info("Waiting for the game: %s", reason)
+            self._lost_reason = reason
 
     async def _on_tick(self, tick: queries.Tick) -> None:
         conn = self.gs.conn
+        self._lost_reason = ""
         self.state.set_connection(
             CONNECTED,
             "Connected through the tuner broker."

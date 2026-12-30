@@ -371,6 +371,27 @@ def _web_server(gs: GameState) -> uvicorn.Server | None:
     return uvicorn.Server(uvi_config)
 
 
+def _start_spectator_services(
+    camera: CameraController, popup_watcher: PopupWatcher
+) -> bool:
+    """Start the camera controller and popup watcher, unless a person is playing.
+
+    In co-pilot mode (CIV_MCP_COPILOT=1) closing the player's popups after a
+    second and moving their camera would fight them, so neither starts. Both
+    objects still exist, and a tool that queues a camera hop does so
+    harmlessly. Returns whether they were started.
+    """
+    if copilot_enabled():
+        log.info(
+            "%s is set: popup watcher and camera controller not started",
+            COPILOT_ENV,
+        )
+        return False
+    camera.start()
+    popup_watcher.start()
+    return True
+
+
 @asynccontextmanager
 async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
     conn = GameConnection()
@@ -413,16 +434,7 @@ async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
     camera = CameraController(conn)
     popup_watcher = PopupWatcher(conn)
     watchdog = GameOverWatchdog(gs, logger)
-    if copilot_enabled():
-        # A person is playing: closing their popups after a second and
-        # moving their camera would fight them. Both objects still exist, so
-        # tools that queue a camera hop do so harmlessly.
-        log.info(
-            "%s is set: popup watcher and camera controller not started", COPILOT_ENV
-        )
-    else:
-        camera.start()
-        popup_watcher.start()
+    _start_spectator_services(camera, popup_watcher)
     watchdog.start()
 
     # Start the web dashboard API as a background task, only when

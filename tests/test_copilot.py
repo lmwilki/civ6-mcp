@@ -1,0 +1,1146 @@
+"""Co-pilot mode: display state, brief, daemon loop, HTTP API, tools, gating."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import socket
+
+import pytest
+import uvicorn
+from fastapi.testclient import TestClient
+from mcp.server.mcpserver import MCPServer
+
+from civ_mcp import lua as lq
+from civ_mcp import server, settings
+from civ_mcp.connection import LuaError
+from civ_mcp.copilot import brief as brief_mod
+from civ_mcp.copilot import orders as orders_mod
+from civ_mcp.copilot import queries, tools
+from civ_mcp.copilot.app import close_streams, create_app
+from civ_mcp.copilot.brief import BriefBuilder
+from civ_mcp.copilot.daemon import CopilotDaemon, game_id
+from civ_mcp.copilot.state import CONNECTED, NO_GAME, WAITING, DisplayState
+from civ_mcp.game_state import GameState
+
+BASE = "http://127.0.0.1:43181"
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+# ---------------------------------------------------------------------------
+# A fake game: canned replies picked by what the Lua asks for
+# ---------------------------------------------------------------------------
+
+EMPIRE = [
+    "ME|0|Netherlands|Wilhelmina|CIVILIZATION_NETHERLANDS",
+    "TURN|206|Atomic Era|1",
+    "RES||-1|Cold War|4",
+    "CITY|1|Amsterdam|61|34|26||-1|100.0|27.0",
+    "CITY|2|Nijmegen|59|29|17|Industrial Zone|2|100.0|29.0",
+    "CITY|3|Utrecht|56|32|12|Spaceport|8|100.0|27.0",
+    "CITY|4|Ratumacos|66|15|9|Walls|1|24.0|-6.0",
+    "WAR|3,63",
+]
+OVERVIEW = [
+    "206|0|Netherlands|Wilhelmina|50.0|-10.0|300.0|200.0|10.0|None|Cold War"
+    "|4|30|900|100|5|64|80.0|90.0"
+]
+MAP = [
+    "MAPP|0|0|Netherlands|me",
+    "MAPDIM|4|2",
+    "MAPT|0|AAb??aQq",
+    "MAPO|0|00......",
+    "MAPREV|6",
+    "MAPC|1,0,0,26,Amsterdam",
+]
+# Order matters: the first marker found in the Lua wins.
+MARKERS = (
+    ("tick", '"TICK|"'),
+    ("hooks", "CivMcpCopilot = M"),
+    ("empire", '"ME|"'),
+    ("map", '"MAPDIM|"'),
+    ("blockers", '"BLOCKING|"'),
+    ("threats", '"THREAT|"'),
+    ("overview", '"EXPLORE|"'),
+    ("trade", '"TRCAP|"'),
+    ("victory", '"DIPLO_THREAT|"'),
+    ("rivals", '"RIVAL|"'),
+    ("military", "GetMilitaryStrength"),
+)
+
+
+class FakeConn:
+    host, port, via_broker = "127.0.0.1", 43180, True
+
+    def __init__(self) -> None:
+        self.turn, self.events, self.hooks, self.active = 206, 0, -1, True
+        self.down: Exception | None = None
+        self.calls: list[tuple[str, str]] = []  # (query name, context)
+        self.sent: list[str] = []
+        self.replies: dict[str, list[str] | Exception] = {
+            "hooks": ["HOOKS|installed|8"],
+            "empire": list(EMPIRE),
+            "map": list(MAP),
+            "blockers": [
+                "BLOCKING|ENDTURN_BLOCKING_PRODUCTION|Choose Production",
+                "BLOCKING|ENDTURN_BLOCKING_SOMETHING_NEW|Read the new thing",
+            ],
+            "threats": [
+                # Barbarian two tiles from Amsterdam: hostile and close.
+                "THREAT|63|Barbarian|UNIT_MAN_AT_ARMS|63,34|60/100|CS:45|RS:0|dist:2|cs:0|uid:7",
+                # At war with player 3, but nowhere near a city.
+                "THREAT|3|Persia|UNIT_TANK|10,5|100/100|CS:80|RS:0|dist:40|cs:0|uid:8",
+                # Next to Amsterdam, but we are at peace with player 4.
+                "THREAT|4|Egypt|UNIT_KNIGHT|61,35|100/100|CS:50|RS:0|dist:1|cs:0|uid:9",
+            ],
+            "overview": list(OVERVIEW),
+            "trade": ["TRCAP|7|6"],
+            "victory": ["DIPLO_THREAT|Egypt|18"],
+            "rivals": [],
+            "military": ["100"],
+        }
+
+    def names(self) -> list[str]:
+        return [name for name, _ in self.calls]
+
+    async def _reply(self, lua: str, context: str) -> list[str]:
+        if self.down is not None:
+            raise self.down
+        name = next((n for n, marker in MARKERS if marker in lua), None)
+        assert name is not None, f"unexpected Lua: {lua[:120]}"
+        self.calls.append((name, context))
+        self.sent.append(lua)
+        if name == "tick":
+            return [
+                f"TICK|{self.turn}|0|1793322117|{int(self.active)}"
+                f"|{self.hooks}|{self.events}"
+            ]
+        if name == "hooks":
+            self.hooks = queries.HOOKS_VERSION
+        reply = self.replies[name]
+        if isinstance(reply, Exception):
+            raise reply
+        return list(reply)
+
+    async def execute_read(self, lua: str, timeout: float = 5.0) -> list[str]:
+        return await self._reply(lua, "gamecore")
+
+    async def execute_write(self, lua: str, timeout: float = 5.0) -> list[str]:
+        return await self._reply(lua, "ingame")
+
+
+def make_daemon(tmp_path, **kw) -> tuple[CopilotDaemon, FakeConn, DisplayState]:
+    conn = FakeConn()
+    state = DisplayState()
+    daemon = CopilotDaemon(state, GameState(conn), orders_dir=tmp_path, **kw)
+    return daemon, conn, state
+
+
+def card(brief: dict, card_id: str) -> dict:
+    return next(c for c in brief["cards"] if c["id"] == card_id)
+
+
+# ---------------------------------------------------------------------------
+# Display state
+# ---------------------------------------------------------------------------
+
+
+class TestDisplayState:
+    def test_changes_bump_seq_and_notify_and_repeats_do_not(self):
+        s = DisplayState()
+        seen = []
+        s.subscribe(lambda: seen.append(s.seq))
+        s.show_panel("advice", "Build walls", "Barbarians are close.")
+        s.show_panel("advice", "Build walls", "Barbarians are close.")
+        assert s.set_connection(WAITING, "x") is True
+        assert s.set_connection(WAITING, "x") is False
+        assert seen == [1, 2]
+
+    def test_panel_is_replaced_by_name(self):
+        s = DisplayState()
+        s.show_panel("advice", "One", "a")
+        s.show_panel("advice", "Two", items=["x", "y"])
+        assert [p["title"] for p in s.snapshot()["panels"]] == ["Two"]
+        assert s.snapshot()["panels"][0]["items"] == ["x", "y"]
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ("", "Title", "body"),
+            ("name", "", "body"),
+            ("name", "Title", ""),  # neither body nor items
+            ("name", "T" * 81, "body"),
+            ("name", "Title", "b" * 2001),
+            ("name", "Title", 7),
+        ],
+    )
+    def test_panel_validation(self, args):
+        with pytest.raises(ValueError):
+            DisplayState().show_panel(*args)
+
+    def test_panel_limit(self):
+        s = DisplayState()
+        for i in range(6):
+            s.show_panel(f"p{i}", "T", "b")
+        with pytest.raises(ValueError, match="clear one first"):
+            s.show_panel("p6", "T", "b")
+        s.show_panel("p0", "Still fine", "replacing is not adding")
+
+    def test_highlights_merge_by_tile_and_replace(self):
+        s = DisplayState()
+        s.highlight_tiles([{"x": 1, "y": 2, "label": "A", "kind": "suggest"}])
+        s.highlight_tiles([{"x": 1, "y": 2, "label": "B"}, {"x": 3, "y": 4}])
+        assert s.highlights == [
+            {"x": 1, "y": 2, "label": "B", "kind": "info"},
+            {"x": 3, "y": 4, "label": "", "kind": "info"},
+        ]
+        s.highlight_tiles([{"x": 9, "y": 9, "kind": "nonsense"}], replace=True)
+        assert s.highlights == [{"x": 9, "y": 9, "label": "", "kind": "info"}]
+
+    @pytest.mark.parametrize(
+        "tiles",
+        [
+            "nope",
+            [{"x": 1}],
+            [{"x": "1", "y": 2}],
+            [{"x": -1, "y": 2}],
+            [{"x": True, "y": 2}],
+            [{"x": 1, "y": 2, "label": "L" * 25}],
+        ],
+    )
+    def test_tile_validation(self, tiles):
+        with pytest.raises(ValueError):
+            DisplayState().highlight_tiles(tiles)
+
+    def test_recommendation_counts_down_and_expires(self):
+        s = DisplayState()
+        s.set_turn(10)
+        rec = s.pin_recommendation("Settle the coast", ttl_turns=2)
+        assert (rec["id"], rec["turns_left"]) == ("r1", 2)
+        s.set_turn(11)
+        assert s.snapshot()["recommendations"][0]["turns_left"] == 1
+        s.set_turn(12)
+        assert s.snapshot()["recommendations"] == []
+
+    def test_recommendation_pinned_before_a_turn_is_known(self):
+        s = DisplayState()
+        s.pin_recommendation("Explore east", ttl_turns=3)
+        assert s.snapshot()["recommendations"][0]["turns_left"] == 3
+        s.set_turn(50)
+        assert s.snapshot()["recommendations"][0]["turns_left"] == 3
+        s.set_turn(52)
+        assert s.snapshot()["recommendations"][0]["turns_left"] == 1
+
+    def test_reloading_an_earlier_turn_restarts_the_count(self):
+        s = DisplayState()
+        s.set_turn(100)
+        s.pin_recommendation("Hold the line", ttl_turns=3)
+        s.set_turn(90)
+        assert s.snapshot()["recommendations"][0]["turns_left"] == 3
+
+    @pytest.mark.parametrize("ttl", [0, -1, 101, "3", True, 1.5])
+    def test_ttl_validation(self, ttl):
+        with pytest.raises(ValueError):
+            DisplayState().pin_recommendation("T", ttl_turns=ttl)
+
+    def test_clear_scopes(self):
+        s = DisplayState()
+        s.show_panel("a", "A", "x")
+        s.show_panel("b", "B", "x")
+        s.highlight_tiles([{"x": 1, "y": 1}])
+        r1 = s.pin_recommendation("one")
+        s.pin_recommendation("two")
+        assert s.clear("panel:a") == {
+            "panels": 1,
+            "highlights": 0,
+            "recommendations": 0,
+        }
+        assert s.clear(f"recommendation:{r1['id']}")["recommendations"] == 1
+        assert s.clear("highlights")["highlights"] == 1
+        before = s.seq
+        assert s.clear("highlights")["highlights"] == 0
+        assert s.seq == before  # nothing to clear, nothing pushed
+        assert s.clear("all") == {"panels": 1, "highlights": 0, "recommendations": 1}
+        with pytest.raises(ValueError, match="Unknown scope"):
+            s.clear("brief")
+
+    def test_clear_never_touches_what_the_daemon_wrote(self):
+        s = DisplayState()
+        s.set_brief({"turn": 1})
+        s.set_map({"width": 1})
+        s.set_orders({"autonomy": {}})
+        s.clear("all")
+        assert s.brief and s.map and s.orders
+
+    def test_a_different_game_clears_agent_content(self):
+        s = DisplayState()
+        s.set_game({"game_id": "rome_1", "civ": "Rome"})
+        s.show_panel("a", "A", "x")
+        s.pin_recommendation("one")
+        s.set_brief({"turn": 5})
+        s.set_game({"game_id": "rome_1", "civ": "Rome"})  # same game: kept
+        assert s.panels
+        s.set_game({"game_id": "egypt_2", "civ": "Egypt"})
+        snap = s.snapshot()
+        assert snap["panels"] == [] and snap["recommendations"] == []
+        assert snap["brief"] is None and snap["game"]["civ"] == "Egypt"
+
+    def test_snapshot_says_fog_is_respected(self):
+        assert DisplayState().snapshot()["fog"] == "player_view"
+
+
+# ---------------------------------------------------------------------------
+# Brief
+# ---------------------------------------------------------------------------
+
+
+class TestBrief:
+    def gather(self, conn: FakeConn | None = None, **kw):
+        conn = conn or FakeConn()
+        return run(BriefBuilder(GameState(conn)).gather(**kw)), conn
+
+    def test_cards_come_out_ranked_with_blockers_first(self):
+        b, _ = self.gather()
+        assert [c.id for c in b.cards] == list(brief_mod.CARD_ORDER)
+        assert (b.turn, b.era, b.civ) == (206, "Atomic Era", "Netherlands")
+
+    def test_blockers_in_plain_words(self):
+        b, _ = self.gather()
+        c = b.card("blockers")
+        assert c.status == "attention"
+        assert [i.text for i in c.items] == [
+            "A city needs something to build",
+            "Read the new thing",  # unknown type: the game's own wording
+        ]
+
+    def test_no_blockers_is_quiet(self):
+        conn = FakeConn()
+        conn.replies["blockers"] = ["NONE"]
+        b, _ = self.gather(conn)
+        assert b.card("blockers").status == "quiet"
+        assert b.card("blockers").summary == "Nothing is blocking the turn."
+
+    def test_cities_idle_and_finishing_soon(self):
+        b, _ = self.gather()
+        texts = [i.text for i in b.card("cities").items]
+        assert texts == [
+            "Amsterdam is building nothing",
+            "Ratumacos finishes Walls this turn",
+            "Nijmegen finishes Industrial Zone in 2 turns",
+        ]  # Utrecht, 8 turns out, is not mentioned
+        assert b.card("cities").summary == "1 city idle, 2 finishing soon"
+
+    def test_many_idle_cities_fold_into_one_row(self):
+        conn = FakeConn()
+        conn.replies["empire"] = EMPIRE[:3] + [
+            f"CITY|{i}|City{i}|{i}|1|5||-1|100.0|1.0" for i in range(5)
+        ]
+        b, _ = self.gather(conn)
+        (item,) = b.card("cities").items
+        assert item.text == "5 cities are building nothing"
+        assert item.detail.startswith("City0, City1")
+
+    def test_research_unset_and_running(self):
+        b, _ = self.gather()
+        c = b.card("research")
+        assert [i.text for i in c.items] == ["No technology chosen"]
+        assert c.summary == "Cold War, 4 turns"
+
+    def test_threats_are_hostile_units_near_a_city(self):
+        b, _ = self.gather()
+        (t,) = b.threats
+        assert (t.unit, t.owner, t.city, t.distance) == (
+            "Man At Arms",
+            "Barbarian",
+            "Amsterdam",
+            2,
+        )
+        (item,) = b.card("threats").items
+        assert item.text == "Barbarian Man At Arms 2 tiles from Amsterdam"
+        assert (item.detail, item.x, item.y) == ("60/100 HP", 63, 34)
+
+    def test_trade_and_empire_warnings_split(self):
+        b, _ = self.gather()
+        trade = b.card("trade")
+        assert trade.summary == "6 of 7 routes running"
+        assert trade.items[0].text == "1 trade route slot unused"
+        empire = [i.text for i in b.card("empire").items]
+        assert any(t.startswith("Loyalty crisis: Ratumacos") for t in empire)
+        assert any(t.startswith("Deficit: Gold -10/t") for t in empire)
+        assert not any("TRADE" in t.upper() for t in empire)
+
+    def test_victory_watch(self):
+        b, _ = self.gather()
+        c = b.card("victory")
+        assert c.status == "attention"
+        assert c.items[0].text.startswith("Diplomatic victory threat: Egypt has 18/20")
+
+    def test_a_failed_query_costs_one_card_not_the_brief(self):
+        conn = FakeConn()
+        conn.replies["threats"] = LuaError("ERR:Runtime Error: boom")
+        b, _ = self.gather(conn)
+        assert b.card("threats").status == "unavailable"
+        assert b.card("blockers").status == "attention"
+        bad = [t for t in b.timings if not t.ok]
+        assert [t.query for t in bad] == ["threats"] and "boom" in bad[0].error
+
+    def test_every_query_is_timed(self):
+        b, _ = self.gather()
+        assert [t.query for t in b.timings] == [
+            "empire",
+            "blockers",
+            "threats",
+            "empire_warnings",
+            "victory_proximity",
+        ]
+
+    def test_live_refresh_reads_only_what_the_player_changes(self):
+        first, conn = self.gather()
+        conn.calls.clear()
+        conn.replies["blockers"] = ["NONE"]
+        b = run(BriefBuilder(GameState(conn)).gather(first, full=False))
+        assert conn.names() == ["empire", "blockers"]
+        assert b.card("blockers").status == "quiet"
+        assert b.card("threats") == first.card("threats")  # carried over
+        assert b.threats == first.threats
+        assert [c.id for c in b.cards] == list(brief_mod.CARD_ORDER)
+
+    def test_connection_loss_is_not_swallowed(self):
+        conn = FakeConn()
+        conn.down = ConnectionError("gone")
+        with pytest.raises(ConnectionError):
+            run(BriefBuilder(GameState(conn)).gather())
+
+    def test_hex_distance(self):
+        d = brief_mod.hex_distance
+        assert d(5, 5, 5, 5) == 0
+        # The six neighbours of an odd row and of an even row.
+        for x, y in [(6, 5), (4, 5), (5, 4), (6, 4), (5, 6), (6, 6)]:
+            assert d(5, 5, x, y) == 1
+        for x, y in [(5, 4), (3, 4), (4, 3), (3, 3), (4, 5), (3, 5)]:
+            assert d(4, 4, x, y) == 1
+        assert d(0, 0, 0, 4) == 4
+        assert d(0, 0, 83, 0) == 83
+        assert d(0, 0, 83, 0, width=84) == 1  # the map wraps east-west
+
+    def test_warning_text_is_toned_down(self):
+        assert brief_mod._plain("!!! RELIGIOUS VICTORY IMMINENT: Spain") == (
+            "Religious victory imminent: Spain"
+        )
+        assert brief_mod._plain("Science race: Korea has 1/4") == (
+            "Science race: Korea has 1/4"
+        )
+
+
+# ---------------------------------------------------------------------------
+# The daemon loop
+# ---------------------------------------------------------------------------
+
+# Words that would mean the daemon acted on the game rather than read it.
+FORBIDDEN = (
+    "RequestOperation",
+    "RequestCommand",
+    "RequestAction",
+    "LookAtPlot",
+    "SelectUnit",
+    "Dismiss(",
+    "RemoveAt",
+    "SetHide",
+    "UI.",
+    "Network.",
+    "ACTION_ENDTURN",
+)
+
+
+class TestDaemon:
+    def test_first_step_fills_the_display(self, tmp_path):
+        d, conn, state = make_daemon(tmp_path)
+        run(d.step())
+        snap = state.snapshot()
+        assert snap["connection"]["state"] == CONNECTED
+        assert snap["game"] == {
+            "civ": "Netherlands",
+            "leader": "Wilhelmina",
+            "civ_type": "CIVILIZATION_NETHERLANDS",
+            "seed": 1793322117,
+            "game_id": "netherlands_1793322117",
+        }
+        assert snap["turn"] == 206 and snap["brief"]["turn"] == 206
+        assert state.map["width"] == 4 and state.map["turn"] == 206
+        assert snap["map_rev"] == 1
+        assert snap["orders"]["autonomy"] == orders_mod.DEFAULT_AUTONOMY
+        assert snap["orders"]["automation_active"] is False
+        assert conn.names()[:2] == ["tick", "hooks"] and conn.names()[-1] == "map"
+
+    def test_an_unchanged_game_costs_one_tiny_read_per_tick(self, tmp_path):
+        d, conn, state = make_daemon(tmp_path)
+        run(d.step())
+        conn.calls.clear()
+        seq = state.seq
+        run(d.step())
+        run(d.step())
+        assert conn.calls == [("tick", "gamecore"), ("tick", "gamecore")]
+        assert state.seq == seq
+
+    def test_a_game_event_triggers_a_light_reread(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("civ_mcp.copilot.daemon.LIVE_MIN_GAP", 0.0)
+        d, conn, state = make_daemon(tmp_path)
+        run(d.step())
+        conn.calls.clear()
+        conn.events += 3  # the player chose production
+        conn.replies["blockers"] = ["NONE"]
+        run(d.step())
+        assert conn.names() == ["tick", "empire", "blockers"]
+        assert card(state.brief, "blockers")["status"] == "quiet"
+        assert state.map_rev == 1  # the map is per turn, not per event
+
+    def test_a_new_turn_gathers_everything_once(self, tmp_path):
+        d, conn, state = make_daemon(tmp_path)
+        run(d.step())
+        state.pin_recommendation("Short-lived", ttl_turns=1)
+        conn.calls.clear()
+        conn.turn = 207
+        conn.replies["empire"] = [
+            line.replace("TURN|206", "TURN|207") for line in EMPIRE
+        ]
+        run(d.step())
+        assert conn.names() == [
+            "tick",
+            "empire",
+            "blockers",
+            "threats",
+            "overview",
+            "trade",
+            "victory",
+            "map",
+        ]
+        assert state.turn == 207 and state.map["turn"] == 207
+        assert state.snapshot()["recommendations"] == []  # it expired
+
+    def test_nothing_is_gathered_while_other_players_move(self, tmp_path):
+        d, conn, state = make_daemon(tmp_path)
+        run(d.step())
+        conn.calls.clear()
+        conn.turn, conn.active = 207, False
+        conn.events += 50  # notifications pour in during the AI turns
+        run(d.step())
+        run(d.step())
+        assert conn.names() == ["tick", "tick"]
+        assert state.turn == 206
+
+    def test_between_turns_the_page_says_so(self, tmp_path):
+        d, conn, state = make_daemon(tmp_path)
+        run(d.step())
+        conn.active = False
+        run(d.step())
+        assert state.brief["turn_active"] is False
+
+    def test_without_hooks_nothing_is_written_to_the_game(self, tmp_path):
+        d, conn, _ = make_daemon(tmp_path, use_hooks=False)
+        run(d.step())
+        assert "hooks" not in conn.names()
+
+    def test_only_reads_and_only_the_expected_contexts(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("civ_mcp.copilot.daemon.LIVE_MIN_GAP", 0.0)
+        d, conn, _ = make_daemon(tmp_path)
+        run(d.step())
+        conn.events += 1
+        run(d.step())
+        conn.turn = 210  # a multiple of five: the rival snapshot runs too
+        conn.replies["empire"] = [
+            line.replace("TURN|206", "TURN|210") for line in EMPIRE
+        ]
+        run(d.step())
+        assert {"rivals", "tick", "map", "empire"} <= set(conn.names())
+        for lua in conn.sent:
+            assert not [word for word in FORBIDDEN if word in lua], lua[:200]
+        gamecore = {name for name, ctx in conn.calls if ctx == "gamecore"}
+        assert gamecore == {"tick", "map", "threats"}
+
+    def test_game_going_away_and_coming_back(self, tmp_path):
+        d, conn, state = make_daemon(tmp_path)
+        run(d.step())
+        state.show_panel("advice", "Keep this", "through the outage")
+
+        conn.down = ConnectionError("Cannot connect to Civ 6 at 127.0.0.1:43180.")
+        assert run(d.step()) > 2  # backs off
+        snap = state.snapshot()
+        assert snap["connection"]["state"] == WAITING
+        assert "civ-mcp-broker" in snap["connection"]["detail"]
+        assert snap["brief"]["turn"] == 206 and snap["panels"]  # last view stays
+
+        conn.down = ConnectionError(
+            "Connection to the tuner broker at 127.0.0.1:43180 closed during "
+            "the handshake. Is the game running with EnableTuner=1?"
+        )
+        run(d.step())
+        assert "not answering" in state.connection["detail"]
+
+        conn.down = ConnectionError("GameCore_Tuner/InGame states not found.")
+        run(d.step())
+        assert state.connection["state"] == NO_GAME
+
+        conn.down = None
+        conn.hooks = -1  # the restarted game lost them
+        conn.calls.clear()
+        run(d.step())
+        assert state.connection["state"] == CONNECTED
+        assert "empire" in conn.names() and "map" in conn.names()
+        assert state.panels  # same game: the agent's panel is still there
+
+    def test_a_lua_error_on_the_tick_means_no_game_yet(self, tmp_path):
+        d, conn, state = make_daemon(tmp_path)
+        conn.down = LuaError("ERR:Runtime Error: Game is nil")
+        run(d.step())
+        assert state.connection["state"] == NO_GAME
+
+    def test_a_failed_empire_read_is_retried_without_hammering(self, tmp_path):
+        d, conn, state = make_daemon(tmp_path)
+        conn.replies["empire"] = LuaError("ERR: not ready")
+        run(d.step())
+        assert state.game is None
+        assert card(state.brief, "cities")["status"] == "unavailable"
+        n = len(conn.calls)
+        run(d.step())
+        assert len(conn.calls) == n + 1  # just the tick
+
+    def test_refresh_request_forces_a_full_gather(self, tmp_path):
+        d, conn, _ = make_daemon(tmp_path)
+        run(d.step())
+        conn.calls.clear()
+        d.request_refresh()
+        run(d.step())
+        assert "threats" in conn.names() and "map" in conn.names()
+
+    def test_set_autonomy_writes_the_game_file(self, tmp_path):
+        d, _, state = make_daemon(tmp_path)
+        run(d.step())
+        d.set_autonomy("end_turn", "ask")
+        path = tmp_path / "copilot_netherlands_1793322117.json"
+        assert json.loads(path.read_text())["autonomy"]["end_turn"] == "ask"
+        assert state.orders["autonomy"]["end_turn"] == "ask"
+        assert state.orders["saved"] is True
+
+    def test_game_id_matches_the_telemetry_scheme(self):
+        assert game_id("CIVILIZATION_NETHERLANDS", "17") == ("netherlands", 17)
+        assert game_id("CIVILIZATION_../X", "nil") == ("..-x".lstrip("."), 0)
+
+
+# ---------------------------------------------------------------------------
+# Standing orders
+# ---------------------------------------------------------------------------
+
+
+class TestStandingOrders:
+    def test_defaults_match_the_owners_decisions(self, tmp_path):
+        o = orders_mod.load_orders("rome", 5, tmp_path)
+        assert o.autonomy == {
+            "scouts": "do_and_report",
+            "builders": "do_and_report",
+            "trade_routes": "do_and_report",
+            "production_queues": "ask",
+            "popups": "off",
+            "end_turn": "off",
+        }
+        assert o.never_touch == {"units": [], "cities": []} and o.plans == []
+        assert o.saved is False
+        assert not list(tmp_path.iterdir())  # loading writes nothing
+        assert o.to_dict()["automation_active"] is False
+
+    def test_round_trip(self, tmp_path):
+        o = orders_mod.load_orders("rome", 5, tmp_path)
+        orders_mod.set_autonomy(o, "popups", "do_and_report", tmp_path)
+        again = orders_mod.load_orders("rome", 5, tmp_path)
+        assert again.autonomy["popups"] == "do_and_report" and again.saved
+        assert orders_mod.load_orders("rome", 6, tmp_path).autonomy["popups"] == "off"
+
+    def test_bad_names_are_refused(self, tmp_path):
+        o = orders_mod.load_orders("rome", 5, tmp_path)
+        with pytest.raises(ValueError, match="Unknown task"):
+            orders_mod.set_autonomy(o, "nukes", "ask", tmp_path)
+        with pytest.raises(ValueError, match="Unknown level"):
+            orders_mod.set_autonomy(o, "scouts", "always", tmp_path)
+        assert not list(tmp_path.iterdir())
+
+    def test_a_hand_edited_file_cannot_grant_unknown_things(self, tmp_path):
+        orders_mod.orders_path("rome", 5, tmp_path).write_text(
+            json.dumps(
+                {
+                    "autonomy": {"end_turn": "always", "nukes": "do_and_report"},
+                    "never_touch": {"units": [65536], "cities": "all"},
+                    "plans": [{"title": "Go wide"}, "junk"],
+                }
+            )
+        )
+        o = orders_mod.load_orders("rome", 5, tmp_path)
+        assert o.autonomy == orders_mod.DEFAULT_AUTONOMY
+        assert o.never_touch == {"units": [65536], "cities": []}
+        assert o.plans == [{"title": "Go wide"}]
+
+    def test_an_unreadable_file_is_kept_aside_not_overwritten(self, tmp_path):
+        path = orders_mod.orders_path("rome", 5, tmp_path)
+        path.write_text("{not json")
+        o = orders_mod.load_orders("rome", 5, tmp_path)
+        assert o.problem and o.autonomy == orders_mod.DEFAULT_AUTONOMY
+        orders_mod.set_autonomy(o, "scouts", "off", tmp_path)
+        assert path.with_suffix(".json.unreadable").read_text() == "{not json"
+        assert json.loads(path.read_text())["autonomy"]["scouts"] == "off"
+
+    def test_file_name_cannot_leave_the_directory(self, tmp_path):
+        path = orders_mod.orders_path("../../etc", 5, tmp_path)
+        assert path.parent == tmp_path
+
+
+# ---------------------------------------------------------------------------
+# HTTP API
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def api(tmp_path):
+    daemon, conn, state = make_daemon(tmp_path)
+    client = TestClient(create_app(state, daemon), base_url=BASE)
+    client.daemon, client.conn, client.display = daemon, conn, state
+    return client
+
+
+class TestHttpApi:
+    def test_page_and_static_files_need_no_network(self, api):
+        page = api.get("/")
+        assert page.status_code == 200 and "Co-pilot" in page.text
+        for path in ("copilot.css", "copilot.js", "civ-colors.json"):
+            assert api.get(f"/static/{path}").status_code == 200
+        shipped = page.text + api.get("/static/copilot.css").text
+        shipped += api.get("/static/copilot.js").text
+        assert "http://" not in shipped and "https://" not in shipped
+        assert "innerHTML" not in shipped
+
+    def test_health(self, api):
+        assert api.get("/api/health").json()["service"] == "civ-mcp-copilot"
+
+    def test_state_before_any_game(self, api):
+        s = api.get("/api/state").json()
+        assert s["connection"]["state"] == "waiting"
+        assert s["brief"] is None and s["game"] is None
+        assert api.get("/api/map").json() == {"map_rev": 0, "map": None}
+
+    def test_agent_posts_show_up_in_state(self, api):
+        assert (
+            api.post(
+                "/api/panel", json={"name": "advice", "title": "T", "body": "b"}
+            ).json()["panel"]["name"]
+            == "advice"
+        )
+        api.post("/api/highlights", json={"tiles": [{"x": 1, "y": 2}]})
+        rec = api.post(
+            "/api/recommendations", json={"title": "Do it", "ttl_turns": 2}
+        ).json()["recommendation"]
+        assert rec["turns_left"] == 2
+        s = api.get("/api/state").json()
+        assert len(s["panels"]) == len(s["highlights"]) == 1
+        assert s["recommendations"][0]["id"] == rec["id"]
+        assert api.post("/api/clear", json={"scope": "all"}).json()["removed"] == {
+            "panels": 1,
+            "highlights": 1,
+            "recommendations": 1,
+        }
+
+    def test_bad_input_is_a_400_with_a_reason(self, api):
+        r = api.post("/api/panel", json={"name": "a", "title": ""})
+        assert r.status_code == 400 and "title is required" in r.json()["error"]
+        r = api.post("/api/clear", json={"scope": "everything"})
+        assert r.status_code == 400
+        r = api.post(
+            "/api/panel",
+            content="{nope",
+            headers={"Content-Type": "application/json"},
+        )
+        assert r.status_code == 400
+        r = api.post("/api/panel", json=["a list"])
+        assert r.status_code == 400
+
+    def test_autonomy_needs_a_game_then_saves(self, api, tmp_path):
+        body = {"task": "builders", "level": "ask"}
+        assert api.post("/api/orders/autonomy", json=body).status_code == 409
+        run(api.daemon.step())
+        r = api.post("/api/orders/autonomy", json=body)
+        assert r.json()["orders"]["autonomy"]["builders"] == "ask"
+        assert (tmp_path / "copilot_netherlands_1793322117.json").exists()
+        bad = api.post("/api/orders/autonomy", json={"task": "x", "level": "ask"})
+        assert bad.status_code == 400
+
+    def test_refresh_marks_the_daemon(self, api):
+        assert api.post("/api/refresh", json={}).json() == {"ok": True}
+        assert api.daemon._force is True
+
+    def test_only_loopback_hosts_are_answered(self, api):
+        r = api.get("/api/state", headers={"Host": "evil.example:43181"})
+        assert r.status_code == 403
+        assert api.get("/api/state", headers={"Host": "localhost:43181"}).is_success
+        assert api.get("/api/state", headers={"Host": "[::1]:43181"}).is_success
+
+    def test_a_web_page_cannot_post_blind(self, api):
+        form = api.post(
+            "/api/clear",
+            content='{"scope":"all"}',
+            headers={"Content-Type": "text/plain"},
+        )
+        assert form.status_code == 415
+        cross = api.post(
+            "/api/clear",
+            json={"scope": "all"},
+            headers={"Origin": "https://evil.example"},
+        )
+        assert cross.status_code == 403
+        same = api.post("/api/clear", json={"scope": "all"}, headers={"Origin": BASE})
+        assert same.status_code == 200
+
+    def test_remote_mode_drops_the_host_check(self):
+        client = TestClient(
+            create_app(DisplayState(), allow_remote=True),
+            base_url="http://192.168.1.20:43181",
+        )
+        assert client.get("/api/state").status_code == 200
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class LiveServer:
+    """The app on a real socket, for the event stream and the tools."""
+
+    def __init__(self, tmp_path) -> None:
+        self.daemon, self.conn, self.state = make_daemon(tmp_path)
+        self.app = create_app(self.state, self.daemon)
+        self.port = free_port()
+        self.server = uvicorn.Server(
+            uvicorn.Config(
+                self.app, host="127.0.0.1", port=self.port, log_level="error"
+            )
+        )
+
+    async def __aenter__(self) -> "LiveServer":
+        self.task = asyncio.create_task(self.server.serve())
+        while not self.server.started:
+            await asyncio.sleep(0.01)
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        close_streams(self.app)
+        self.server.should_exit = True
+        await self.task
+
+
+async def read_event(reader: asyncio.StreamReader) -> dict:
+    """The next "state" event on an event stream (keep-alives skipped)."""
+    while True:
+        line = (await asyncio.wait_for(reader.readline(), 5)).decode()
+        if line.startswith("data: "):
+            return json.loads(line[6:])
+
+
+class TestEventStream:
+    def test_a_change_is_pushed_to_an_open_stream(self, tmp_path):
+        async def scenario():
+            async with LiveServer(tmp_path) as live:
+                reader, writer = await asyncio.open_connection("127.0.0.1", live.port)
+                writer.write(
+                    f"GET /api/events HTTP/1.1\r\nHost: 127.0.0.1:{live.port}\r\n"
+                    "Accept: text/event-stream\r\n\r\n".encode()
+                )
+                head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+                assert b"200 OK" in head and b"text/event-stream" in head
+
+                first = await read_event(reader)
+                assert first["panels"] == [] and first["seq"] == 0
+
+                live.state.show_panel("advice", "Walls first", "Barbarians.")
+                pushed = await read_event(reader)
+                assert pushed["panels"][0]["title"] == "Walls first"
+                assert pushed["seq"] == 1
+
+                # The daemon's own writes arrive the same way.
+                await live.daemon.step()
+                while True:
+                    pushed = await read_event(reader)
+                    if pushed["brief"]:
+                        break
+                assert pushed["brief"]["turn"] == 206 and pushed["map_rev"] == 1
+                writer.close()
+                return len(live.state._listeners)
+
+        run(scenario())
+
+    def test_a_closed_stream_stops_listening(self, tmp_path):
+        async def scenario():
+            async with LiveServer(tmp_path) as live:
+                reader, writer = await asyncio.open_connection("127.0.0.1", live.port)
+                writer.write(
+                    f"GET /api/events HTTP/1.1\r\nHost: 127.0.0.1:{live.port}\r\n\r\n".encode()
+                )
+                await read_event(reader)
+                assert len(live.state._listeners) == 1
+                writer.close()
+                await writer.wait_closed()
+                for _ in range(100):
+                    live.state.show_panel("p", "T", f"tick {_}")
+                    await asyncio.sleep(0.02)
+                    if not live.state._listeners:
+                        return True
+                return False
+
+        assert run(scenario())
+
+
+# ---------------------------------------------------------------------------
+# MCP tools
+# ---------------------------------------------------------------------------
+
+
+class TestTools:
+    def test_daemon_down_says_how_to_start_it(self, monkeypatch):
+        monkeypatch.setenv("CIV_MCP_COPILOT_PORT", str(free_port()))
+        for coro in (
+            tools.copilot_status(),
+            tools.copilot_show_panel("a", "T", "b"),
+            tools.copilot_highlight_tiles([{"x": 1, "y": 1}]),
+            tools.copilot_pin_recommendation("T"),
+            tools.copilot_clear(),
+            tools.copilot_set_autonomy("scouts", "off"),
+        ):
+            reply = run(coro)
+            assert "civ-mcp-copilot" in reply and "civ-mcp-broker" in reply
+            assert "not answering" in reply
+
+    def test_tools_drive_a_running_daemon(self, tmp_path, monkeypatch):
+        async def scenario():
+            async with LiveServer(tmp_path) as live:
+                monkeypatch.setenv("CIV_MCP_COPILOT_PORT", str(live.port))
+                out = [await tools.copilot_status()]
+                await live.daemon.step()
+                out.append(await tools.copilot_show_panel("advice", "Walls", "Now."))
+                out.append(
+                    await tools.copilot_highlight_tiles(
+                        [{"x": 61, "y": 34, "label": "Here", "kind": "suggest"}]
+                    )
+                )
+                out.append(
+                    await tools.copilot_pin_recommendation("Build walls", ttl_turns=2)
+                )
+                out.append(await tools.copilot_set_autonomy("end_turn", "ask"))
+                out.append(await tools.copilot_show_panel("advice", "", "x"))
+                out.append(await tools.copilot_set_autonomy("end_turn", "always"))
+                out.append(await tools.copilot_status())
+                out.append(await tools.copilot_clear("panels"))
+                out.append(await tools.copilot_clear("panels"))
+                return out, live.state.snapshot()
+
+        out, snap = run(scenario())
+        assert out[0].startswith("Page is up, game not connected")
+        assert out[1] == "Showing panel 'advice'."
+        assert out[2] == "1 tile highlighted."
+        assert out[3] == "Pinned as r1 for 2 turns."
+        assert out[4].startswith("Saved: end_turn is now ask. Not acted on yet")
+        assert out[5].startswith("Not shown: panel title is required")
+        assert out[6].startswith("Not shown: Unknown level")
+        status = out[7]
+        assert "Netherlands, turn 206, Atomic Era." in status
+        assert "Before you can end the turn: A city needs something to build" in status
+        assert "Panels: advice (Walls)" in status
+        assert "Pinned r1: Build walls (2 turns left)" in status
+        assert "(61,34) Here" in status
+        assert "not acted on yet" in status and "end_turn ask" in status
+        assert len(status.splitlines()) <= 14  # short enough to say aloud
+        assert out[8] == "Cleared 1 panel."
+        assert out[9] == "Nothing to clear."
+        assert snap["highlights"] and snap["recommendations"]
+
+    def test_status_names_what_is_withheld(self):
+        text = tools.narrate_status(
+            DisplayState().snapshot(), {"end_turn": ["end_turn"]}
+        )
+        assert "Withheld while a person plays: end_turn." in text
+
+
+# ---------------------------------------------------------------------------
+# Tool gating
+# ---------------------------------------------------------------------------
+
+REAL_TOOLS = {t.name for t in run(server.mcp.list_tools())}
+GATED = {name for group in tools.HUMAN_PLAY_GATES.values() for name in group}
+
+
+def stand_in_server() -> MCPServer:
+    """A server with the real tool names, so the real one is never edited."""
+    mcp = MCPServer("stand-in")
+
+    async def noop() -> str:
+        return ""
+
+    for name in sorted(REAL_TOOLS):
+        mcp.add_tool(noop, name=name, description=name)
+    return mcp
+
+
+def names(mcp: MCPServer) -> set[str]:
+    return {t.name for t in run(mcp.list_tools())}
+
+
+class TestToolGating:
+    def test_the_table_names_real_tools(self):
+        assert GATED <= REAL_TOOLS
+        assert set(tools.HUMAN_PLAY_GATES) == {
+            "end_turn",
+            "popups",
+            "lifecycle",
+            "diplomacy",
+        }
+        assert {
+            "end_turn",
+            "skip_remaining_units",
+            "dismiss_popup",
+            "kill_game",
+            "launch_game",
+            "restart_and_load",
+            "load_save",
+            "load_game_save",
+            "load_save_from_menu",
+            "respond_to_diplomacy",
+            "respond_to_trade",
+        } == GATED
+
+    def test_default_mode_is_unchanged(self):
+        mcp = stand_in_server()
+        assert tools.configure(mcp, {}) == {}
+        assert tools.configure(mcp, {"CIV_MCP_COPILOT": "0"}) == {}
+        # Opt-ins mean nothing without co-pilot mode.
+        assert tools.configure(mcp, {"CIV_MCP_COPILOT_ALLOW": "end_turn"}) == {}
+        assert names(mcp) == REAL_TOOLS
+        assert not any(n.startswith("copilot_") for n in REAL_TOOLS)
+
+    def test_copilot_mode_hides_the_gated_tools_and_adds_its_own(self):
+        mcp = stand_in_server()
+        withheld = tools.configure(mcp, {"CIV_MCP_COPILOT": "1"})
+        assert withheld == {g: list(t) for g, t in tools.HUMAN_PLAY_GATES.items()}
+        now = names(mcp)
+        assert not (GATED & now)
+        assert now - REAL_TOOLS == {
+            "copilot_status",
+            "copilot_show_panel",
+            "copilot_highlight_tiles",
+            "copilot_pin_recommendation",
+            "copilot_clear",
+            "copilot_set_autonomy",
+        }
+        assert REAL_TOOLS - now == GATED
+        # run_lua and the read tools are as they were.
+        assert {"run_lua", "get_units", "get_game_overview", "list_saves"} <= now
+
+    @pytest.mark.parametrize("group", sorted(tools.HUMAN_PLAY_GATES))
+    def test_each_opt_in_restores_its_group_only(self, group):
+        mcp = stand_in_server()
+        env = {"CIV_MCP_COPILOT": "1", "CIV_MCP_COPILOT_ALLOW": f" {group.upper()} "}
+        withheld = tools.configure(mcp, env)
+        assert group not in withheld
+        back = set(tools.HUMAN_PLAY_GATES[group])
+        assert back <= names(mcp)
+        assert not ((GATED - back) & names(mcp))
+
+    def test_all_opt_ins_restore_everything(self):
+        mcp = stand_in_server()
+        allow = ",".join(tools.HUMAN_PLAY_GATES)
+        env = {"CIV_MCP_COPILOT": "1", "CIV_MCP_COPILOT_ALLOW": allow}
+        assert tools.configure(mcp, env) == {}
+        assert REAL_TOOLS <= names(mcp)
+
+    def test_copilot_tools_are_described_and_annotated(self):
+        mcp = stand_in_server()
+        tools.configure(mcp, {"CIV_MCP_COPILOT": "1"})
+        added = [t for t in run(mcp.list_tools()) if t.name.startswith("copilot_")]
+        assert all(t.description for t in added)
+        status = next(t for t in added if t.name == "copilot_status")
+        assert status.annotations.read_only_hint is True
+
+    def test_watchers_do_not_start_when_a_person_is_playing(self, monkeypatch):
+        class Service:
+            started = False
+
+            def start(self) -> None:
+                self.started = True
+
+        monkeypatch.delenv("CIV_MCP_COPILOT", raising=False)
+        camera, popups = Service(), Service()
+        assert server._start_spectator_services(camera, popups) is True
+        assert camera.started and popups.started
+
+        monkeypatch.setenv("CIV_MCP_COPILOT", "1")
+        camera, popups = Service(), Service()
+        assert server._start_spectator_services(camera, popups) is False
+        assert not camera.started and not popups.started
+
+
+class TestSettings:
+    def test_endpoint_defaults_and_overrides(self):
+        assert settings.copilot_endpoint({}) == ("127.0.0.1", 43181)
+        env = {"CIV_MCP_COPILOT_HOST": "localhost", "CIV_MCP_COPILOT_PORT": "5000"}
+        assert settings.copilot_endpoint(env) == ("localhost", 5000)
+        assert settings.copilot_endpoint({"CIV_MCP_COPILOT_PORT": "x"})[1] == 43181
+        assert settings.copilot_endpoint({"CIV_MCP_COPILOT_PORT": "0"})[1] == 43181
+
+    def test_loopback(self):
+        assert settings.is_loopback_host("127.0.0.1")
+        assert settings.is_loopback_host("LocalHost")
+        assert settings.is_loopback_host("::1")
+        assert not settings.is_loopback_host("0.0.0.0")
+        assert not settings.is_loopback_host("192.168.1.20")
+
+    def test_daemon_refuses_a_public_bind_unless_told(self, monkeypatch):
+        from civ_mcp.copilot import daemon
+
+        monkeypatch.delenv("CIV_MCP_COPILOT_ALLOW_REMOTE", raising=False)
+        with pytest.raises(SystemExit, match="no authentication"):
+            daemon.main(["--host", "0.0.0.0"])
+
+    def test_the_daemon_is_pinned_to_the_broker_port_by_default(self, monkeypatch):
+        """Without --direct a connection can never reach the game's own port."""
+        from civ_mcp.copilot import daemon
+
+        seen = {}
+
+        class Stop(Exception):
+            pass
+
+        def fake_connection(*args, **kwargs):
+            seen["kwargs"] = kwargs
+            raise Stop
+
+        monkeypatch.setattr(daemon, "GameConnection", fake_connection)
+        monkeypatch.setenv("CIV_MCP_BROKER_PORT", "43999")
+        with pytest.raises(Stop):
+            run(daemon.serve(daemon._parse_args([])))
+        assert seen["kwargs"] == {"port": 43999}
+        with pytest.raises(Stop):
+            run(daemon.serve(daemon._parse_args(["--direct"])))
+        assert seen["kwargs"] == {}
+
+
+def test_lifted_turn_checks_are_the_ones_end_turn_uses():
+    from civ_mcp import end_turn, turn_checks
+
+    assert end_turn._check_empire_warnings is turn_checks.check_empire_warnings
+    assert end_turn._check_victory_proximity is turn_checks.check_victory_proximity
+    assert end_turn.read_end_turn_blockers is turn_checks.read_end_turn_blockers
+
+    class Conn:
+        async def execute_write(self, lua, timeout=5.0):
+            assert lua == lq.build_end_turn_blocking_query()
+            return ["BLOCKING|ENDTURN_BLOCKING_UNITS|Command Units"]
+
+    blockers = run(turn_checks.read_end_turn_blockers(GameState(Conn())))
+    assert blockers == [("ENDTURN_BLOCKING_UNITS", "Command Units")]
