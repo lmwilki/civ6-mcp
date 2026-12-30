@@ -19,6 +19,42 @@ def env_flag(name: str, environ: Mapping[str, str] | None = None) -> bool:
     return env.get(name, "").strip().lower() not in _FALSE_VALUES
 
 
+BROKER_ENV = "CIV_MCP_BROKER"
+BROKER_PORT_ENV = "CIV_MCP_BROKER_PORT"
+TUNER_HOST_ENV = "CIV_MCP_TUNER_HOST"
+TUNER_PORT_ENV = "CIV_MCP_TUNER_PORT"
+
+
+def broker_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether to look for a tuner broker before connecting to the game.
+
+    On unless CIV_MCP_BROKER is 0/false/no/off. Looking costs a quarter of a
+    second at most when no broker is running, once per connection.
+    """
+    env = os.environ if environ is None else environ
+    return env.get(BROKER_ENV, "1").strip().lower() not in _FALSE_VALUES
+
+
+def broker_port(environ: Mapping[str, str] | None = None) -> int:
+    env = os.environ if environ is None else environ
+    try:
+        return int(env.get(BROKER_PORT_ENV, "") or 4319)
+    except ValueError:
+        return 4319
+
+
+def tuner_endpoint(environ: Mapping[str, str] | None = None) -> tuple[str, int | None]:
+    """Host and port to connect to. A port of None means "broker if one is
+    running, otherwise the game on 4318"; setting CIV_MCP_TUNER_PORT pins it."""
+    env = os.environ if environ is None else environ
+    host = env.get(TUNER_HOST_ENV, "").strip() or "127.0.0.1"
+    try:
+        port = int(env.get(TUNER_PORT_ENV, "") or 0) or None
+    except ValueError:
+        port = None
+    return host, port
+
+
 AUTO_RECOVER_ENV = "CIV_MCP_AUTO_RECOVER"
 
 

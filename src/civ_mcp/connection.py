@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from civ_mcp import tuner_client
+from civ_mcp import settings, tuner_broker, tuner_client
 from civ_mcp.lua._helpers import SENTINEL
 
 log = logging.getLogger(__name__)
@@ -26,9 +26,15 @@ class LuaError(Exception):
 class GameConnection:
     """Persistent FireTuner TCP connection to Civ 6."""
 
-    def __init__(self, host: str = "127.0.0.1", port: int = 4318):
-        self.host = host
-        self.port = port
+    def __init__(self, host: str | None = None, port: int | None = None):
+        """With no port given (and none in CIV_MCP_TUNER_PORT), each connect
+        uses a tuner broker if one is running and the game's own port if not.
+        """
+        env_host, env_port = settings.tuner_endpoint()
+        self.host = host or env_host
+        self._fixed_port = port if port is not None else env_port
+        self.port = self._fixed_port or tuner_client.DEFAULT_PORT
+        self.via_broker = False
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._lock = asyncio.Lock()
@@ -43,19 +49,38 @@ class GameConnection:
 
     async def connect(self) -> None:
         """Connect to Civ 6 and discover Lua state indexes."""
-        log.info("Connecting to Civ 6 at %s:%d", self.host, self.port)
+        self.via_broker = False
+        if self._fixed_port is None:
+            self.port = tuner_client.DEFAULT_PORT
+        # Only the broker's own port is ever asked "are you a broker?": the
+        # game's tuner is not sent requests it does not know.
+        if settings.broker_enabled() and self._fixed_port in (
+            None,
+            settings.broker_port(),
+        ):
+            await self._try_broker()
+        if not self.via_broker:
+            log.info("Connecting to Civ 6 at %s:%d", self.host, self.port)
+            try:
+                self._reader, self._writer = await tuner_client.connect(
+                    self.host, self.port
+                )
+            except (asyncio.TimeoutError, OSError) as e:
+                raise ConnectionError(
+                    f"Cannot connect to Civ 6 at {self.host}:{self.port}. "
+                    "Is the game running with EnableTuner=1?"
+                ) from e
         try:
-            self._reader, self._writer = await tuner_client.connect(
-                self.host, self.port
+            app_identity, raw_states = await tuner_client.handshake(
+                self._reader, self._writer
             )
-        except (asyncio.TimeoutError, OSError) as e:
+        except (asyncio.IncompleteReadError, OSError) as e:
+            # A broker hangs up when it has no game to talk to.
+            await self.disconnect()
             raise ConnectionError(
-                f"Cannot connect to Civ 6 at {self.host}:{self.port}. "
-                "Is the game running with EnableTuner=1?"
+                f"Connection to {self.host}:{self.port} closed during the "
+                "handshake. Is the game running with EnableTuner=1?"
             ) from e
-        app_identity, raw_states = await tuner_client.handshake(
-            self._reader, self._writer
-        )
         self.app_identity = app_identity
         log.info("Connected: %s", app_identity)
 
@@ -74,6 +99,35 @@ class GameConnection:
             self.gamecore_index,
             self.ingame_index,
         )
+
+    async def _try_broker(self) -> None:
+        """Use a tuner broker for this connection if one answers."""
+        port = settings.broker_port()
+        try:
+            reader, writer = await tuner_client.connect(self.host, port, timeout=0.25)
+        except (asyncio.TimeoutError, OSError):
+            return
+        try:
+            await tuner_client.send_message(
+                writer, tuner_client.TAG_HANDSHAKE, tuner_broker.STATUS_REQUEST
+            )
+            reply = await tuner_client.recv_message_timeout(reader, timeout=1.0)
+            status = tuner_broker.parse_status(reply.payload) if reply else None
+        except (asyncio.IncompleteReadError, OSError):
+            status = None
+        if status is None:  # something else is listening there
+            writer.close()
+            return
+        if not status.get("game"):
+            writer.close()
+            raise ConnectionError(
+                f"The tuner broker on port {port} is running but is not "
+                "connected to Civ 6. Is the game running with EnableTuner=1?"
+            )
+        log.info("Using the tuner broker at %s:%d", self.host, port)
+        self._reader, self._writer = reader, writer
+        self.port = port
+        self.via_broker = True
 
     async def disconnect(self) -> None:
         if self._writer and not self._writer.is_closing():
@@ -158,6 +212,7 @@ class GameConnection:
         )
 
         lines: list[str] = []
+        finished = False  # saw the sentinel
         deadline = asyncio.get_running_loop().time() + timeout
 
         while True:
@@ -177,9 +232,18 @@ class GameConnection:
             text = _parse_output(msg.payload)
             if text is not None:
                 if text.strip() == SENTINEL:
+                    finished = True
                     break
                 lines.append(text)
             # Ignore non-output messages (e.g. tag=3 empty ack)
+
+        if self.via_broker and not finished:
+            # Gave up waiting: tell the broker, so other clients can go on.
+            await tuner_client.send_message(
+                self._writer,
+                tuner_client.TAG_HANDSHAKE,
+                tuner_broker.RELEASE_REQUEST,
+            )
 
         # Drain any trailing unsolicited output
         await tuner_client.drain_messages(self._reader, timeout=0.2)
