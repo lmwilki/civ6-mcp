@@ -280,10 +280,17 @@ if found == 0 then
                     if pDiplo then atWar = pDiplo:IsAtWarWith(i) end
                 end)
             end
-            if not atWar then
+            -- This list is not checked by the engine, so keep it to what the
+            -- player knows: their own cities, and met players' cities on
+            -- revealed tiles.
+            local known = (i == me)
+            if not known then
+                pcall(function() known = Players[me]:GetDiplomacy():HasMet(i) end)
+            end
+            if known and not atWar then
                 for _, city in Players[i]:GetCities():Members() do
                     local cx, cy = city:GetX(), city:GetY()
-                    if cx ~= ux or cy ~= uy then
+                    if (cx ~= ux or cy ~= uy) and (i == me or PlayersVisibility[me]:IsRevealed(cx, cy)) then
                         enrichDest(i, city, cx, cy, i == me)
                     end
                 end

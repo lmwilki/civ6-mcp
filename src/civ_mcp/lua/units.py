@@ -73,7 +73,8 @@ for i, u in Players[id]:GetUnits():Members() do
                 for dx = -rng, rng do
                     local tx, ty = x + dx, y + dy
                     local d = Map.GetPlotDistance(x, y, tx, ty)
-                    if d >= 1 and d <= rng then
+                    -- Only units on tiles the player can see right now.
+                    if d >= 1 and d <= rng and PlayersVisibility[id]:IsVisible(tx, ty) then
                         local plotUnits = Map.GetUnitsAt(tx, ty)
                         if plotUnits then
                             for other in plotUnits:Units() do
@@ -221,7 +222,7 @@ params[UnitOperationTypes.PARAM_X] = {target_x}
 params[UnitOperationTypes.PARAM_Y] = {target_y}
 -- Add ATTACK modifier if hostile unit on target tile (needed for civilian capture)
 local hasHostile = false
-if tgtUnits then
+if tgtUnits and PlayersVisibility[me]:IsVisible({target_x}, {target_y}) then
     for other in tgtUnits:Units() do
         if other:GetOwner() ~= me then hasHostile = true end
     end
@@ -254,6 +255,9 @@ def build_unit_position_query(
 pcall(function()
     local plot = Map.GetPlot({move_target_x}, {move_target_y})
     if not plot then print("DIAG|UNKNOWN|tile does not exist"); return end
+    if not PlayersVisibility[me]:IsRevealed({move_target_x}, {move_target_y}) then
+        print("DIAG|UNKNOWN|tile is unexplored"); return
+    end
     if plot:IsWater() then
         local hasShip = false
         pcall(function()
@@ -277,7 +281,11 @@ pcall(function()
                 local civName = "player " .. owner
                 pcall(function()
                     local cfg = PlayerConfigurations[owner]
-                    civName = cfg and Locale.Lookup(cfg:GetCivilizationShortDescription()) or civName
+                    if Players[me]:GetDiplomacy():HasMet(owner) then
+                        civName = cfg and Locale.Lookup(cfg:GetCivilizationShortDescription()) or civName
+                    else
+                        civName = "a player you have not met"
+                    end
                 end)
                 local isMajor = true
                 pcall(function() isMajor = Players[owner]:IsMajor() end)
@@ -310,6 +318,8 @@ local dist = Map.GetPlotDistance(ux, uy, {target_x}, {target_y})
 local enemy = nil
 local enemyName = "unknown"
 local tgtUnits = Map.GetUnitsAt({target_x}, {target_y})
+-- A unit on a tile the player cannot see right now is not a target.
+if not PlayersVisibility[me]:IsVisible({target_x}, {target_y}) then tgtUnits = nil end
 if tgtUnits then
     local fallback = nil
     local fallbackName = "unknown"
@@ -515,6 +525,8 @@ local effAttCS = isRanged and attRS or attCS
 -- Find defender
 local enemy = nil
 local tgtUnits = Map.GetUnitsAt({target_x}, {target_y})
+-- A unit on a tile the player cannot see right now is not a target.
+if not PlayersVisibility[me]:IsVisible({target_x}, {target_y}) then tgtUnits = nil end
 if tgtUnits then
     for other in tgtUnits:Units() do
         if other:GetOwner() ~= me then
@@ -1758,6 +1770,8 @@ def build_builder_tasks_query() -> str:
     return """
 local me = Game.GetLocalPlayer()
 local pCities = Players[me]:GetCities()
+local pTech = Players[me]:GetTechs()
+__RESVIS__
 
 -- Gather all builders with charges
 local builders = {}
@@ -1824,6 +1838,9 @@ for _, city in pCities:Members() do
                 local distIdx = plot:GetDistrictType()
                 local impIdx = plot:GetImprovementType()
                 local resIdx = plot:GetResourceType()
+                -- A resource the player's technology does not show yet is
+                -- treated as absent: the tile is listed as plain land.
+                if resIdx >= 0 and not resVisible(GameInfo.Resources[resIdx]) then resIdx = -1 end
 
                 -- Skip tiles with districts
                 if distIdx < 0 then
@@ -1921,7 +1938,7 @@ for _, b in ipairs(builders) do
     print("BUILDER|" .. b.id .. "|" .. b.idx .. "|" .. b.x .. "," .. b.y .. "|" .. b.charges .. "|" .. string.format("%.1f", b.moves))
 end
 print("{SENTINEL}")
-""".replace("{SENTINEL}", SENTINEL)
+""".replace("{SENTINEL}", SENTINEL).replace("__RESVIS__", _LUA_RES_VISIBLE)
 
 
 def parse_builder_tasks(

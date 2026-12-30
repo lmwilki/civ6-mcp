@@ -32,15 +32,33 @@ from civ_mcp.lua.models import (
 
 # --- Shared Lua fragments for settle-scan scoring (used by two builders) ---
 
+# Expects me, vis, pTech in scope. Only cities the player can know about are
+# collected: their own, and any city on a revealed plot (the bar the game's
+# city banners use). A city that has never been seen neither rules a site out
+# nor adds loyalty pressure to it.
 _SETTLE_PREAMBLE = (
     """
 local allCities = {}
+local loyCities = {}
 for i = 0, 62 do
-    if Players[i] and Players[i]:IsAlive() then
-        local cities = Players[i]:GetCities()
+    local p = Players[i]
+    if p and p:IsAlive() then
+        local cities = p:GetCities()
         if cities then
+            local isMajor = p:IsMajor()
+            local capI = -1
+            if isMajor then
+                local capC = cities:GetCapitalCity()
+                capI = capC and capC:GetID() or -1
+            end
             for _, c in cities:Members() do
-                table.insert(allCities, {x=c:GetX(), y=c:GetY()})
+                local x, y = c:GetX(), c:GetY()
+                if i == me or vis:IsRevealed(x, y) then
+                    table.insert(allCities, {x=x, y=y})
+                    if isMajor then
+                        table.insert(loyCities, {x=x, y=y, pop=c:GetPopulation(), cap=(c:GetID() == capI), own=(i == me)})
+                    end
+                end
             end
         end
     end
@@ -53,8 +71,9 @@ local candidates = {}
 """
 )
 
-# Scoring body — expects cx, cy, cPlot, vis, me, allCities, classPrefix, resVisible in scope.
-# Appends to `candidates` table.
+# Scoring body — expects cx, cy, cPlot, vis, me, allCities, loyCities, classPrefix,
+# resVisible in scope. Appends to `candidates` table. Tiles in the radius that
+# are not revealed add nothing to the score and are counted in `unex`.
 _SETTLE_SCORE_BODY = """
                 local tooClose = false
                 for _, city in ipairs(allCities) do
@@ -64,11 +83,18 @@ _SETTLE_SCORE_BODY = """
                     local totalF, totalP, totalG = 0, 0, 0
                     local resList = {}
                     local luxCount, stratCount = 0, 0
+                    local unexplored, radiusTiles = 0, 0
                     for ry = -3, 3 do
                         for rx = -3, 3 do
                             local tx, ty = cx + rx, cy + ry
                             local tPlot = Map.GetPlot(tx, ty)
-                            if tPlot and Map.GetPlotDistance(cx, cy, tx, ty) <= 3 and vis:IsRevealed(tPlot:GetIndex()) then
+                            local inRadius = tPlot and Map.GetPlotDistance(cx, cy, tx, ty) <= 3
+                            local tRevealed = inRadius and vis:IsRevealed(tPlot:GetIndex())
+                            if inRadius then
+                                radiusTiles = radiusTiles + 1
+                                if not tRevealed then unexplored = unexplored + 1 end
+                            end
+                            if tRevealed then
                                 totalF = totalF + tPlot:GetYield(0)
                                 totalP = totalP + tPlot:GetYield(1)
                                 totalG = totalG + tPlot:GetYield(2)
@@ -96,7 +122,7 @@ _SETTLE_SCORE_BODY = """
                         for adx = -1, 1 do
                             if adx ~= 0 or ady ~= 0 then
                                 local ap = Map.GetPlot(cx + adx, cy + ady)
-                                if ap and ap:IsHills() and Map.GetPlotDistance(cx, cy, cx+adx, cy+ady) == 1 then defScore = defScore + 1 end
+                                if ap and vis:IsRevealed(ap:GetIndex()) and ap:IsHills() and Map.GetPlotDistance(cx, cy, cx+adx, cy+ady) == 1 then defScore = defScore + 1 end
                             end
                         end
                     end
@@ -104,23 +130,13 @@ _SETTLE_SCORE_BODY = """
                     if waterType == "fresh" then score = score + 5
                     elseif waterType == "coast" then score = score + 3 end
                     local friendlyP, enemyP = 1.0, 0
-                    for pi = 0, 62 do
-                        local pp = Players[pi]
-                        if pp ~= nil and pp:IsAlive() and pp:IsMajor() then
-                            local pcc = pp:GetCities()
-                            if pcc then
-                                local capC = pcc:GetCapitalCity()
-                                local capI = capC and capC:GetID() or -1
-                                for _, pc in pcc:Members() do
-                                    local pd = Map.GetPlotDistance(cx, cy, pc:GetX(), pc:GetY())
-                                    if pd > 0 and pd <= 9 then
-                                        local raw = pc:GetPopulation() * (10 - pd) / 10
-                                        if pc:GetID() == capI then raw = raw * 1.5 end
-                                        if pi == me then friendlyP = friendlyP + raw
-                                        else enemyP = enemyP + raw end
-                                    end
-                                end
-                            end
+                    for _, lc in ipairs(loyCities) do
+                        local pd = Map.GetPlotDistance(cx, cy, lc.x, lc.y)
+                        if pd > 0 and pd <= 9 then
+                            local raw = lc.pop * (10 - pd) / 10
+                            if lc.cap then raw = raw * 1.5 end
+                            if lc.own then friendlyP = friendlyP + raw
+                            else enemyP = enemyP + raw end
                         end
                     end
                     local loyP = friendlyP - enemyP
@@ -129,7 +145,7 @@ _SETTLE_SCORE_BODY = """
                     if loyPT < -20 then loyPT = -20 end
                     if loyPT > 20 then loyPT = 20 end
                     if loyPT < 0 then score = score + loyPT * 2 end
-                    table.insert(candidates, {x=cx, y=cy, score=score, f=totalF, p=totalP, water=waterType, def=defScore, res=table.concat(resList, ","), loy=loyPT})
+                    table.insert(candidates, {x=cx, y=cy, score=score, f=totalF, p=totalP, water=waterType, def=defScore, res=table.concat(resList, ","), loy=loyPT, unex=unexplored, tiles=radiusTiles})
                 end
 """
 
@@ -139,7 +155,7 @@ def _settle_output(limit: int) -> str:
 table.sort(candidates, function(a, b) return a.score > b.score end)
 for i = 1, math.min({limit}, #candidates) do
     local c = candidates[i]
-    print("SETTLE|" .. c.x .. "," .. c.y .. "|" .. c.score .. "|" .. c.f .. "|" .. c.p .. "|" .. c.water .. "|" .. c.def .. "|" .. c.res .. "|" .. string.format("%.1f", c.loy))
+    print("SETTLE|" .. c.x .. "," .. c.y .. "|" .. c.score .. "|" .. c.f .. "|" .. c.p .. "|" .. c.water .. "|" .. c.def .. "|" .. c.res .. "|" .. string.format("%.1f", c.loy) .. "|" .. c.unex .. "|" .. c.tiles)
 end
 if #candidates == 0 then print("NONE") end
 print("{SENTINEL}")
@@ -274,6 +290,7 @@ def build_strategic_map_query() -> str:
 local me = Game.GetLocalPlayer()
 local vis = PlayersVisibility[me]
 local pTech = Players[me]:GetTechs()
+__RESVIS__
 local w, h = Map.GetGridSize()
 -- Hex direction offsets (NE, E, SE, SW, W, NW) for offset coords
 local dirs = {{0,-1},{1,0},{0,1},{-1,1},{-1,0},{0,-1}}
@@ -316,13 +333,7 @@ for y = 0, h - 1 do
             if resIdx >= 0 then
                 local res = GameInfo.Resources[resIdx]
                 if res and res.ResourceClassType ~= "RESOURCECLASS_BONUS" then
-                    -- Check tech visibility
-                    local visible = true
-                    if res.PrereqTech then
-                        local t = GameInfo.Technologies[res.PrereqTech]
-                        if t and not pTech:HasTech(t.Index) then visible = false end
-                    end
-                    if visible then
+                    if resVisible(res) then
                         print("UNCLAIMED|" .. res.ResourceType .. "|" .. x .. "," .. y .. "|" .. res.ResourceClassType)
                     end
                 end
@@ -331,7 +342,7 @@ for y = 0, h - 1 do
     end
 end
 print("{SENTINEL}")
-""".replace("{SENTINEL}", SENTINEL)
+""".replace("{SENTINEL}", SENTINEL).replace("__RESVIS__", _LUA_RES_VISIBLE)
 
 
 def parse_strategic_map_response(lines: list[str]) -> StrategicMapData:
@@ -381,6 +392,7 @@ local x, y = unit:GetX(), unit:GetY()
 local plot = Map.GetPlot(x, y)
 if plot:IsWater() then {_bail("ERR:CANNOT_FOUND|Cannot found city on water")} end
 if plot:IsMountain() then {_bail("ERR:CANNOT_FOUND|Cannot found city on mountain")} end
+local vis = PlayersVisibility[me]
 for i = 0, 62 do
     if Players[i] and Players[i]:IsAlive() then
         local cities = Players[i]:GetCities()
@@ -388,6 +400,10 @@ for i = 0, 62 do
             for _, c in cities:Members() do
                 local dist = Map.GetPlotDistance(x, y, c:GetX(), c:GetY())
                 if dist <= 3 then
+                    -- A city the player has never seen is not named or located.
+                    if i ~= me and vis and not vis:IsRevealed(c:GetX(), c:GetY()) then
+                        {_bail_lua('"ERR:CANNOT_FOUND|Too close to a city you have not discovered (settler at " .. x .. "," .. y .. ", need > 3 tiles from every city)"')}
+                    end
                     {_bail_lua('"ERR:CANNOT_FOUND|Too close to " .. Locale.Lookup(c:GetName()) .. " (settler at " .. x .. "," .. y .. ", distance " .. dist .. ", need > 3)"')}
                 end
             end
@@ -577,7 +593,9 @@ def build_district_advisor_query(city_id: int, district_type: str) -> str:
     lua_ident(district_type, "district_type")
     return f"""
 {_lua_get_city(city_id)}
-local pTech = Players[Game.GetLocalPlayer()]:GetTechs()
+local pTech = Players[me]:GetTechs()
+local vis = PlayersVisibility[me]
+{_LUA_RES_VISIBLE}
 local dist = GameInfo.Districts["{district_type}"]
 if dist == nil then {_bail(f"ERR:DISTRICT_NOT_FOUND|{district_type}")} end
 local bq = pCity:GetBuildQueue()
@@ -605,9 +623,13 @@ for _, pIdx in ipairs(plotIndices) do
         local geothermal, reefs, nat_wonders, sea_resources = 0, 0, 0, 0
         local isRiver = plot:IsRiver()
         if isRiver then rivers = 1 end
+        local unexplored = 0
         for d = 0, 5 do
             local adj = Map.GetAdjacentPlot(px, py, d)
-            if adj then
+            -- A neighbour that has never been seen gives no bonus; it is counted.
+            if adj and not vis:IsRevealed(adj:GetIndex()) then
+                unexplored = unexplored + 1
+            elseif adj then
                 if adj:IsMountain() then mountains = mountains + 1 end
                 local feat = adj:GetFeatureType()
                 if feat >= 0 then
@@ -647,13 +669,8 @@ for _, pIdx in ipairs(plotIndices) do
                 local res = adj:GetResourceType()
                 if res >= 0 then
                     local rInfo = GameInfo.Resources[res]
-                    if rInfo and adj:IsWater() then
-                        local rTechOk = true
-                        if rInfo.PrereqTech then
-                            local rt = GameInfo.Technologies[rInfo.PrereqTech]
-                            if rt and not pTech:HasTech(rt.Index) then rTechOk = false end
-                        end
-                        if rTechOk then sea_resources = sea_resources + 1 end
+                    if rInfo and adj:IsWater() and resVisible(rInfo) then
+                        sea_resources = sea_resources + 1
                     end
                 end
                 local wid = adj:GetWonderType()
@@ -682,13 +699,13 @@ for _, pIdx in ipairs(plotIndices) do
         local fInfo2 = nil
         if plot:GetFeatureType() >= 0 then fInfo2 = GameInfo.Features[plot:GetFeatureType()] end
         if fInfo2 then terrain = terrain .. " " .. Locale.Lookup(fInfo2.Name) end
-        table.insert(results, {{x=px, y=py, s=adj_s, p=adj_p, g=adj_g, f=adj_f, c=adj_c, total=total, terrain=terrain}})
+        table.insert(results, {{x=px, y=py, s=adj_s, p=adj_p, g=adj_g, f=adj_f, c=adj_c, total=total, terrain=terrain, unex=unexplored}})
     end
 end
 table.sort(results, function(a, b) return a.total > b.total end)
 for i = 1, math.min(#results, 10) do
     local r = results[i]
-    print("DPLOT|" .. r.x .. "," .. r.y .. "|" .. r.s .. "|" .. r.p .. "|" .. r.g .. "|" .. r.f .. "|" .. r.c .. "|" .. r.total .. "|" .. r.terrain)
+    print("DPLOT|" .. r.x .. "," .. r.y .. "|" .. r.s .. "|" .. r.p .. "|" .. r.g .. "|" .. r.f .. "|" .. r.c .. "|" .. r.total .. "|" .. r.terrain .. "|" .. r.unex)
 end
 print("{SENTINEL}")
 """
@@ -704,6 +721,8 @@ def build_wonder_advisor_query(city_id: int, wonder_name: str) -> str:
     lua_ident(wonder_name, "wonder_name")
     return f"""
 {_lua_get_city(city_id)}
+local pTech = Players[me]:GetTechs()
+{_LUA_RES_VISIBLE}
 local brow = GameInfo.Buildings["{wonder_name}"]
 if brow == nil then {_bail(f"ERR:WONDER_NOT_FOUND|{wonder_name}")} end
 if not brow.IsWonder then {_bail(f"ERR:NOT_A_WONDER|{wonder_name} is not a wonder")} end
@@ -740,8 +759,10 @@ for _, pIdx in ipairs(plotIndices) do
     local resName = "none"
     local res = plot:GetResourceType()
     if res >= 0 then
+      -- A resource the player's technology does not show yet is not named
+      -- and does not count against the tile.
       local rInfo = GameInfo.Resources[res]
-      if rInfo then resName = rInfo.ResourceType end
+      if rInfo and resVisible(rInfo) then resName = rInfo.ResourceType end
     end
     local impName = "none"
     local imp = plot:GetImprovementType()
@@ -774,6 +795,7 @@ def build_purchasable_tiles_query(city_id: int) -> str:
     return f"""
 {_lua_get_city(city_id)}
 local pTech = Players[me]:GetTechs()
+{_LUA_RES_VISIBLE}
 local targets = CityManager.GetCommandTargets(pCity, CityCommandTypes.PURCHASE, {{[CityCommandTypes.PARAM_PLOT_PURCHASE] = 1}})
 if targets == nil then {_bail("ERR:NO_TARGETS|No purchasable tiles found")} end
 local plotIndices = {{}}
@@ -798,19 +820,12 @@ for _, pIdx in ipairs(plotIndices) do
             local res = plot:GetResourceType()
             if res >= 0 then
                 local rInfo = GameInfo.Resources[res]
-                if rInfo then
-                    local rTechOk = true
-                    if rInfo.PrereqTech then
-                        local rt = GameInfo.Technologies[rInfo.PrereqTech]
-                        if rt and not pTech:HasTech(rt.Index) then rTechOk = false end
-                    end
-                    if rTechOk then
-                        resName = Locale.Lookup(rInfo.Name)
-                        local rc = rInfo.ResourceClassType
-                        if rc == "RESOURCECLASS_STRATEGIC" then resClass = "strategic"
-                        elseif rc == "RESOURCECLASS_LUXURY" then resClass = "luxury"
-                        else resClass = "bonus" end
-                    end
+                if rInfo and resVisible(rInfo) then
+                    resName = Locale.Lookup(rInfo.Name)
+                    local rc = rInfo.ResourceClassType
+                    if rc == "RESOURCECLASS_STRATEGIC" then resClass = "strategic"
+                    elseif rc == "RESOURCECLASS_LUXURY" then resClass = "luxury"
+                    else resClass = "bonus" end
                 end
             end
             local sortKey = 0
@@ -973,6 +988,8 @@ def parse_settle_advisor_response(lines: list[str]) -> list[SettleCandidate]:
                 luxury_count=lux,
                 strategic_count=strat,
                 loyalty_pressure=float(parts[8]) if len(parts) > 8 else 0.0,
+                unexplored_tiles=_int(parts[9]) if len(parts) > 9 else 0,
+                radius_tiles=_int(parts[10]) if len(parts) > 10 else 0,
             )
         )
     return candidates
@@ -1119,6 +1136,7 @@ def parse_district_advisor_response(lines: list[str]) -> list[DistrictPlacement]
                         adjacency=adjacency,
                         total_adjacency=int(parts[7]),
                         terrain_desc=parts[8],
+                        unexplored_adjacent=_int(parts[9]) if len(parts) > 9 else 0,
                     )
                 )
     return results

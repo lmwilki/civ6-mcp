@@ -20,6 +20,11 @@ local pDiplo = Players[me]:GetDiplomacy()
 local relCount = {}
 local relOwner = {}
 local totalMajors = 0
+-- The count runs over every living major, met or not, and only the founder's
+-- name is withheld when unmet. That is what the game's World Rankings religion
+-- tab shows (Base/Assets/UI/PartialScreens/WorldRankings.lua:
+-- GatherReligionData counts converted civs over all majors; GetCivNameAndIcon
+-- prints an unmet one as "Unmet Player").
 for i = 0, 62 do
     local p = Players[i]
     if p and p:IsMajor() and p:IsAlive() then

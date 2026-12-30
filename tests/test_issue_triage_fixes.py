@@ -149,6 +149,7 @@ local barbarian = setmetatable({
     GetMaxDamage = function() return 100 end, GetDamage = function() return 40 end,
 }, {__index = function() return function() return 0 end end})
 Game = { GetLocalPlayer = function() return 0 end }
+PlayersVisibility = { [0] = { IsVisible = function() return true end } }
 Locale = { Lookup = function(s) return s end }
 local unitRows = rows({})
 unitRows[1] = { Index = 1, UnitType = "UNIT_ARCHER", Combat = 15, RangedCombat = 25, Range = 2 }

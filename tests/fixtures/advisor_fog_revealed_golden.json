@@ -1,0 +1,189 @@
+{
+ "settle_advisor": [
+  "SETTLE|8,4|189|70|37|fresh|0|L:WINE,S:IRON,B:WHEAT,S:IRON|-20.0",
+  "SETTLE|7,3|185|70|37|none|1|L:WINE,S:IRON,B:WHEAT,S:IRON|-20.0",
+  "SETTLE|7,2|168|64|34|none|2|L:WINE,S:IRON,B:WHEAT,S:IRON|-20.0",
+  "SETTLE|6,1|139|56|30|none|1|S:IRON,B:WHEAT,S:IRON|-20.0",
+  "SETTLE|7,1|134|54|29|none|1|L:WINE,S:IRON,B:WHEAT|-20.0"
+ ],
+ "global_settle": [
+  "SETTLE|8,4|189|70|37|fresh|0|L:WINE,S:IRON,B:WHEAT,S:IRON|-20.0",
+  "SETTLE|7,3|185|70|37|none|1|L:WINE,S:IRON,B:WHEAT,S:IRON|-20.0",
+  "SETTLE|7,2|168|64|34|none|2|L:WINE,S:IRON,B:WHEAT,S:IRON|-20.0",
+  "SETTLE|3,8|150|50|25|none|0||2.0",
+  "SETTLE|6,1|139|56|30|none|1|S:IRON,B:WHEAT,S:IRON|-20.0",
+  "SETTLE|7,1|134|54|29|none|1|L:WINE,S:IRON,B:WHEAT|-20.0",
+  "SETTLE|1,7|132|42|21|coast|0|S:HORSES|7.1",
+  "SETTLE|1,6|126|40|20|coast|0|S:HORSES|11.8",
+  "SETTLE|3,9|126|42|21|none|0||0.5",
+  "SETTLE|4,0|125.33333333333|44|22|none|0||-3.3"
+ ],
+ "district_advisor": [
+  "DPLOT|8,4|1|0|0|0|0|1|Grassland",
+  "DPLOT|5,5|1|0|0|0|0|1|Grassland",
+  "DPLOT|3,3|0|0|0|0|0|0|Grassland"
+ ],
+ "wonder_advisor": [
+  "WPLOT|4,5|TERRAIN_GRASS|none|false|false|none|none|0",
+  "WPLOT|3,4|TERRAIN_GRASS|none|false|false|RESOURCE_HORSES|none|10",
+  "WPLOT|5,4|TERRAIN_GRASS|none|false|false|RESOURCE_IRON|none|10"
+ ],
+ "builder_tasks": [
+  "TASK|normal|3,3|IMPROVEMENT_FARM||none|Roma|8|2",
+  "TASK|normal|4,3|IMPROVEMENT_FARM||none|Roma|8|2",
+  "TASK|urgent|3,4|IMPROVEMENT_PASTURE|HORSES|strategic|Roma|8|2",
+  "TASK|urgent|5,4|IMPROVEMENT_MINE|IRON|strategic|Roma|8|1",
+  "TASK|normal|3,5|IMPROVEMENT_FARM||none|Roma|8|1",
+  "TASK|normal|4,5|IMPROVEMENT_FARM||none|Roma|8|0",
+  "BUILDER|8|8|4,5|3|2.0"
+ ],
+ "cities": [
+  "65536|Roma|4,4|5|2.5|3.5|4.5|5.5|6.5|7.5|6.0|3|5|UNIT_WARRIOR|4|18|180/200|180/200|||DISTRICT_CAMPUS@5,4|100.0|100.0|-3.5|7|1.5|10.0|24||",
+  "CITYTILES|65536|HORSES@3,4,IRON@5,4|",
+  "CITYBLDG|65536|MONUMENT"
+ ],
+ "map_area": [
+  "5,0|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "6,0|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "7,0|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "8,0|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|1|2,1,0,0,0,0|none||none|-1|1",
+  "9,0|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "10,0|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "11,0|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "5,1|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "6,1|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "7,1|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "8,1|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|1|2,1,0,0,0,0|none||none|-1|1",
+  "9,1|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "10,1|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "11,1|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "5,2|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "6,2|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||WARRIOR|-1|1",
+  "7,2|TERRAIN_GRASS|none|none|1|0|0|none|-1|none|visible|0|2,2,0,0,0,0|none||none|-1|2",
+  "8,2|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|1|2,1,0,0,0,0|none||WARRIOR|-1|1",
+  "9,2|TERRAIN_GRASS|none|none|1|0|0|none|-1|none|visible|0|2,2,0,0,0,0|none||none|-1|2",
+  "10,2|TERRAIN_GRASS|none|RESOURCE_WINE:RESOURCECLASS_LUXURY|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "11,2|TERRAIN_GRASS|none|none|0|0|0|none|3|none|visible|0|2,1,0,0,0,0|DISTRICT_CITY_CENTER|Greece|none|-1|1",
+  "5,3|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "6,3|TERRAIN_GRASS|none|RESOURCE_IRON:RESOURCECLASS_STRATEGIC|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "7,3|TERRAIN_GRASS|none|RESOURCE_WHEAT:RESOURCECLASS_BONUS|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "8,3|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|1|2,1,0,0,0,0|none||none|-1|1",
+  "9,3|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "10,3|TERRAIN_GRASS|none|none|0|0|0|none|-1|Greece WARRIOR|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "11,3|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "5,4|TERRAIN_GRASS|none|RESOURCE_IRON:RESOURCECLASS_STRATEGIC|0|0|0|none|0|none|visible|0|2,1,0,0,0,0|none|Rome|none|-1|1",
+  "6,4|TERRAIN_GRASS|FEATURE_JUNGLE|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|2",
+  "7,4|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "8,4|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|1|2,1,0,0,0,0|none||none|-1|1",
+  "9,4|TERRAIN_GRASS_MOUNTAIN|none|none|0|0|0|none|-1|none|visible|0|0,0,0,0,0,0|none||none|-1|1",
+  "10,4|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "11,4|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "5,5|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "6,5|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "7,5|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "8,5|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|1|2,1,0,0,0,0|none||none|-1|1",
+  "9,5|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "10,5|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "11,5|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "5,6|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "6,6|TERRAIN_GRASS_MOUNTAIN|none|none|0|0|0|none|-1|none|visible|0|0,0,0,0,0,0|none||none|-1|1",
+  "7,6|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "8,6|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|1|2,1,0,0,0,0|none||none|-1|1",
+  "9,6|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "10,6|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1",
+  "11,6|TERRAIN_GRASS|none|none|0|0|0|none|-1|none|visible|0|2,1,0,0,0,0|none||none|-1|1"
+ ],
+ "threat_scan": [
+  "THREAT|1|Egypt|UNIT_WARRIOR|7,7|100/100|CS:20|RS:0|dist:4|cs:0|uid:131080",
+  "THREAT|3|Greece|UNIT_WARRIOR|10,3|100/100|CS:20|RS:0|dist:3|cs:0|uid:262150"
+ ],
+ "victory_proximity": [
+  "SCI_THREAT|Egypt|2|4",
+  "SCI_THREAT|Greece|2|4",
+  "REL_THREAT|Greece|Catholicism|2|3",
+  "VENABLED|VICTORY_TECHNOLOGY",
+  "VENABLED|VICTORY_CULTURE",
+  "VENABLED|VICTORY_RELIGIOUS",
+  "VENABLED|VICTORY_DIPLOMATIC",
+  "VENABLED|VICTORY_CONQUEST"
+ ],
+ "victory_progress": [
+  "PLAYER|0|Rome|100|2|4|6|4|150|8|5|1|12|false|1|25.5|18.5|30.0",
+  "SPACE|Rome|0|2/4",
+  "SPACEPROJ|PROJECT_LAUNCH_EARTH_SATELLITE|Launch Earth Satellite|completed|0|0|0|TECH_ROCKETRY|true|",
+  "SPACEPROJ|PROJECT_LAUNCH_MOON_LANDING|Launch Moon Landing|completed|0|0|0|TECH_SATELLITES|true|",
+  "CAPITAL|Rome|true",
+  "RELMAJ|Rome|none",
+  "PLAYER|1|Egypt|110|2|4|6|4|151|8|5|1|12|false|2|25.5|18.5|30.0",
+  "SPACE|Egypt|0|2/4",
+  "CULTURE|Egypt|3|12|true",
+  "CAPITAL|Egypt|true",
+  "RELMAJ|Egypt|RELIGION_CATHOLICISM",
+  "PLAYER|3|Greece|130|2|4|6|4|153|8|5|1|12|true|1|25.5|18.5|30.0",
+  "SPACE|Greece|0|2/4",
+  "CULTURE|Greece|3|12|true",
+  "CAPITAL|Greece|true",
+  "RELMAJ|Greece|RELIGION_CATHOLICISM",
+  "RELFOUNDED|Greece|Catholicism",
+  "DEMO|Population|3|5.0|20.0|12.7|5.0",
+  "DEMO|Soldiers|3|150.0|153.0|151.3|150.0",
+  "DEMO|CropYield|2|2.5|5.0|3.3|2.5",
+  "DEMO|GNP|1|30.0|30.0|30.0|30.0",
+  "DEMO|Land|2|1.0|2.0|1.3|1.0",
+  "DEMO|Goods|2|3.5|7.0|4.7|3.5",
+  "RELSLOTS|1|2",
+  "VENABLED|VICTORY_TECHNOLOGY",
+  "VENABLED|VICTORY_CULTURE",
+  "VENABLED|VICTORY_RELIGIOUS",
+  "VENABLED|VICTORY_DIPLOMATIC",
+  "VENABLED|VICTORY_CONQUEST"
+ ],
+ "empire_resources": [
+  "STOCKPILE|IRON|2|50|4|1|2",
+  "STOCKPILE|HORSES|3|50|4|1|2",
+  "LUXURY_OWNED|WINE|4",
+  "OWNED|HORSES|strategic|0|3,4",
+  "OWNED|IRON|strategic|0|5,4",
+  "NEARBY|IRON|strategic|6,3|Roma|3",
+  "NEARBY|WHEAT|bonus|7,3|Roma|4"
+ ],
+ "strategic_map": [
+  "FOG|Roma|4,4|5,5,6,6,5,5",
+  "UNCLAIMED|RESOURCE_WINE|10,2|RESOURCECLASS_LUXURY",
+  "UNCLAIMED|RESOURCE_IRON|6,3|RESOURCECLASS_STRATEGIC"
+ ],
+ "purchasable_tiles": [
+  "PTILE|6,3|50|Grassland|Iron|strategic",
+  "PTILE|7,3|50|Grassland|Wheat|bonus"
+ ],
+ "units": [
+  "7|7|0|UNIT_WARRIOR|6,2|2/0|100/100|20|0|0||0|0||0||RELIGION_CATHOLICISM",
+  "8|8|0|UNIT_BUILDER|4,5|2/0|100/100|0|0|3||0|0||0||RELIGION_CATHOLICISM",
+  "9|9|0|UNIT_WARRIOR|8,2|2/0|100/100|20|0|0||0|0||0||RELIGION_CATHOLICISM"
+ ],
+ "city_states": [
+  "TOKENS|1",
+  "CS|2|Geneva|Scientific|3|3|Greece|0"
+ ],
+ "world_congress": [
+  "WC_STATUS|true|0|45|3|0,10,30,60",
+  "WC_RES|1066|WC_RES_LUXURY|Luxury Policy|TARGET_RESOURCE|Duplicates grant amenities|The resource grants no amenities|0|-1||0:Wine~1:Silk",
+  "WC_PROP|3|Greece|1|Egypt|2|Aid request"
+ ],
+ "attack_fogged": [
+  "ERR:NOT_AT_WAR|Cannot attack UNIT_WARRIOR \u2014 you are at peace with 0. Declare war first or target a different unit."
+ ],
+ "estimate_fogged": [
+  "ERR:NOT_AT_WAR|Cannot attack UNIT_WARRIOR \u2014 you are at peace with 0. Declare war first."
+ ],
+ "city_attack_fogged": [
+  "ERR:OUT_OF_RANGE|Target is 5 tiles away (city attack range is 2)"
+ ],
+ "move_diag_unexplored": [
+  "POS|6|2",
+  "DIAG|BORDER|foreign territory (Egypt) - need Open Borders via propose_trade"
+ ],
+ "found_city_near_unseen": [
+  "ERR:CANNOT_FOUND|Too close to Athens (settler at 8,2, distance 3, need > 3)"
+ ]
+}
