@@ -95,11 +95,15 @@ def harness(monkeypatch, tmp_path):
         camera=MagicMock(),
         watchdog=MagicMock(),
         map_capture=MagicMock(),
+        replay_capture=SimpleNamespace(
+            capture=AsyncMock(), captures=0, due=False, mark_reloaded=MagicMock()
+        ),
     )
     ctx = SimpleNamespace(request_context=SimpleNamespace(lifespan_context=app))
 
     return SimpleNamespace(
         ctx=ctx,
+        replay=app.replay_capture,
         game=game,
         conn=conn,
         calls=calls,
@@ -193,6 +197,7 @@ class TestConnectionFailures:
         results += failing_read(harness, 1)
         assert harness.calls == [("restart_and_load", "0_MCP_0042")]
         harness.conn.reconnect.assert_awaited()
+        harness.replay.mark_reloaded.assert_called()
         # the tool result itself is unchanged from before
         assert all(r.startswith("Cannot connect to Civ 6") for r in results)
         assert all("Nothing was restarted" not in r for r in results)
@@ -248,6 +253,10 @@ class TestEndTurnHang:
         result = self.end_turn(harness)
         assert harness.calls == [("restart_and_load", "0_MCP_0057")]
         assert result == "Turn 57 -> 58"
+        # Replay: the reloaded turn is captured before the retried end_turn,
+        # then the new turn as usual
+        harness.replay.mark_reloaded.assert_called()
+        assert harness.replay.capture.await_count == 2
 
     def test_opt_in_without_the_save_is_unchanged(self, harness):
         harness.enable()
@@ -262,3 +271,43 @@ class TestHangHelp:
         text = server._hang_help("HANG:9:AutoSave_0009|whatever", True)
         assert 'restart_and_load("AutoSave_0009")' in text
         assert "turn is still 9" in text
+
+
+class TestReplayAfterLoad:
+    """Every tool that loads a save or restarts the game tells the replay."""
+
+    def test_load_and_restart_tools_mark_the_replay(self, harness):
+        harness.game.load_save = AsyncMock(return_value="Loading")
+        harness.game.load_game_save = AsyncMock(return_value="Loading")
+        tools = [
+            lambda: server.load_save(harness.ctx, 1),
+            lambda: server.load_game_save(harness.ctx, "0_MCP_0042"),
+            lambda: server.load_save_from_menu(harness.ctx, "0_MCP_0042"),
+            lambda: server.restart_and_load(harness.ctx, "0_MCP_0042"),
+            lambda: server.kill_game(harness.ctx),
+        ]
+        for tool in tools:
+            harness.replay.mark_reloaded.reset_mock()
+            assert isinstance(asyncio.run(tool()), str)
+            harness.replay.mark_reloaded.assert_called_once()
+
+    def test_a_failing_mark_cannot_fail_a_load(self, harness):
+        harness.replay.mark_reloaded.side_effect = RuntimeError("boom")
+        assert asyncio.run(server.restart_and_load(harness.ctx, "x")) == "recorded"
+
+    def test_overview_captures_only_when_due(self, harness, monkeypatch):
+        monkeypatch.setattr(server.nr, "narrate_overview", lambda ov: "overview")
+        harness.game.get_game_overview = AsyncMock(
+            return_value=SimpleNamespace(turn=42)
+        )
+
+        def overview():
+            return asyncio.run(server.get_game_overview(harness.ctx))
+
+        assert overview() == "overview"
+        harness.replay.capture.assert_not_awaited()
+        # after a load the capture count is not zero, but a capture is due
+        harness.replay.captures = 7
+        harness.replay.due = True
+        assert overview() == "overview"
+        harness.replay.capture.assert_awaited_once_with(harness.conn)

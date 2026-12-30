@@ -34,6 +34,7 @@ from civ_mcp.diary import (
 from civ_mcp.game_state import GameState
 from civ_mcp.logger import GameLogger
 from civ_mcp.map_capture import MapCapture
+from civ_mcp.replay_capture import ReplayCapture
 from civ_mcp.spatial import SpatialTracker
 from civ_mcp.spectator import CameraController, PopupWatcher
 from civ_mcp.telemetry import (
@@ -44,7 +45,13 @@ from civ_mcp.telemetry import (
     LocalSink,
     TelemetryEmitter,
 )
-from civ_mcp.settings import AUTO_RECOVER_ENV, auto_recover_enabled, env_flag
+from civ_mcp.settings import (
+    AUTO_RECOVER_ENV,
+    auto_recover_enabled,
+    env_flag,
+    replay_enabled,
+    replay_events_enabled,
+)
 from civ_mcp.web_api import (
     DISABLE_WEB_ENV,
     ENABLE_WEB_ENV,
@@ -63,6 +70,7 @@ class AppContext:
     popup_watcher: PopupWatcher
     spatial: SpatialTracker
     map_capture: MapCapture
+    replay_capture: ReplayCapture
     watchdog: GameOverWatchdog
 
 
@@ -394,6 +402,11 @@ async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
     logger = GameLogger(emitter)
     spatial = SpatialTracker(emitter)
     map_capture = MapCapture(emitter)
+    replay_capture = ReplayCapture(
+        emitter,
+        enabled=replay_enabled(),
+        events=replay_events_enabled(),
+    )
     gs = GameState(conn)
     log.info("Game logger session: %s", logger.session_id)
 
@@ -425,6 +438,7 @@ async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
             popup_watcher=popup_watcher,
             spatial=spatial,
             map_capture=map_capture,
+            replay_capture=replay_capture,
             watchdog=watchdog,
         )
     finally:
@@ -469,6 +483,22 @@ def _get_spatial(ctx: Context) -> SpatialTracker:
 
 def _get_map_capture(ctx: Context) -> MapCapture:
     return ctx.request_context.lifespan_context.map_capture
+
+
+def _get_replay_capture(ctx: Context) -> ReplayCapture:
+    return ctx.request_context.lifespan_context.replay_capture
+
+
+def _mark_replay_reloaded(ctx: Context) -> None:
+    """Tell the replay capture a save load or game restart was attempted.
+
+    Called from every path that loads a save or restarts the game. Never
+    raises: replay is instrumentation and must not fail a load.
+    """
+    try:
+        _get_replay_capture(ctx).mark_reloaded()
+    except Exception:
+        log.debug("Replay reload mark failed", exc_info=True)
 
 
 def _get_watchdog(ctx: Context) -> GameOverWatchdog:
@@ -625,6 +655,7 @@ async def _logged(
                 )
                 restart_result = await game_launcher.restart_and_load(save)
                 log.info("CONNECTION RECOVERY: %s", restart_result)
+                _mark_replay_reloaded(ctx)
                 gs = _get_game(ctx)
                 for rc_attempt in range(30):
                     try:
@@ -688,6 +719,11 @@ async def get_game_overview(ctx: Context) -> str:
             gs.spatial = spatial
         except Exception:
             pass
+        # Replay: opening keyframe for this session, and again after a save
+        # is loaded or the game restarted (no-op unless enabled)
+        replay = _get_replay_capture(ctx)
+        if replay.due:
+            await replay.capture(gs.conn)
         # Seed revealed tiles for visibility diff (once per session)
         if not spatial._revealed_seeded:
             try:
@@ -2154,6 +2190,7 @@ async def end_turn(
                     # Step 1: Kill + relaunch + OCR load
                     restart_result = await game_launcher.restart_and_load(hang_save)
                     log.info("HANG RECOVERY: restart_and_load: %s", restart_result)
+                    _mark_replay_reloaded(ctx)
 
                     # Step 2: Reconnect
                     conn = gs.conn
@@ -2222,6 +2259,10 @@ async def end_turn(
                         )
                         await asyncio.sleep(extra_wait)
 
+                    # Replay: record the loaded state and rehook events
+                    # before the retried turn's AI phase (never raises)
+                    await _get_replay_capture(ctx).capture(conn)
+
                     # Step 5: Retry end_turn
                     log.info(
                         "HANG RECOVERY: retrying end_turn for T%s...",
@@ -2286,6 +2327,8 @@ async def end_turn(
                 await mc.capture(gs.conn, capture_turn)
             except Exception:
                 log.debug("Map capture failed", exc_info=True)
+        # Replay — entity change log for the turn that just started
+        await _get_replay_capture(ctx).capture(gs.conn)
     elif "Turn paused" in result or "World Congress fires" in result:
         gs._end_turn_blocked = True
         # Safety net: if WC blocker fires repeatedly on the same turn,
@@ -2343,6 +2386,10 @@ async def end_turn(
 
     if "GAME OVER" in result:
         heartbeat.write("finished", turn=_diary_turn or 0)
+        if not turn_advanced:
+            # The final state, and the events that ended the game, belong in
+            # the replay too. (An advancing turn was captured above.)
+            await _get_replay_capture(ctx).capture(gs.conn)
         try:
             gameover = gs._last_game_over
             if gameover is None:
@@ -2916,9 +2963,15 @@ async def load_save(ctx: Context, save_index: int) -> str:
     then use get_game_overview to verify the loaded state.
     """
     gs = _get_game(ctx)
-    return await _logged(
-        ctx, "load_save", {"save_index": save_index}, lambda: gs.load_save(save_index)
-    )
+    try:
+        return await _logged(
+            ctx,
+            "load_save",
+            {"save_index": save_index},
+            lambda: gs.load_save(save_index),
+        )
+    finally:
+        _mark_replay_reloaded(ctx)
 
 
 @mcp.tool(annotations=DESTRUCTIVE)
@@ -2936,12 +2989,15 @@ async def load_game_save(ctx: Context, save_name: str) -> str:
     the fallback kills and relaunches the game first.
     """
     gs = _get_game(ctx)
-    return await _logged(
-        ctx,
-        "load_game_save",
-        {"save_name": save_name},
-        lambda: gs.load_game_save(save_name),
-    )
+    try:
+        return await _logged(
+            ctx,
+            "load_game_save",
+            {"save_name": save_name},
+            lambda: gs.load_game_save(save_name),
+        )
+    finally:
+        _mark_replay_reloaded(ctx)
 
 
 # ---------------------------------------------------------------------------
@@ -2958,6 +3014,7 @@ async def kill_game(ctx: Context) -> str:
     Only kills Civ 6 processes. Waits ~10 seconds for Steam to deregister
     so the game can be relaunched cleanly.
     """
+    _mark_replay_reloaded(ctx)
     return await game_launcher.kill_game()
 
 
@@ -2990,7 +3047,10 @@ async def load_save_from_menu(ctx: Context, save_name: str | None = None) -> str
 
     Requires pyobjc: uv pip install 'civ6-mcp[launcher]'
     """
-    return await game_launcher.load_save_from_menu(save_name)
+    try:
+        return await game_launcher.load_save_from_menu(save_name)
+    finally:
+        _mark_replay_reloaded(ctx)
 
 
 @mcp.tool(annotations=DESTRUCTIVE)
@@ -3013,6 +3073,9 @@ async def restart_and_load(ctx: Context, save_name: str | None = None) -> str:
     gs = _get_game(ctx)
     identity_before = gs._game_identity
 
+    # Replay: the game's Lua state is about to be discarded; the next
+    # get_game_overview captures the loaded turn and rehooks events.
+    _mark_replay_reloaded(ctx)
     result = await game_launcher.restart_and_load(save_name)
 
     # Reconnect and verify correct game loaded
