@@ -66,7 +66,10 @@ for s = 0, numSlots - 1 do
     print("SLOT|" .. s .. "|" .. slotType .. "|" .. policyType .. "|" .. policyName:gsub("|","/"))
 end
 for policy in GameInfo.Policies() do
-    if pCulture:IsPolicyUnlocked(policy.Index) then
+    -- A later civic can make a policy obsolete. The game still answers true to
+    -- IsPolicyUnlocked and CanSlotPolicy for it, but refuses to slot it.
+    local obsolete = pCulture.IsPolicyObsolete ~= nil and pCulture:IsPolicyObsolete(policy.Index)
+    if pCulture:IsPolicyUnlocked(policy.Index) and not obsolete then
         local canSlot = false
         for s = 0, numSlots - 1 do
             if pCulture:CanSlotPolicy(policy.Index, s) then
@@ -114,6 +117,10 @@ def build_set_policies(assignments: dict[int, str]) -> str:
         pre_checks.append(
             f'local pe_{slot_idx} = GameInfo.Policies["{policy_type}"]; '
             f"if pe_{slot_idx} == nil then {_bail(f'ERR:POLICY_NOT_FOUND|{policy_type}')} end; "
+            # The game refuses an obsolete policy without an error, and
+            # CanSlotPolicy still answers true for it.
+            f"if pCulture.IsPolicyObsolete ~= nil and pCulture:IsPolicyObsolete(pe_{slot_idx}.Index) then "
+            f"{_bail(f'ERR:POLICY_OBSOLETE|{policy_type} is obsolete and can no longer be slotted. Pick another from get_policies.')} end; "
             # CanSlotPolicy pre-check (reliable before UNLOCK_POLICIES).
             # CanSlotPolicy returns false when the policy is already in that exact slot,
             # so we also check alreadyThere to avoid false positives on replace-in-place.

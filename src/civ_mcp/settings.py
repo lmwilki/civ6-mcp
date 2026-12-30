@@ -19,6 +19,42 @@ def env_flag(name: str, environ: Mapping[str, str] | None = None) -> bool:
     return env.get(name, "").strip().lower() not in _FALSE_VALUES
 
 
+BROKER_ENV = "CIV_MCP_BROKER"
+BROKER_PORT_ENV = "CIV_MCP_BROKER_PORT"
+TUNER_HOST_ENV = "CIV_MCP_TUNER_HOST"
+TUNER_PORT_ENV = "CIV_MCP_TUNER_PORT"
+
+
+def broker_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether to look for a tuner broker before connecting to the game.
+
+    On unless CIV_MCP_BROKER is 0/false/no/off. Looking costs a quarter of a
+    second at most when no broker is running, once per connection.
+    """
+    env = os.environ if environ is None else environ
+    return env.get(BROKER_ENV, "1").strip().lower() not in _FALSE_VALUES
+
+
+def broker_port(environ: Mapping[str, str] | None = None) -> int:
+    env = os.environ if environ is None else environ
+    try:
+        return int(env.get(BROKER_PORT_ENV, "") or 43180)
+    except ValueError:
+        return 43180
+
+
+def tuner_endpoint(environ: Mapping[str, str] | None = None) -> tuple[str, int | None]:
+    """Host and port to connect to. A port of None means "broker if one is
+    running, otherwise the game on 4318"; setting CIV_MCP_TUNER_PORT pins it."""
+    env = os.environ if environ is None else environ
+    host = env.get(TUNER_HOST_ENV, "").strip() or "127.0.0.1"
+    try:
+        port = int(env.get(TUNER_PORT_ENV, "") or 0) or None
+    except ValueError:
+        port = None
+    return host, port
+
+
 AUTO_RECOVER_ENV = "CIV_MCP_AUTO_RECOVER"
 
 
@@ -70,3 +106,25 @@ def transport_name(environ: Mapping[str, str] | None = None) -> str:
         f"{TRANSPORT_ENV} must be {TRANSPORT_TUNER!r} or {TRANSPORT_MODBRIDGE!r}, "
         f"got {value!r}"
     )
+
+
+REPLAY_ENV = "CIV_MCP_REPLAY"
+REPLAY_EVENTS_ENV = "CIV_MCP_REPLAY_EVENTS"
+
+
+def replay_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether to record the per-turn entity change log (``replay_*.jsonl``).
+
+    Off by default while the capture is new: it adds one whole-map Lua call
+    to every turn.
+    """
+    return env_flag(REPLAY_ENV, environ)
+
+
+def replay_events_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether the replay also records in-game events between snapshots.
+
+    Registers handlers on the game's ``Events`` table that buffer unit moves,
+    combat, city changes and the like. Only read when replay is enabled.
+    """
+    return env_flag(REPLAY_EVENTS_ENV, environ)

@@ -37,6 +37,7 @@ EVENT_SPATIAL = "spatial"
 EVENT_MAP_STATIC = "map_static"
 EVENT_MAP_DELTA = "map_delta"
 EVENT_GAME_OVER = "game_over"
+EVENT_REPLAY = "replay"
 
 
 # ── Sink protocol ────────────────────────────────────────────────────────
@@ -66,6 +67,21 @@ class TelemetrySink(Protocol):
 # ── Local sink (always on) ───────────────────────────────────────────────
 
 
+def _append_jsonl(path: Path, line: str) -> None:
+    """Append one JSON line, starting on a fresh line.
+
+    An earlier append that failed part-way (disk full, process killed) can
+    leave the file ending without a newline. Writing straight after it would
+    glue the new record onto the torn one and make both unreadable.
+    """
+    with open(path, "ab+") as f:
+        if f.seek(0, 2) > 0:
+            f.seek(-1, 2)
+            if f.read(1) != b"\n":
+                f.write(b"\n")
+        f.write(line.encode("utf-8") + b"\n")
+
+
 class LocalSink:
     """Writes JSONL files to ~/.civ6-mcp/, preserving existing file layout.
 
@@ -76,6 +92,7 @@ class LocalSink:
       spatial_{civ}_{seed}_{run_id}.jsonl        — attention tracking
       mapstatic_{civ}_{seed}_{run_id}.json       — one-time terrain dump
       mapturns_{civ}_{seed}_{run_id}.jsonl       — per-turn ownership deltas
+      replay_{civ}_{seed}_{run_id}.jsonl         — entity change log (opt-in)
     """
 
     def __init__(self, directory: Path | None = None) -> None:
@@ -156,12 +173,13 @@ class LocalSink:
             path = self._path("spatial")
         elif event_type == EVENT_MAP_DELTA:
             path = self._path("mapturns")
+        elif event_type == EVENT_REPLAY:
+            path = self._path("replay")
         else:
             log.warning("LocalSink: unknown event type %s", event_type)
             return
 
-        with open(path, "a") as f:
-            f.write(json.dumps(data, separators=(",", ":")) + "\n")
+        _append_jsonl(path, json.dumps(data, separators=(",", ":")))
 
     def _path(self, file_type: str) -> Path:
         """Build the file path for a given type."""
@@ -352,6 +370,7 @@ class CloudSink:
             EVENT_SPATIAL: "spatial.jsonl",
             EVENT_MAP_STATIC: "map_static.json",
             EVENT_MAP_DELTA: "map_turns.jsonl",
+            EVENT_REPLAY: "replay.jsonl",
         }.get(event_type)
 
 
@@ -567,13 +586,23 @@ class TelemetryEmitter:
             except Exception:
                 log.warning("Failed to bind game on sink %s", sink, exc_info=True)
 
-    async def emit(self, event_type: str, data: dict[str, Any]) -> None:
-        """Emit an event to all sinks. Non-blocking; errors are logged."""
+    async def emit(self, event_type: str, data: dict[str, Any]) -> bool:
+        """Emit an event to all sinks. Non-blocking; errors are logged.
+
+        Returns False when a local sink failed to take the event, True
+        otherwise. Most callers ignore it; the replay log, whose deltas
+        depend on the record before them, does not. Other sinks do not count:
+        a failed upload must not look like a lost record.
+        """
+        accepted = True
         for sink in self._sinks:
             try:
                 await sink.emit(event_type, data)
             except Exception:
                 log.warning("Sink %s failed on %s", sink, event_type, exc_info=True)
+                if isinstance(sink, LocalSink):
+                    accepted = False
+        return accepted
 
     async def close(self) -> None:
         """Flush and close all sinks."""

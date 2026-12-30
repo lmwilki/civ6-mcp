@@ -13,6 +13,39 @@ from civ_mcp.settings import env_flag, prune_old_saves_enabled
 log = logging.getLogger(__name__)
 
 
+_ADVISOR_STATE = "AdvisorPopup"
+_ADVISOR_DISMISS_LUA = (
+    "local ok, hit = pcall(function() "
+    "  if ContextPtr:IsHidden() or Controls.AdvisorBase:IsHidden() then return false end "
+    '  OnInputActionTriggered(Input.GetActionId("TutorialContinue")) '
+    "  return true "
+    "end); "
+    'if ok and hit then print("DISMISSED") end; '
+    'print("---END---")'
+)
+
+
+async def dismiss_advisor_popup(conn: GameConnection) -> bool:
+    """Press OK on the tutorial advisor popup, if one is showing.
+
+    The advisor has its own Lua state and is not an InGame popup, so nothing
+    in dismiss_popup's other phases reaches it. While it is up the AI turns
+    do not run, which looks like a hung turn. Returns True if it was pressed.
+    """
+    states = [i for i, n in conn.lua_states.items() if n == _ADVISOR_STATE]
+    for state_idx in states:
+        try:
+            lines = await conn.execute_in_state(
+                state_idx, _ADVISOR_DISMISS_LUA, timeout=2.0
+            )
+        except Exception as e:
+            log.debug("Advisor popup check failed (state %d): %s", state_idx, e)
+            continue
+        if any("DISMISSED" in l for l in lines):
+            return True
+    return False
+
+
 async def dismiss_popup(conn: GameConnection) -> str:
     """Dismiss any blocking popup or UI overlay in the game.
 
@@ -248,6 +281,10 @@ async def dismiss_popup(conn: GameConnection) -> str:
                         pass
         except Exception as e:
             log.debug("Phase 3 probe failed: %s", e)
+
+    # Tutorial advisor: its own Lua state, pressed through its own OK handler.
+    if await dismiss_advisor_popup(conn):
+        dismissed.append("AdvisorPopup")
 
     # Final phase: dismiss Windows-level crash dialogs (Firaxis Crash
     # Reporter, Unhandled Exception).  These are Win32 dialogs that appear

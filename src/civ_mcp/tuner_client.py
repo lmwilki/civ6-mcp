@@ -83,20 +83,25 @@ async def connect(
 
 
 async def handshake(
-    reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    reply_timeout: float = 5.0,
 ) -> tuple[str, list[str]]:
-    """Perform the FireTuner handshake. Returns (app_identity, lua_states)."""
+    """Perform the FireTuner handshake. Returns (app_identity, lua_states).
+
+    ``reply_timeout`` is how long to wait for each of the two replies.
+    """
     # Drain any unsolicited messages first
     await drain_messages(reader, timeout=0.3)
 
     # APP: — get game identity
     await send_message(writer, TAG_HANDSHAKE, "APP:")
-    app_msg = await recv_message_timeout(reader, timeout=5.0)
+    app_msg = await recv_message_timeout(reader, timeout=reply_timeout)
     app_identity = app_msg.payload if app_msg else "<no response>"
 
     # LSQ: — list Lua states
     await send_message(writer, TAG_HANDSHAKE, "LSQ:")
-    lsq_msg = await recv_message_timeout(reader, timeout=5.0)
+    lsq_msg = await recv_message_timeout(reader, timeout=reply_timeout)
     lua_states = []
     if lsq_msg:
         # States come as null-separated or newline-separated entries
