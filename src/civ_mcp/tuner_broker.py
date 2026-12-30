@@ -43,8 +43,12 @@ PROTOCOL_VERSION = 1
 # other way round) gets silence, not damage.
 STATUS_REQUEST = "BRK:"  # reply: "BRK:" + JSON status
 RELEASE_REQUEST = "BRK:DONE"  # "I have stopped waiting for my last command"
+# Sent to a client when its command leaves the queue and goes to the game, so
+# the client can start timing the reply then and not while it was queued.
+DISPATCHED_NOTICE = "BRK:GO"
 
 _HANDSHAKE_REPLY_TIMEOUT = 5.0
+_FENCE = "BRK-FENCE-"
 _RECONNECT_INTERVAL = 2.0
 
 
@@ -55,6 +59,15 @@ def _is_sentinel(payload: str) -> bool:
     sep = payload.find(": ", 2)
     value = payload[sep + 2 :] if sep >= 0 else payload.lstrip("O").lstrip("\x00")
     return value.strip() == SENTINEL
+
+
+def _command_state(payload: str) -> int | None:
+    """The Lua state index in a ``CMD:<index>:<lua>`` payload."""
+    parts = payload.split(":", 2)
+    try:
+        return int(parts[1]) if len(parts) == 3 and parts[0] == "CMD" else None
+    except ValueError:
+        return None
 
 
 class TunerBroker:
@@ -80,12 +93,18 @@ class TunerBroker:
         self._pump_task: asyncio.Task | None = None
         self._inbox: asyncio.Queue[Message | None] = asyncio.Queue()
         self._relaying = False
+        # Lua state of a command whose turn ended before its reply did (the
+        # client gave up, or it went silent). Its late output must not reach
+        # whoever goes next; see _fence.
+        self._unfinished_state: int | None = None
+        self._fence_seq = 0
         self._server: asyncio.base_events.Server | None = None
         self._keepalive_task: asyncio.Task | None = None
         self._clients = 0
         self._client_writers: set[asyncio.StreamWriter] = set()
         self.requests = 0
         self.strays_dropped = 0
+        self.abandoned = 0  # queued requests dropped because the client left
 
     # -- the one connection to the game -----------------------------------
 
@@ -126,7 +145,13 @@ class TunerBroker:
             if self._up_writer is writer:
                 log.info("Lost the connection to the game")
                 self._drop_game()
+                self._unfinished_state = None
                 self._inbox.put_nowait(None)  # wake a request that is waiting
+                # The Lua state indexes clients hold belong to the session
+                # that just ended. Hang up, so each reconnects and asks again.
+                for client in list(self._client_writers):
+                    with contextlib.suppress(Exception):
+                        client.close()
 
     def _drop_game(self) -> None:
         writer, self._up_writer, self._up_reader = self._up_writer, None, None
@@ -152,6 +177,7 @@ class TunerBroker:
             "clients": self._clients,
             "requests": self.requests,
             "strays_dropped": self.strays_dropped,
+            "abandoned": self.abandoned,
         }
 
     async def _handle_client(
@@ -179,6 +205,12 @@ class TunerBroker:
                         )
                     continue  # RELEASE_REQUEST outside a request: nothing to do
                 async with self._lock:
+                    if next_msg.done():
+                        # While this request waited its turn the client sent
+                        # something else (a release, another request) or hung
+                        # up: it is no longer waiting, so do not run it.
+                        self.abandoned += 1
+                        continue
                     if not await self._connect_game():
                         return  # no game: hang up, as a closed tuner port would
                     if not await self._exchange(msg, next_msg, writer):
@@ -207,6 +239,10 @@ class TunerBroker:
             self._inbox.get_nowait()
         self._relaying = True
         try:
+            if self._unfinished_state is not None and not await self._fence():
+                return False
+
+            is_command = request.tag == tuner_client.TAG_COMMAND
             try:
                 await tuner_client.send_message(
                     self._up_writer, request.tag, request.payload
@@ -214,9 +250,12 @@ class TunerBroker:
             except (ConnectionError, OSError):
                 self._drop_game()
                 return False
+            if is_command:
+                await tuner_client.send_message(
+                    writer, tuner_client.TAG_HANDSHAKE, DISPATCHED_NOTICE
+                )
 
-            single_reply = request.tag != tuner_client.TAG_COMMAND
-            timeout = _HANDSHAKE_REPLY_TIMEOUT if single_reply else self.idle_timeout
+            timeout = self.idle_timeout if is_command else _HANDSHAKE_REPLY_TIMEOUT
             while True:
                 from_game = asyncio.create_task(self._inbox.get())
                 done, _ = await asyncio.wait(
@@ -227,20 +266,72 @@ class TunerBroker:
                 if from_game not in done:
                     from_game.cancel()
                     # Silence, or the client has moved on (its next request,
-                    # a release, or a hang-up): the turn is over either way.
+                    # a release, or a hang-up). The game may still be running
+                    # the command, so its output has to be fenced off.
+                    if is_command:
+                        self._unfinished_state = _command_state(request.payload)
                     return True
                 msg = from_game.result()
                 if msg is None:
                     return False
+                if not is_command:
+                    # Only a handshake-tagged frame answers APP:/LSQ:. A late
+                    # print or acknowledgement from an earlier command is not it.
+                    if msg.tag != tuner_client.TAG_HANDSHAKE:
+                        self.strays_dropped += 1
+                        continue
+                    await tuner_client.send_message(writer, msg.tag, msg.payload)
+                    return True
                 await tuner_client.send_message(writer, msg.tag, msg.payload)
-                if (
-                    single_reply
-                    or msg.payload.startswith("ERR:")
-                    or _is_sentinel(msg.payload)
-                ):
+                if msg.payload.startswith("ERR:") or _is_sentinel(msg.payload):
                     return True
         finally:
             self._relaying = False
+
+    async def _fence(self) -> bool:
+        """Discard what is left of an unfinished command. False if the game went.
+
+        A Lua state runs its commands in order, so a marker printed in the
+        same state comes out after everything the unfinished command prints.
+        Reading up to the marker leaves the link clean for the next request.
+        If the marker does not come back in time the game is still busy; the
+        next request goes ahead as it would on a direct connection.
+        """
+        assert self._up_writer is not None
+        state, self._unfinished_state = self._unfinished_state, None
+        self._fence_seq += 1
+        marker = f"{_FENCE}{self._fence_seq}"
+        try:
+            await tuner_client.send_message(
+                self._up_writer,
+                tuner_client.TAG_COMMAND,
+                f'CMD:{state}:print("{marker}")',
+            )
+        except (ConnectionError, OSError):
+            self._drop_game()
+            return False
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.idle_timeout
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                log.info("No fence marker from state %s; going on without it", state)
+                return True
+            try:
+                msg = await asyncio.wait_for(self._inbox.get(), timeout=remaining)
+            except asyncio.TimeoutError:
+                continue
+            if msg is None:
+                return False
+            if msg.payload.startswith("ERR:"):
+                # Either the unfinished command failed, and the marker still
+                # follows, or the state has gone and the marker itself was
+                # refused. Give the marker a moment, then go on.
+                deadline = min(deadline, loop.time() + 0.5)
+                continue
+            self.strays_dropped += 1
+            if marker in msg.payload:
+                return True
 
     # -- lifecycle ---------------------------------------------------------
 

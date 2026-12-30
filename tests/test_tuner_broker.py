@@ -19,6 +19,8 @@ class FakeGame:
     """A tuner port that, like the game, serves one connection at a time."""
 
     def __init__(self) -> None:
+        self.tokens = list(TOKENS)
+        self.stray_before_lsq = False
         self.connections = 0
         self.live = 0
         self.commands: list[tuple[int, str]] = []
@@ -56,6 +58,8 @@ class FakeGame:
                 header = await reader.readexactly(tuner_client.HEADER_SIZE)
                 length, _tag = struct.unpack(tuner_client.HEADER_FMT, header)
                 request = (await reader.readexactly(length)).rstrip(b"\x00").decode()
+                if "late" in request:
+                    await asyncio.sleep(0.6)  # states run their commands in order
                 for tag, payload in self._replies(request):
                     await tuner_client.send_message(writer, tag, payload)
         except (asyncio.IncompleteReadError, ConnectionError):
@@ -68,7 +72,11 @@ class FakeGame:
         if request == "APP:":
             return [(tuner_client.TAG_HANDSHAKE, "FakeCiv6")]
         if request == "LSQ:":
-            return [(tuner_client.TAG_HANDSHAKE, "\x00".join(TOKENS))]
+            reply = (tuner_client.TAG_HANDSHAKE, "\x00".join(self.tokens))
+            if self.stray_before_lsq:
+                stray = (tuner_client.TAG_COMMAND, "O\x00InGame: late print")
+                return [stray, (tuner_client.TAG_COMMAND, ""), reply]
+            return [reply]
         if request.startswith("BRK:"):
             return []  # the game ignores what it does not know
         _, idx, lua = request.split(":", 2)
@@ -78,6 +86,8 @@ class FakeGame:
             return [(tuner_client.TAG_COMMAND, "ERR:Runtime Error: boom")]
         if "silent" in lua:
             return [(tuner_client.TAG_COMMAND, out + "no sentinel follows")]
+        if lua.startswith('print("') and lua.endswith('")'):
+            return [(tuner_client.TAG_COMMAND, out + lua[7:-2])]  # a bare print
         return [
             (tuner_client.TAG_COMMAND, out + f"echo {lua}"),
             (tuner_client.TAG_COMMAND, out + "---END---"),
@@ -214,6 +224,8 @@ class TestStraysAndSilence:
             await tuner_client.send_message(
                 writer, tuner_client.TAG_COMMAND, "CMD:210:silent"
             )
+            go = await tuner_client.recv_message_timeout(reader, 1.0)
+            assert go.payload == tuner_broker.DISPATCHED_NOTICE
             first = await tuner_client.recv_message_timeout(reader, 1.0)
             assert first.payload.endswith("no sentinel follows")
             b = GameConnection("127.0.0.1", broker.listen_port)
@@ -337,6 +349,106 @@ class TestDiscovery:
             monkeypatch.setattr(game_launcher, "_TUNER_PORT", 1)
             # The game's own port is taken by the broker, yet all is well.
             assert await asyncio.to_thread(game_launcher._is_tuner_port_open)
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+
+class TestReviewCases:
+    def test_late_output_of_an_abandoned_command_stays_out_of_the_next_reply(self):
+        async def go():
+            game, broker = await _setup()
+            a = GameConnection("127.0.0.1", broker.listen_port)
+            b = GameConnection("127.0.0.1", broker.listen_port)
+            await a.connect()
+            await b.connect()
+            # a gives up after 0.2s; the game answers "late" 0.6s in.
+            assert await a.execute_write("late", timeout=0.2) == []
+            assert await b.execute_write("next") == ["echo next"]
+            assert await a.execute_write("again") == ["echo again"]
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+    def test_waiting_in_the_queue_does_not_use_up_the_timeout(self):
+        async def go():
+            game, broker = await _setup()
+            a = GameConnection("127.0.0.1", broker.listen_port)
+            b = GameConnection("127.0.0.1", broker.listen_port)
+            await a.connect()
+            await b.connect()
+            slow = asyncio.create_task(a.execute_write("late"))
+            await asyncio.sleep(0.2)  # a's command is now with the game
+            # b's whole timeout is shorter than the wait behind a.
+            assert await b.execute_write("next", timeout=0.3) == ["echo next"]
+            assert await slow == ["echo late"]
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+    def test_a_queued_command_is_not_run_after_its_client_gave_up(self):
+        async def go():
+            game, broker = await _setup()
+            a = GameConnection("127.0.0.1", broker.listen_port)
+            await a.connect()
+            slow = asyncio.create_task(a.execute_write("late"))
+            await asyncio.sleep(0.2)
+            # Two raw clients queue behind it: one hangs up, one releases.
+            r1, w1 = await tuner_client.connect("127.0.0.1", broker.listen_port)
+            await tuner_client.send_message(
+                w1, tuner_client.TAG_COMMAND, "CMD:210:dropped-by-hangup"
+            )
+            w1.close()
+            r2, w2 = await tuner_client.connect("127.0.0.1", broker.listen_port)
+            await tuner_client.send_message(
+                w2, tuner_client.TAG_COMMAND, "CMD:210:dropped-by-release"
+            )
+            await tuner_client.send_message(
+                w2, tuner_client.TAG_HANDSHAKE, tuner_broker.RELEASE_REQUEST
+            )
+            assert await slow == ["echo late"]
+            assert await a.execute_write("after") == ["echo after"]
+            ran = [lua for _, lua in game.commands]
+            assert "dropped-by-hangup" not in ran and "dropped-by-release" not in ran
+            assert broker.abandoned == 2
+            w2.close()
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+    def test_a_game_restart_makes_clients_look_up_their_states_again(self):
+        async def go():
+            game, broker = await _setup()
+            c = GameConnection("127.0.0.1", broker.listen_port)
+            await c.connect()
+            await c.execute_write("before")
+            assert game.commands[-1][0] == 210
+            port = game.port
+            await game.stop()
+            await asyncio.sleep(0.05)
+            # The new game session numbers its states differently.
+            game.tokens = ["0", "Main State", "7", "GameCore_Tuner", "99", "InGame"]
+            await game.start(port)
+            assert await c.execute_write("after") == ["echo after"]
+            assert game.commands[-1] == (99, "after")
+            assert c.ingame_index == 99 and c.gamecore_index == 7
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+    def test_a_stray_frame_is_not_taken_for_a_handshake_reply(self):
+        async def go():
+            game, broker = await _setup()
+            game.stray_before_lsq = True
+            c = GameConnection("127.0.0.1", broker.listen_port)
+            await c.connect()
+            assert c.ingame_index == 210 and c.gamecore_index == 58
+            assert await c.execute_write("hi") == ["echo hi"]
             await broker.stop()
             await game.stop()
 

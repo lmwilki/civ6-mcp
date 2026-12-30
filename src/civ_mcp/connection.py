@@ -19,6 +19,10 @@ from civ_mcp.lua._helpers import SENTINEL
 log = logging.getLogger(__name__)
 
 
+# How long a command may wait in a broker's queue before its own timeout starts.
+_BROKER_QUEUE_WAIT = 60.0
+
+
 class LuaError(Exception):
     """Raised when Lua code execution returns an error."""
 
@@ -77,8 +81,9 @@ class GameConnection:
         except (asyncio.IncompleteReadError, OSError) as e:
             # A broker hangs up when it has no game to talk to.
             await self.disconnect()
+            via = "the tuner broker at " if self.via_broker else ""
             raise ConnectionError(
-                f"Connection to {self.host}:{self.port} closed during the "
+                f"Connection to {via}{self.host}:{self.port} closed during the "
                 "handshake. Is the game running with EnableTuner=1?"
             ) from e
         self.app_identity = app_identity
@@ -118,12 +123,9 @@ class GameConnection:
         if status is None:  # something else is listening there
             writer.close()
             return
-        if not status.get("game"):
-            writer.close()
-            raise ConnectionError(
-                f"The tuner broker on port {port} is running but is not "
-                "connected to Civ 6. Is the game running with EnableTuner=1?"
-            )
+        # A broker without the game right now still gets the connection: it
+        # takes the game's port on the first request, and hangs up if it
+        # cannot, which the handshake reports as a connection error.
         log.info("Using the tuner broker at %s:%d", self.host, port)
         self._reader, self._writer = reader, writer
         self.port = port
@@ -167,12 +169,12 @@ class GameConnection:
     async def execute_read(self, lua_code: str, timeout: float = 5.0) -> list[str]:
         """Execute Lua in GameCore context (read state). Returns parsed output lines."""
         await self._ensure_game_states()
-        return await self._execute_and_collect(self.gamecore_index, lua_code, timeout)
+        return await self._execute_and_collect("gamecore_index", lua_code, timeout)
 
     async def execute_write(self, lua_code: str, timeout: float = 5.0) -> list[str]:
         """Execute Lua in InGame context (issue commands). Returns parsed output lines."""
         await self._ensure_game_states()
-        return await self._execute_and_collect(self.ingame_index, lua_code, timeout)
+        return await self._execute_and_collect("ingame_index", lua_code, timeout)
 
     async def execute_in_state(
         self, state_index: int, lua_code: str, timeout: float = 5.0
@@ -181,21 +183,40 @@ class GameConnection:
         return await self._execute_and_collect(state_index, lua_code, timeout)
 
     async def _execute_and_collect(
-        self, state_index: int, lua_code: str, timeout: float
+        self, state: int | str, lua_code: str, timeout: float
     ) -> list[str]:
         """Send Lua code and collect output lines until sentinel or timeout.
+
+        ``state`` is a state index, or the name of the attribute that holds
+        one ("gamecore_index" / "ingame_index"). A named state is looked up
+        again after a reconnect: a restarted game numbers its states afresh.
 
         Auto-reconnects once on dead socket (e.g. after game crash/reload).
         """
         await self.ensure_connected()
         async with self._lock:
             try:
-                return await self._locked_execute(state_index, lua_code, timeout)
+                return await self._locked_execute(
+                    self._state_index(state), lua_code, timeout
+                )
             except (ConnectionError, OSError, asyncio.IncompleteReadError):
                 # Dead socket — reconnect once and retry (still holding lock)
                 log.info("Connection lost, reconnecting...")
                 await self.reconnect()
-                return await self._locked_execute(state_index, lua_code, timeout)
+                return await self._locked_execute(
+                    self._state_index(state), lua_code, timeout
+                )
+
+    def _state_index(self, state: int | str) -> int:
+        if isinstance(state, int):
+            return state
+        index = getattr(self, state)
+        if index is None:
+            raise ConnectionError(
+                "GameCore_Tuner/InGame states not found. "
+                "Make sure a game is in progress (not at the main menu)."
+            )
+        return index
 
     async def _locked_execute(
         self, state_index: int, lua_code: str, timeout: float
@@ -213,10 +234,15 @@ class GameConnection:
 
         lines: list[str] = []
         finished = False  # saw the sentinel
-        deadline = asyncio.get_running_loop().time() + timeout
+        loop = asyncio.get_running_loop()
+        # Through a broker the command may wait its turn behind other
+        # clients. The broker says when it goes to the game; only then does
+        # silence mean anything, and only then does ``timeout`` start.
+        queued = self.via_broker
+        deadline = loop.time() + timeout + (_BROKER_QUEUE_WAIT if queued else 0)
 
         while True:
-            remaining = deadline - asyncio.get_running_loop().time()
+            remaining = deadline - loop.time()
             if remaining <= 0:
                 break
 
@@ -224,7 +250,14 @@ class GameConnection:
                 self._reader, timeout=min(remaining, 2.0)
             )
             if msg is None:
+                if queued:
+                    continue
                 break
+
+            if msg.payload == tuner_broker.DISPATCHED_NOTICE:
+                queued = False
+                deadline = loop.time() + timeout
+                continue
 
             if msg.payload.startswith("ERR:"):
                 raise LuaError(msg.payload)
