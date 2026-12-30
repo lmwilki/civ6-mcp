@@ -453,3 +453,60 @@ class TestReviewCases:
             await game.stop()
 
         run(go())
+
+    def test_a_client_that_vanishes_mid_reply_leaves_the_link_clean(self):
+        async def go():
+            game, broker = await _setup()
+            reader, writer = await tuner_client.connect("127.0.0.1", broker.listen_port)
+            await tuner_client.send_message(
+                writer, tuner_client.TAG_COMMAND, "CMD:210:late"
+            )
+            await asyncio.sleep(0.1)
+            writer.close()  # gone before the game answers
+            b = GameConnection("127.0.0.1", broker.listen_port)
+            await b.connect()
+            assert await b.execute_write("next") == ["echo next"]
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+    def test_a_state_that_stays_busy_does_not_hand_out_another_clients_output(self):
+        async def go():
+            # The fence gives up after 0.2s; the abandoned command takes 0.6s.
+            game, broker = await _setup(idle_timeout=0.2)
+            a = GameConnection("127.0.0.1", broker.listen_port)
+            b = GameConnection("127.0.0.1", broker.listen_port)
+            await a.connect()
+            await b.connect()
+            assert await a.execute_write("late", timeout=0.1) == []
+            # b is hung up on while the state is busy, reconnects, and only
+            # ever sees its own reply.
+            results = []
+            for _ in range(6):
+                try:
+                    results.append(await b.execute_write("next"))
+                    break
+                except ConnectionError:
+                    await asyncio.sleep(0.2)
+            assert results == [["echo next"]]
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+    def test_a_handshake_waits_its_turn_behind_a_slow_command(self):
+        async def go():
+            game, broker = await _setup()
+            a = GameConnection("127.0.0.1", broker.listen_port)
+            await a.connect()
+            slow = asyncio.create_task(a.execute_write("late"))
+            await asyncio.sleep(0.2)
+            b = GameConnection("127.0.0.1", broker.listen_port)
+            await b.connect()  # APP:/LSQ: queue behind the slow command
+            assert b.ingame_index == 210 and b.gamecore_index == 58
+            assert await slow == ["echo late"]
+            await broker.stop()
+            await game.stop()
+
+        run(go())

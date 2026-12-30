@@ -75,11 +75,18 @@ class GameConnection:
                     "Is the game running with EnableTuner=1?"
                 ) from e
         try:
+            # Through a broker the two handshake requests queue behind other
+            # clients like any request, so allow for that wait.
             app_identity, raw_states = await tuner_client.handshake(
-                self._reader, self._writer
+                self._reader,
+                self._writer,
+                reply_timeout=5.0 + (_BROKER_QUEUE_WAIT if self.via_broker else 0),
             )
+            if self.via_broker and not raw_states:
+                raise ConnectionError("no reply")
         except (asyncio.IncompleteReadError, OSError) as e:
-            # A broker hangs up when it has no game to talk to.
+            # A broker hangs up when it has no game to talk to, and gives no
+            # reply at all if the game never answers the handshake.
             await self.disconnect()
             via = "the tuner broker at " if self.via_broker else ""
             raise ConnectionError(
