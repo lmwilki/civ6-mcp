@@ -572,13 +572,23 @@ class TelemetryEmitter:
             except Exception:
                 log.warning("Failed to bind game on sink %s", sink, exc_info=True)
 
-    async def emit(self, event_type: str, data: dict[str, Any]) -> None:
-        """Emit an event to all sinks. Non-blocking; errors are logged."""
+    async def emit(self, event_type: str, data: dict[str, Any]) -> bool:
+        """Emit an event to all sinks. Non-blocking; errors are logged.
+
+        Returns False when a local sink failed to take the event, True
+        otherwise. Most callers ignore it; the replay log, whose deltas
+        depend on the record before them, does not. Other sinks do not count:
+        a failed upload must not look like a lost record.
+        """
+        accepted = True
         for sink in self._sinks:
             try:
                 await sink.emit(event_type, data)
             except Exception:
                 log.warning("Sink %s failed on %s", sink, event_type, exc_info=True)
+                if isinstance(sink, LocalSink):
+                    accepted = False
+        return accepted
 
     async def close(self) -> None:
         """Flush and close all sinks."""

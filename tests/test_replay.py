@@ -8,7 +8,9 @@ the script calls (each optional one is wrapped in pcall for that reason).
 """
 
 import asyncio
+import importlib.util
 import json
+from pathlib import Path
 
 import pytest
 
@@ -224,6 +226,15 @@ class World:
         assert snap is not None
         return snap
 
+    def drain(self, ack: int = 0, epoch: str = "") -> lq.ReplayEvents:
+        return lq.parse_replay_events_drain(
+            self.run(lq.build_replay_events_drain(ack=ack, epoch=epoch))
+        )
+
+    def reload(self) -> None:
+        """What loading a save does: the game's Lua state starts empty."""
+        self.lua.execute("__civmcp_rp = nil; __civmcp_ev = nil; HANDLERS = {}")
+
 
 @pytest.fixture
 def world():
@@ -341,14 +352,92 @@ class TestSnapshotLua:
         snap = lq.parse_replay_snapshot(lines)
         assert len(snap.set["units"]) == 133
 
+    def test_same_request_run_twice_gives_a_keyframe(self, world):
+        # The connection resends a command once after a dead socket. If the
+        # first run did execute, its changes must not vanish into a delta
+        # against state nobody received.
+        world.run(lq.build_replay_snapshot(request_id="a1"))
+        world.do("TURN = 11; WORLD[0].units[1].x = 3")
+        code = lq.build_replay_snapshot(request_id="a2")
+        world.run(code)  # ran, response lost
+        snap = lq.parse_replay_snapshot(world.run(code))  # the resend
+        assert snap.is_key and snap.defs
+        assert snap.set["units"]["0:65536"][1] == 3
+        assert len(snap.set["units"]) == 3
+        # A new request after that is an ordinary delta again
+        nxt = lq.parse_replay_snapshot(
+            world.run(lq.build_replay_snapshot(request_id="a3"))
+        )
+        assert not nxt.is_key and nxt.set == {}
+
+    def test_calls_without_a_request_id_are_plain_deltas(self, world):
+        world.snapshot()
+        assert not world.snapshot().is_key
+
+    def test_request_id_cannot_break_out_of_the_lua_string(self):
+        code = lq.build_replay_snapshot(request_id='a"] os.exit() --')
+        assert 'local REQ = "aosexit"' in code
+
 
 class TestSnapshotParser:
     def test_truncated_output_is_rejected(self, world):
         lines = world.run(lq.build_replay_snapshot())
-        assert lines[-1] == "DONE"
+        assert lines[-1].startswith("DONE|")
+        assert lq.parse_replay_snapshot(lines) is not None
         assert lq.parse_replay_snapshot(lines[:-1]) is None
         assert lq.parse_replay_snapshot([]) is None
         assert lq.parse_replay_snapshot(["U|0:1=1,2,3"]) is None
+
+    def _lines(self, world):
+        lines = world.run(lq.build_replay_snapshot())
+        at = next(i for i, ln in enumerate(lines) if ln.startswith("U|"))
+        return lines, at
+
+    def test_entity_cut_short_is_rejected_even_with_done(self, world):
+        # The game cuts a long printed line; the DONE line after it survives.
+        lines, at = self._lines(world)
+        lines[at] = lines[at][:-6]
+        assert lines[-1].startswith("DONE|")
+        assert lq.parse_replay_snapshot(lines) is None
+
+    def test_wrong_field_count_is_rejected(self, world):
+        lines, at = self._lines(world)
+        lines[at] += ",7"
+        assert lq.parse_replay_snapshot(lines) is None
+
+    def test_damaged_number_is_rejected(self, world):
+        lines, at = self._lines(world)
+        head, _, tail = lines[at].partition("=")
+        lines[at] = head + "=x" + tail[1:]
+        assert lq.parse_replay_snapshot(lines) is None
+
+    def test_text_fields_are_not_required_to_be_numbers(self, world):
+        snap = world.snapshot()
+        assert snap.set["cities"]["0:65536"][3] == "LOC_CITY_NAME_BABYLON"
+        assert snap.set["players"]["0"][5] == ""
+
+    def test_missing_line_is_rejected(self, world):
+        lines, at = self._lines(world)
+        del lines[at]
+        assert lq.parse_replay_snapshot(lines) is None
+
+    def test_missing_terrain_row_is_rejected(self, world):
+        lines = world.run(lq.build_replay_snapshot())
+        lines = [ln for ln in lines if not ln.startswith("ST|1|")]
+        assert lq.parse_replay_snapshot(lines) is None
+
+    def test_damaged_removal_and_def_entries_are_rejected(self, world):
+        world.snapshot()
+        world.do("table.remove(WORLD[1].units, 1)")
+        lines = world.run(lq.build_replay_snapshot())
+        assert "U-|1:65536" in lines
+        assert lq.parse_replay_snapshot(lines).delete["units"] == ["1:65536"]
+        bad = [ln + ";" if ln.startswith("U-|") else ln for ln in lines]
+        assert lq.parse_replay_snapshot(bad) is None
+        key = world.run(lq.build_replay_snapshot(reset=True))
+        at = next(i for i, ln in enumerate(key) if ln.startswith("DEF|units|"))
+        key[at] = key[at][:-4].rsplit("=", 1)[0]
+        assert lq.parse_replay_snapshot(key) is None
 
 
 # ---------------------------------------------------------------------------
@@ -431,10 +520,95 @@ class TestEventLua:
         ]
         assert drained.events[4][2] == "Combat"
         assert all(v is None for v in drained.events[4][3:])
-        # Buffer is cleared, sequence keeps counting
+        # Acknowledged events are discarded, sequence keeps counting
         world.do('fire("UnitMoved", 0, 1, 1, 1)')
-        again = lq.parse_replay_events_drain(world.run(lq.build_replay_events_drain()))
+        again = world.drain(ack=drained.seq, epoch=drained.epoch)
         assert [e[0] for e in again.events] == [6]
+
+    def _hooked(self, world, n=3):
+        world.run(lq.build_replay_events_install())
+        world.do(f'for i = 1, {n} do fire("UnitMoved", 0, i, 1, 1) end')
+
+    def test_drain_does_not_clear_until_acknowledged(self, world):
+        # "The Lua ran but the response was lost, then the same request ran
+        # again": both runs must send the same events.
+        self._hooked(world)
+        code = lq.build_replay_events_drain()
+        lost = world.run(code)
+        resent = world.run(code)
+        assert lost == resent
+        first = lq.parse_replay_events_drain(resent)
+        assert [e[0] for e in first.events] == [1, 2, 3] and first.seq == 3
+        # The next drain acknowledges; a lost response there is harmless too
+        world.do('fire("UnitMoved", 0, 9, 1, 1)')
+        code = lq.build_replay_events_drain(ack=first.seq, epoch=first.epoch)
+        world.run(code)
+        second = lq.parse_replay_events_drain(world.run(code))
+        assert [e[0] for e in second.events] == [4]
+        assert world.drain(ack=second.seq, epoch=second.epoch).events == []
+
+    def test_acknowledgement_for_another_install_is_ignored(self, world):
+        self._hooked(world)
+        assert len(world.drain(ack=3, epoch="someoneelse").events) == 3
+        # ...as is one beyond anything this install ever sent
+        epoch = world.drain().epoch
+        assert len(world.drain(ack=99, epoch=epoch).events) == 3
+        # ...and an older one than what is already acknowledged
+        assert len(world.drain(ack=2, epoch=epoch).events) == 1
+        assert len(world.drain(ack=1, epoch=epoch).events) == 1
+
+    def test_reinstall_after_a_reload_starts_a_new_epoch(self, world):
+        self._hooked(world)
+        old = world.drain()
+        world.reload()
+        assert world.drain(ack=old.seq, epoch=old.epoch).installed is False
+        self._hooked(world, n=5)
+        new = world.drain(ack=old.seq, epoch=old.epoch)  # stale acknowledgement
+        assert new.epoch != old.epoch
+        assert [e[0] for e in new.events] == [1, 2, 3, 4, 5]
+
+    def test_announced_count_must_match(self, world):
+        # A cut EV line with the DONE line intact is not a complete drain.
+        self._hooked(world, n=200)
+        lines = world.run(lq.build_replay_events_drain())
+        assert lines[0].startswith("EVSTATE|1|200|0|200|")
+        assert lines[-1] == "DONE"
+        ev = [i for i, ln in enumerate(lines) if ln.startswith("EV|")]
+        assert len(ev) > 1 and max(len(ln) for ln in lines) <= 1300
+        assert lq.parse_replay_events_drain(lines).complete is True
+        cut = list(lines)
+        cut[ev[0]] = cut[ev[0]][:400].rsplit(";", 1)[0]  # whole entries missing
+        assert lq.parse_replay_events_drain(cut).complete is False
+        torn = list(lines)
+        torn[ev[0]] = torn[ev[0]].rsplit(",", 3)[0]  # last entry lost its tail
+        torn[ev[0]] = torn[ev[0]].rsplit(";", 1)[0] + ";x"
+        assert lq.parse_replay_events_drain(torn).complete is False
+        assert lq.parse_replay_events_drain(lines[:-1]).complete is False
+        del cut[ev[1]]
+        assert lq.parse_replay_events_drain(cut).complete is False
+
+    def test_one_event_cannot_exceed_a_printed_line(self, world):
+        world.run(lq.build_replay_events_install())
+        world.do('fire("UnitMoved", string.rep("x", 5000), 1)')
+        lines = world.run(lq.build_replay_events_drain())
+        assert max(len(ln) for ln in lines) <= 1100
+        assert lq.parse_replay_events_drain(lines).complete is True
+
+    def test_dropped_events_are_reported_once(self, world):
+        world.run(lq.build_replay_events_install())
+        world.do(
+            f'for i = 1, {EVENT_BUFFER_CAP + 25} do fire("UnitMoved", 0, i, 1, 1) end'
+        )
+        first = world.drain()
+        assert (len(first.events), first.dropped) == (EVENT_BUFFER_CAP, 25)
+        # Unacknowledged, the buffer is still full: these 5 are dropped too
+        world.do('for i = 1, 5 do fire("UnitMoved", 0, i, 1, 1) end')
+        second = world.drain(ack=first.seq, epoch=first.epoch)
+        assert (second.events, second.dropped) == ([], 5)
+        world.do('fire("UnitMoved", 0, 1, 1, 1)')
+        third = world.drain(ack=second.seq, epoch=second.epoch)
+        assert (len(third.events), third.dropped) == (1, 0)
+        assert third.events[0][0] == EVENT_BUFFER_CAP + 31
 
     def test_buffer_cap_counts_dropped(self, world):
         world.run(lq.build_replay_events_install())
@@ -456,11 +630,16 @@ class TestEventLua:
 class FakeEmitter:
     def __init__(self):
         self.records = []
+        self.reject_next = False
 
     async def emit(self, event_type, data):
         assert event_type == "replay"
+        if self.reject_next:  # what TelemetryEmitter returns on a failed write
+            self.reject_next = False
+            return False
         # Records must survive a JSON round trip unchanged
         self.records.append(json.loads(json.dumps(data)))
+        return True
 
 
 class WorldConn:
@@ -470,6 +649,11 @@ class WorldConn:
         self.world = world
         self.fail_next = False
         self.truncate_next = False
+        # Text that marks a command whose first response is lost: it runs,
+        # the socket dies, and the connection sends it again (connection.py).
+        self.lose_response = None
+        # (line prefix, function) applied to the next matching output line
+        self.damage_next = None
         self.calls = []
 
     async def execute_write(self, code, timeout=5.0):
@@ -477,10 +661,20 @@ class WorldConn:
         if self.fail_next:
             self.fail_next = False
             raise ConnectionError("gone")
+        if self.lose_response and self.lose_response in code:
+            self.lose_response = None
+            self.world.run(code)
         lines = self.world.run(code)
         if self.truncate_next:
             self.truncate_next = False
             return lines[: len(lines) // 2]
+        if self.damage_next:
+            prefix, fn = self.damage_next
+            for i, ln in enumerate(lines):
+                if ln.startswith(prefix):
+                    lines[i] = fn(ln)
+                    self.damage_next = None
+                    break
         return lines
 
 
@@ -540,6 +734,235 @@ class TestReplayCapture:
         assert emitter.records[1]["events"] == [[1, 10, "UnitMoved", 0, 65536, 1, 0]]
         _run(cap.capture(conn))
         assert "events" not in emitter.records[2]
+
+    def test_damaged_entity_makes_the_next_capture_a_keyframe(self, world):
+        emitter, conn = FakeEmitter(), WorldConn(world)
+        cap = ReplayCapture(emitter, enabled=True)
+        _run(cap.capture(conn))
+        world.do("WORLD[0].units[1].x = 3")
+        conn.damage_next = ("U|", lambda ln: ln[:-4])  # DONE line survives
+        assert _run(cap.capture(conn)) is False
+        assert len(emitter.records) == 1
+        assert _run(cap.capture(conn)) is True
+        assert emitter.records[1]["key"] is True
+        assert emitter.records[1]["units"]["set"]["0:65536"][1] == 3
+
+    def test_snapshot_sent_twice_is_recorded_as_a_keyframe(self, world):
+        emitter, conn = FakeEmitter(), WorldConn(world)
+        cap = ReplayCapture(emitter, enabled=True)
+        _run(cap.capture(conn))
+        world.do("TURN = 11; WORLD[0].units[1].x = 3")
+        conn.lose_response = "META|"
+        assert _run(cap.capture(conn)) is True
+        rec = emitter.records[1]
+        assert rec["key"] is True and rec["units"]["set"]["0:65536"][1] == 3
+        state = list(replay.states(emitter.records))[-1]
+        assert state.get("units", "0:65536")["x"] == 3
+        # Each capture carries its own request id
+        ids = [c.split('local REQ = "')[1].split('"')[0] for c in conn.calls]
+        assert len(set(ids)) == len(ids) and all(ids)
+
+    def test_event_drain_sent_twice_loses_nothing(self, world):
+        emitter, conn = FakeEmitter(), WorldConn(world)
+        cap = ReplayCapture(emitter, enabled=True, events=True)
+        _run(cap.capture(conn))
+        world.do('fire("UnitMoved", 0, 65536, 1, 0)')
+        conn.lose_response = "EVSTATE|"
+        _run(cap.capture(conn))
+        assert [e[0] for e in emitter.records[1]["events"]] == [1]
+        world.do('fire("UnitMoved", 0, 65536, 2, 0)')
+        conn.lose_response = "EVSTATE|"
+        _run(cap.capture(conn))
+        assert [e[0] for e in emitter.records[2]["events"]] == [2]
+
+    def test_incomplete_event_drain_is_sent_again(self, world):
+        emitter, conn = FakeEmitter(), WorldConn(world)
+        cap = ReplayCapture(emitter, enabled=True, events=True)
+        _run(cap.capture(conn))
+        world.do('for i = 1, 3 do fire("UnitMoved", 0, i, 1, 0) end')
+        conn.damage_next = ("EV|", lambda ln: ln.rsplit(";", 1)[0])
+        assert _run(cap.capture(conn)) is True
+        assert "events" not in emitter.records[1]
+        assert emitter.records[1]["events_truncated"] is True
+        _run(cap.capture(conn))
+        assert [e[0] for e in emitter.records[2]["events"]] == [1, 2, 3]
+        assert "events_truncated" not in emitter.records[2]
+
+    def test_unwritten_record_keeps_keyframe_and_events_pending(self, world):
+        emitter, conn = FakeEmitter(), WorldConn(world)
+        cap = ReplayCapture(emitter, enabled=True, events=True)
+        _run(cap.capture(conn))
+        world.do(
+            'TURN = 11; WORLD[0].units[1].x = 3; fire("UnitMoved", 0, 65536, 3, 0)'
+        )
+        emitter.reject_next = True
+        assert _run(cap.capture(conn)) is False
+        assert cap.captures == 1 and len(emitter.records) == 1
+        world.do('TURN = 12; fire("UnitMoved", 0, 131073, 1, 1)')
+        assert _run(cap.capture(conn)) is True
+        rec = emitter.records[1]
+        # Not a delta against the record that never reached the file
+        assert rec["key"] is True and rec["units"]["set"]["0:65536"][1] == 3
+        # and the events that record carried were not discarded
+        assert [e[0] for e in rec["events"]] == [1, 2]
+
+    def test_first_unwritten_record_is_retried_as_a_keyframe(self, world):
+        emitter, conn = FakeEmitter(), WorldConn(world)
+        cap = ReplayCapture(emitter, enabled=True)
+        emitter.reject_next = True
+        assert _run(cap.capture(conn)) is False
+        assert cap.due and cap.captures == 0
+        assert _run(cap.capture(conn)) is True
+        assert emitter.records[0]["key"] is True
+
+    def test_due_at_start_and_after_a_reload(self, world):
+        emitter, conn = FakeEmitter(), WorldConn(world)
+        cap = ReplayCapture(emitter, enabled=True, events=True)
+        assert cap.due
+        _run(cap.capture(conn))
+        assert not cap.due
+        world.do('TURN = 11; fire("UnitMoved", 0, 65536, 1, 0)')
+        _run(cap.capture(conn))
+        # restart_and_load / load_game_save in the same server process
+        world.do("TURN = 9")
+        world.reload()
+        cap.mark_reloaded()
+        assert cap.due
+        assert _run(cap.capture(conn)) is True
+        assert not cap.due
+        loaded = emitter.records[2]
+        assert loaded["key"] is True and loaded["turn"] == 9
+        assert "UnitMoved" in loaded["events_hooked"]
+        # Events of the first resumed turn are recorded, from sequence 1
+        world.do('fire("UnitMoved", 0, 65536, 2, 0); TURN = 10')
+        _run(cap.capture(conn))
+        assert emitter.records[3]["events"] == [[1, 9, "UnitMoved", 0, 65536, 2, 0]]
+        assert [r["turn"] for r in replay.canonical(emitter.records)] == [9, 10]
+
+    def test_mark_reloaded_forces_a_keyframe_even_if_lua_state_survived(self, world):
+        emitter, conn = FakeEmitter(), WorldConn(world)
+        cap = ReplayCapture(emitter, enabled=True)
+        _run(cap.capture(conn))
+        cap.mark_reloaded()
+        _run(cap.capture(conn))
+        assert emitter.records[1]["key"] is True
+
+    def test_disabled_capture_is_never_due(self, world):
+        cap = ReplayCapture(FakeEmitter())
+        cap.mark_reloaded()
+        assert not cap.due
+
+
+class TestEmitterAcknowledgement:
+    """TelemetryEmitter.emit reports whether the local file took the event."""
+
+    def _emitter(self, tmp_path, *extra):
+        from civ_mcp.telemetry import LocalSink, TelemetryEmitter
+
+        emitter = TelemetryEmitter()
+        local = LocalSink(tmp_path)
+        emitter.add_sink(local)
+        for sink in extra:
+            emitter.add_sink(sink)
+        emitter.start(run_id="r1", metadata={})
+        emitter.bind_game("CIV", 7)
+        return emitter, local
+
+    def test_written_record_is_accepted(self, tmp_path):
+        emitter, _ = self._emitter(tmp_path)
+        assert _run(emitter.emit("replay", {"turn": 1, "key": True})) is True
+        assert len(replay.load(tmp_path / "replay_CIV_7_r1.jsonl")) == 1
+
+    def test_failed_local_write_is_reported(self, tmp_path, monkeypatch):
+        emitter, local = self._emitter(tmp_path)
+
+        def full(event_type, data):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(local, "_write_sync", full)
+        assert _run(emitter.emit("replay", {"turn": 1, "key": True})) is False
+
+    def test_failure_of_another_sink_is_not(self, tmp_path):
+        class Broken:
+            def start(self, run_id, metadata): ...
+            def bind_game(self, civ, seed): ...
+            async def close(self): ...
+            async def emit(self, event_type, data):
+                raise OSError("upload failed")
+
+        emitter, _ = self._emitter(tmp_path, Broken())
+        assert _run(emitter.emit("replay", {"turn": 1, "key": True})) is True
+
+    def test_capture_through_the_real_emitter(self, tmp_path, monkeypatch, world):
+        emitter, local = self._emitter(tmp_path)
+        conn = WorldConn(world)
+        cap = ReplayCapture(emitter, enabled=True)
+        write = local._write_sync
+        monkeypatch.setattr(local, "_write_sync", lambda *a: 1 / 0)
+        assert _run(cap.capture(conn)) is False
+        monkeypatch.setattr(local, "_write_sync", write)
+        world.do("TURN = 11")
+        assert _run(cap.capture(conn)) is True
+        world.do("TURN = 12")
+        assert _run(cap.capture(conn)) is True
+        recs = replay.load(tmp_path / "replay_CIV_7_r1.jsonl", raw=True)
+        assert [(r["turn"], r["key"]) for r in recs] == [(11, True), (12, False)]
+
+
+# ---------------------------------------------------------------------------
+# Probe script
+# ---------------------------------------------------------------------------
+
+
+def _probe():
+    path = Path(__file__).resolve().parents[1] / "scripts" / "replay_event_probe.py"
+    spec = importlib.util.spec_from_file_location("replay_event_probe", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ProbeConn(WorldConn):
+    """Records line lengths; answers the visibility query the world lacks."""
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.longest = 0
+
+    async def execute_write(self, code, timeout=5.0):
+        if "VIS|" in code:
+            return ["GRID|4|3", "VIS|0000", "VIS|0200", "VIS|0000"]
+        lines = await super().execute_write(code, timeout)
+        self.longest = max([self.longest, *map(len, lines)])
+        return lines
+
+
+class TestProbeScript:
+    COMBAT = (
+        'fire("Combat", { [8] = 2, [5] = { x = 1, y = 1 },'
+        " [6] = { [1] = { player = 0, id = 6553600 + i, type = 100 },"
+        " [2] = 100, [3] = 100, [4] = 100 },"
+        " [7] = { [1] = { player = 63, id = 6553600 + i, type = 100 },"
+        " [2] = 100, [3] = 100, [4] = 100 } })"
+    )
+
+    def test_report_lines_stay_under_the_print_limit(self, world, capsys):
+        probe = _probe()
+        assert not hasattr(probe, "_PEEK_LUA")
+        world.run(lq.build_replay_events_install())
+        world.do(f"for i = 1, 120 do {self.COMBAT} end")
+        conn = ProbeConn(world)
+        _run(probe._report(conn, keep=True))
+        out = capsys.readouterr().out
+        assert "120 events" in out and "TRUNCATED" not in out
+        # 40 of these events on one line would be about 2,700 characters
+        assert 0 < conn.longest <= 1300
+        # --keep left the buffer alone; a plain report then clears it
+        assert len(world.drain().events) == 120
+        _run(probe._report(conn, keep=False))
+        assert "120 events" in capsys.readouterr().out
+        epoch = world.drain().epoch
+        assert world.drain(ack=0, epoch=epoch).events == []
 
 
 # ---------------------------------------------------------------------------
@@ -640,6 +1063,72 @@ class TestReader:
         text = "\n".join(json.dumps(r) for r in recs) + '\n{"turn": 13, "key": fal'
         path.write_text(text, encoding="utf-8")
         assert [r["turn"] for r in replay.load(path)] == [10, 11, 12]
+
+    def test_load_skips_deltas_that_depend_on_a_torn_record(self, tmp_path, world):
+        recs = _game(world)  # 10 key, 11 delta, 12 delta
+        world.do("TURN = 13; WORLD[0].units[1].x = 2")
+        recs.append(json.loads(json.dumps(snapshot_to_record(world.snapshot(True)))))
+        world.do("TURN = 14; WORLD[0].units[1].x = 3")
+        recs.append(json.loads(json.dumps(snapshot_to_record(world.snapshot()))))
+        lines = [json.dumps(r) for r in recs]
+        lines[1] = lines[1][: len(lines[1]) // 2]  # turn 11 torn mid-file
+        path = tmp_path / "replay_x.jsonl"
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        loaded = replay.load(path)
+        # Turn 12's delta would be applied to turn 10's state: skipped until
+        # the turn-13 keyframe
+        assert [(r["turn"], r["key"]) for r in loaded] == [
+            (10, True),
+            (13, True),
+            (14, False),
+        ]
+        assert replay.state_at(loaded, 12).turn == 10
+        assert replay.state_at(loaded, 14).get("units", "0:65536")["x"] == 3
+        # raw keeps every readable record, as written
+        assert [r["turn"] for r in replay.load(path, raw=True)] == [10, 12, 13, 14]
+
+    def test_load_treats_a_non_record_line_as_missing(self, tmp_path):
+        path = tmp_path / "replay_x.jsonl"
+        path.write_text(
+            '{"turn": 1, "key": true}\n[1, 2]\n{"turn": 2, "key": false}\n'
+            '\n{"turn": 3, "key": true}\n',
+            encoding="utf-8",
+        )
+        assert [r["turn"] for r in replay.load(path)] == [1, 3]
+
+    def test_presence_for_tiles_is_sparse_unless_filled(self, world):
+        recs = _game(world)  # tile 6 becomes owned on turn 12
+        sparse = list(replay.presence(recs, "tiles"))
+        assert [(r["turn"], r["key"]) for r in sparse] == [
+            (10, "4"),
+            (10, "5"),
+            (11, "4"),
+            (11, "5"),
+            (12, "4"),
+            (12, "5"),
+            (12, "6"),
+        ]
+        full = list(replay.presence(recs, "tiles", fill_tiles=True))
+        assert len(full) == 3 * 4 * 3  # every tile, every turn
+        assert [r["key"] for r in full[:12]] == [str(i) for i in range(12)]
+        empty = dict(zip(replay.FIELDS["tiles"], replay.EMPTY_TILE))
+        assert full[0] == {"turn": 10, "key": "0", **empty}
+        by = {(r["turn"], r["key"]): r for r in full}
+        assert by[(11, "6")]["owner"] == -1 and by[(12, "6")]["owner"] == 0
+        assert by[(10, "5")]["district"] == 0
+        # Counting over the full table now sees unowned tiles too
+        assert sum(1 for r in full if r["turn"] == 12 and r["owner"] == -1) == 9
+        # A tile that returns to the default stays in the filled table
+        world.do("TURN = 13; PLOTS[6].owner = -1")
+        recs.append(json.loads(json.dumps(snapshot_to_record(world.snapshot()))))
+        last = [r for r in replay.presence(recs, "tiles", fill_tiles=True)]
+        assert {r["key"] for r in last if r["turn"] == 13} == {
+            str(i) for i in range(12)
+        }
+        # fill_tiles does nothing for other kinds
+        assert list(replay.presence(recs, "units", fill_tiles=True)) == list(
+            replay.presence(recs, "units")
+        )
 
     def test_events_projection(self):
         recs = [

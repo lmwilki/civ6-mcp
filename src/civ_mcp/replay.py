@@ -131,12 +131,19 @@ DEF_TABLES: dict[tuple[str, str], str] = {
 
 
 def load(path: str | Path, raw: bool = False) -> list[dict[str, Any]]:
-    """Read a replay file. Unparseable lines (a torn final write) are skipped.
+    """Read a replay file.
 
-    By default the result is run through ``canonical`` so reloads of an
+    A line that does not parse (a torn write) is skipped. A torn final line
+    costs nothing. One in the middle of the file is a missing record, and the
+    deltas after it depend on it, so they are skipped too, up to the next
+    keyframe: a gap in the timeline instead of a wrong state.
+
+    By default the result is also run through ``canonical`` so reloads of an
     earlier save do not leave an abandoned branch in the timeline.
+    ``raw=True`` returns every readable record, in file order, as written.
     """
     records: list[dict[str, Any]] = []
+    broken = False  # a record is missing since the last keyframe
     with open(path, encoding="utf-8") as f:
         for line in f:
             line = line.strip()
@@ -145,9 +152,15 @@ def load(path: str | Path, raw: bool = False) -> list[dict[str, Any]]:
             try:
                 rec = json.loads(line)
             except json.JSONDecodeError:
+                rec = None
+            if not (isinstance(rec, dict) and "turn" in rec):
+                broken = True
                 continue
-            if isinstance(rec, dict) and "turn" in rec:
-                records.append(rec)
+            if broken and not raw:
+                if not rec.get("key"):
+                    continue
+                broken = False
+            records.append(rec)
     return records if raw else canonical(records)
 
 
@@ -327,15 +340,28 @@ def timeline(
     return [row for row in changes(records, kind) if row["key"] == key]
 
 
-def presence(records: Iterable[dict[str, Any]], kind: str) -> Iterator[dict[str, Any]]:
+def presence(
+    records: Iterable[dict[str, Any]], kind: str, fill_tiles: bool = False
+) -> Iterator[dict[str, Any]]:
     """One row per entity per captured turn (the turn x entity table).
 
-    Suited to units, cities, routes, wars and players. For tiles this is
-    grid-size rows per turn — use ``changes`` instead.
+    For tiles the log only holds tiles that differ from ``EMPTY_TILE``, and
+    by default so does this: a tile that is empty, unowned and unseen on a
+    turn has no row for it. ``fill_tiles=True`` gives the full grid instead,
+    every tile index on every turn in index order with ``EMPTY_TILE`` values
+    where nothing is stored — width x height rows per turn, so it is large;
+    ``changes`` is usually the better table for tiles.
     """
     for state in states(records):
-        for key, values in state.entities[kind].items():
-            yield _row(kind, state.turn, key, values)
+        stored = state.entities[kind]
+        if kind == "tiles" and fill_tiles:
+            empty = list(EMPTY_TILE)
+            for idx in range(state.grid[0] * state.grid[1]):
+                key = str(idx)
+                yield _row(kind, state.turn, key, stored.get(key, empty))
+        else:
+            for key, values in stored.items():
+                yield _row(kind, state.turn, key, values)
 
 
 def events(records: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:

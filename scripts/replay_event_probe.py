@@ -51,25 +51,8 @@ _XY_ARGS = {
     "Combat": (1, 2),
 }
 
-# Read the buffer without clearing it, plus per-tile visibility for the
-# local player so events can be classified as seen / unseen.
-_PEEK_LUA = """
-local E = __civmcp_ev
-if not E then
-    print("EVSTATE|0")
-else
-    print("EVSTATE|1|" .. E.n .. "|" .. E.dropped .. "|" .. E.seq)
-    local i = 1
-    while i <= E.n do
-        local j = math.min(i + 39, E.n)
-        print("EV|" .. table.concat(E.buf, ";", i, j))
-        i = j + 1
-    end
-end
-print("DONE")
-print("{SENTINEL}")
-""".replace("{SENTINEL}", SENTINEL)
-
+# Per-tile visibility for the local player, so events can be classified as
+# seen / unseen.
 _VISIBILITY_LUA = """
 local w, h = Map.GetGridSize()
 local vis = PlayersVisibility[Game.GetLocalPlayer()]
@@ -94,7 +77,7 @@ async def _snapshot(conn: GameConnection) -> None:
         ms = (time.perf_counter() - t0) * 1000
         snap = lq.parse_replay_snapshot(lines)
         if snap is None:
-            print(f"{label}: FAILED — {len(lines)} lines, no DONE marker. First lines:")
+            print(f"{label}: FAILED — {len(lines)} lines, cut short or damaged. First:")
             for ln in lines[:5]:
                 print("   ", ln[:200])
             continue
@@ -144,11 +127,20 @@ async def _install(conn: GameConnection) -> None:
 
 
 async def _report(conn: GameConnection, keep: bool) -> None:
-    code = _PEEK_LUA if keep else lq.build_replay_events_drain()
-    drained = lq.parse_replay_events_drain(await conn.execute_write(code, timeout=30.0))
+    # A drain with no acknowledgement prints the buffer and discards nothing,
+    # in the same length-bounded lines the capture uses.
+    drained = lq.parse_replay_events_drain(
+        await conn.execute_write(lq.build_replay_events_drain(), timeout=30.0)
+    )
     if not drained.installed:
         print("not installed (never installed, or a game load discarded the handlers)")
         return
+    if drained.complete and not keep:
+        # Acknowledge what was just read so the game discards it.
+        await conn.execute_write(
+            lq.build_replay_events_drain(ack=drained.seq, epoch=drained.epoch),
+            timeout=30.0,
+        )
     vis_lines = await conn.execute_write(_VISIBILITY_LUA, timeout=15.0)
     rows = [ln[4:] for ln in vis_lines if ln.startswith("VIS|")]
 
@@ -175,7 +167,7 @@ async def _report(conn: GameConnection, keep: bool) -> None:
     print(
         f"{len(drained.events)} events over turns {turns[:1]}..{turns[-1:]}, "
         f"{drained.dropped} dropped (cap {lq.replay.EVENT_BUFFER_CAP})"
-        + ("" if drained.complete else "  [OUTPUT TRUNCATED]")
+        + ("" if drained.complete else "  [OUTPUT TRUNCATED — buffer kept]")
     )
     for name, n in by_name.most_common():
         print(f"\n{name}: {n}   args per call: {dict(arity[name])}")
@@ -210,7 +202,9 @@ def main() -> None:
         code = {
             "snapshot": lq.build_replay_snapshot(reset=True),
             "install": lq.build_replay_events_install(),
-            "report": _PEEK_LUA if args.keep else lq.build_replay_events_drain(),
+            # Prints the buffer without discarding it; clearing needs the
+            # seq and epoch this returns, so it cannot be a pasted one-liner.
+            "report": lq.build_replay_events_drain(),
         }[args.mode]
         print(code)
         return

@@ -6,28 +6,41 @@ runs in Lua against the previous call's state, so a normal turn only sends
 what changed; the first call after a game load (Lua globals wiped) or with
 ``reset=True`` sends everything and is marked as a keyframe.
 
-Wire format, one tagged line per chunk of up to 40 entries::
+Wire format, tagged lines packed by length (the game cuts a printed line at
+about 2,000 characters)::
 
     META|turn|gridW|gridH|localPlayer|isKey
     DEF|<table>|idx=TYPE;idx=TYPE;...        keyframe only: index -> type name
     ST|y|terrain,flags,river,continent;...   keyframe only: one line per row
     <TAG>|key=f1,f2,...;key=f1,f2,...        entities added or changed
     <TAG>-|key;key;...                       entities removed
-    DONE                                     last line; absent = truncated
+    DONE|n                                   last line; n = entries sent above
 
 Entity tags: P players, T tiles, U units, C cities, R trade routes, W wars.
 Field order per kind is ``civ_mcp.replay.FIELDS`` — keep the two in step.
 
+The Lua has advanced its previous state by the time anything is printed, so
+output that is cut short or damaged cannot be repaired by the next delta. The
+parser therefore rejects anything that is not exactly what was sent (entry
+count, field count per kind, numeric fields) and the caller asks for a
+keyframe. A command the connection sends twice (it retries once after a dead
+socket) is recognised by its request id and answered with a keyframe.
+
 The event half registers handlers on the game's ``Events`` table that append
 to a Lua-side buffer, drained once per turn. It records raw handler
-arguments, so it does not depend on any event's exact signature.
+arguments, so it does not depend on any event's exact signature. Draining
+does not clear the buffer: each drain acknowledges what the previous one
+delivered, so a lost or damaged response is simply sent again.
 """
 
 from __future__ import annotations
 
+import re
+import uuid
 from dataclasses import dataclass, field
 
 from civ_mcp.lua._helpers import SENTINEL
+from civ_mcp.replay import FIELDS, STATIC_FIELDS
 
 # Tag -> record section. Order is the order sections appear in a record.
 KIND_TAGS: dict[str, str] = {
@@ -47,8 +60,13 @@ _TEXT_FIELDS: dict[str, frozenset[int]] = {
 
 _SNAPSHOT_LUA = """
 local RESET = {RESET}
-if RESET or not __civmcp_rp then __civmcp_rp = {} end
+local REQ = "{REQ}"
+-- The same request id twice means this command was sent again because the
+-- first run's output never arrived. That run already moved the previous
+-- state forward, so a delta now would silently omit its changes: start over.
+if RESET or not __civmcp_rp or (REQ ~= "" and __civmcp_rp.req == REQ) then __civmcp_rp = {} end
 local S = __civmcp_rp
+S.req = REQ
 local isKey = (S.init ~= true)
 S.init = true
 local w, h = Map.GetGridSize()
@@ -70,8 +88,10 @@ local function clean(s) return (tostring(s or ""):gsub("[|;,=%c]", "_")) end
 -- The game cuts a printed line at about 2,000 characters, so lines are
 -- packed by length, not by item count.
 local LINE_MAX = 1200
+local SENT = 0
 local function emit(tag, items)
     local n = #items
+    SENT = SENT + n
     local i = 1
     while i <= n do
         local j, len = i, #items[i]
@@ -281,20 +301,31 @@ for y = 0, h - 1 do
     end
 end
 diff("tiles", "T", tiles)
-print("DONE")
+print("DONE|" .. SENT)
 print("{SENTINEL}")
 """
 
 
-def build_replay_snapshot(reset: bool = False) -> str:
+def _token(text: str) -> str:
+    """Reduce ``text`` to characters that are safe inside a Lua string."""
+    return re.sub(r"[^0-9A-Za-z]", "", text)
+
+
+def build_replay_snapshot(reset: bool = False, request_id: str = "") -> str:
     """Whole-map entity snapshot as a delta against the previous call.
 
     ``reset=True`` discards the Lua-side previous state so the result is a
     full keyframe. Must run in the InGame context (trade routes, district
     objects and player colours are not available in GameCore).
+
+    ``request_id`` makes the call safe to send twice: pass a value unique to
+    each capture and a second run of the same code returns a keyframe instead
+    of a delta against state the caller never received.
     """
-    return _SNAPSHOT_LUA.replace("{RESET}", "true" if reset else "false").replace(
-        "{SENTINEL}", SENTINEL
+    return (
+        _SNAPSHOT_LUA.replace("{RESET}", "true" if reset else "false")
+        .replace("{REQ}", _token(request_id))
+        .replace("{SENTINEL}", SENTINEL)
     )
 
 
@@ -325,23 +356,46 @@ def _num(text: str) -> int | float | None:
     try:
         return float(text)
     except ValueError:
-        return None  # a damaged field must not lose the whole capture
+        return None
 
 
 def _parse_fields(kind: str, raw: str) -> list:
+    """One entity's field array. Raises ValueError if it is not intact."""
     text_at = _TEXT_FIELDS.get(kind, frozenset())
-    return [v if i in text_at else _num(v) for i, v in enumerate(raw.split(","))]
+    parts = raw.split(",")
+    if len(parts) != len(FIELDS[kind]):
+        raise ValueError(f"{kind}: {len(parts)} fields")
+    values: list = []
+    for i, text in enumerate(parts):
+        if i in text_at:
+            values.append(text)
+            continue
+        value = _num(text)
+        if value is None:
+            raise ValueError(f"{kind}: field {i} is not a number")
+        values.append(value)
+    return values
 
 
 def parse_replay_snapshot(lines: list[str]) -> ReplaySnapshot | None:
     """Parse the output of ``build_replay_snapshot``.
 
-    Returns None when the output is unusable — no META line, or no DONE line
-    (the call timed out part-way). The Lua side has already advanced its
-    previous-state tables by then, so the caller must request a keyframe.
+    Returns None when the output is not exactly what the Lua sent: no META
+    or DONE line (the call timed out part-way), fewer entries than DONE
+    announces, an entity with the wrong number of fields or a damaged number.
+    The Lua side has already advanced its previous-state tables by then, so
+    the caller must request a keyframe.
     """
+    try:
+        return _parse_snapshot(lines)
+    except ValueError:
+        return None
+
+
+def _parse_snapshot(lines: list[str]) -> ReplaySnapshot | None:
     snap: ReplaySnapshot | None = None
-    done = False
+    announced: int | None = None
+    seen = 0
     static_rows: dict[int, list[int]] = {}
 
     for line in lines:
@@ -358,7 +412,7 @@ def parse_replay_snapshot(lines: list[str]) -> ReplaySnapshot | None:
                 is_key=p[4] == "1",
             )
         elif tag == "DONE":
-            done = True
+            announced = int(rest)
         elif snap is None or not rest:
             continue
         elif tag == "DEF":
@@ -366,13 +420,19 @@ def parse_replay_snapshot(lines: list[str]) -> ReplaySnapshot | None:
             table = snap.defs.setdefault(name, {})
             for entry in body.split(";"):
                 idx, sep, type_name = entry.partition("=")
-                if sep:
-                    table[idx] = type_name
+                if not sep:
+                    raise ValueError("damaged DEF entry")
+                table[idx] = type_name
+                seen += 1
         elif tag == "ST":
             y, _, body = rest.partition("|")
             row: list[int] = []
             for cell in body.split(";"):
-                row.extend(int(v) for v in cell.split(","))
+                values = [int(v) for v in cell.split(",")]
+                if len(values) != len(STATIC_FIELDS):
+                    raise ValueError("damaged ST cell")
+                row.extend(values)
+                seen += 1
             # A wide row arrives as several lines, in order.
             static_rows.setdefault(int(y), []).extend(row)
         elif tag in KIND_TAGS:
@@ -380,17 +440,25 @@ def parse_replay_snapshot(lines: list[str]) -> ReplaySnapshot | None:
             bucket = snap.set.setdefault(kind, {})
             for entry in rest.split(";"):
                 key, sep, raw = entry.partition("=")
-                if sep:
-                    bucket[key] = _parse_fields(kind, raw)
+                if not sep or not key:
+                    raise ValueError("damaged entity entry")
+                bucket[key] = _parse_fields(kind, raw)
+                seen += 1
         elif tag.endswith("-") and tag[:-1] in KIND_TAGS:
-            snap.delete.setdefault(KIND_TAGS[tag[:-1]], []).extend(
-                k for k in rest.split(";") if k
-            )
+            keys = rest.split(";")
+            if not all(keys):
+                raise ValueError("damaged removal entry")
+            snap.delete.setdefault(KIND_TAGS[tag[:-1]], []).extend(keys)
+            seen += len(keys)
 
-    if snap is None or not done:
+    if snap is None or announced is None or seen != announced:
         return None
     for y in sorted(static_rows):
         snap.static.extend(static_rows[y])
+    if snap.is_key and len(snap.static) != (
+        snap.grid_w * snap.grid_h * len(STATIC_FIELDS)
+    ):
+        return None
     return snap
 
 
@@ -400,8 +468,11 @@ def parse_replay_snapshot(lines: list[str]) -> ReplaySnapshot | None:
 
 # Bump when the handler set or buffer layout changes: a running game that
 # holds an older install is re-hooked on the next drain.
-EVENT_HOOK_VERSION = 1
+EVENT_HOOK_VERSION = 2
 EVENT_BUFFER_CAP = 10000
+# One buffered event is cut to this, so no printed line can reach the game's
+# limit and stall the acknowledged drain.
+EVENT_ENTRY_MAX = 1000
 
 # Events recorded with their raw handler arguments. Names the running game
 # does not have are skipped; the install result lists what actually hooked.
@@ -468,7 +539,11 @@ if old and old.handlers then
         pcall(function() Events[name].Remove(fn) end)
     end
 end
-__civmcp_ev = { ver = VER, cap = CAP, buf = {}, n = 0, dropped = 0, seq = 0, hooked = {}, handlers = {} }
+-- buf[i] is event bseq[i]; base is the highest sequence number acknowledged.
+-- epoch names this install, so an acknowledgement meant for an earlier one
+-- (before a game load) is never applied to this buffer.
+__civmcp_ev = { ver = VER, cap = CAP, epoch = "{EPOCH}", buf = {}, bseq = {}, n = 0, base = 0, seq = 0,
+    hooked = {}, handlers = {} }
 
 local function ser(v)
     local t = type(v)
@@ -488,11 +563,14 @@ local function push(name, ...)
         local E = __civmcp_ev
         if not E then return end
         E.seq = E.seq + 1
-        if E.n >= E.cap then E.dropped = E.dropped + 1; return end
+        if E.n >= E.cap then return end  -- dropped: shows as a gap in seq
         local parts = { E.seq, Game.GetCurrentGameTurn(), name }
         for i = 1, nargs do parts[#parts + 1] = ser(args[i]) end
+        local s = table.concat(parts, ",")
+        if #s > {ENTRY_MAX} then s = s:sub(1, {ENTRY_MAX}) end
         E.n = E.n + 1
-        E.buf[E.n] = table.concat(parts, ",")
+        E.buf[E.n] = s
+        E.bseq[E.n] = E.seq
     end)
 end
 local function hook(name, fn)
@@ -535,7 +613,24 @@ local E = __civmcp_ev
 if not E or E.ver ~= {VER} then
     print("EVSTATE|0")
 else
-    print("EVSTATE|1|" .. E.n .. "|" .. E.dropped .. "|" .. E.seq)
+    -- Discard what the caller has confirmed it received, send the rest. An
+    -- acknowledgement for another install, or beyond what was ever sent,
+    -- confirms nothing.
+    local ack = {ACK}
+    if "{EPOCH}" ~= E.epoch or ack > E.seq then ack = 0 end
+    if ack > E.base then
+        local buf, bseq, n = {}, {}, 0
+        for i = 1, E.n do
+            if E.bseq[i] > ack then
+                n = n + 1
+                buf[n] = E.buf[i]
+                bseq[n] = E.bseq[i]
+            end
+        end
+        E.buf, E.bseq, E.n, E.base = buf, bseq, n, ack
+    end
+    -- Sequence numbers since base that are not in the buffer were dropped.
+    print("EVSTATE|1|" .. E.n .. "|" .. (E.seq - E.base - E.n) .. "|" .. E.seq .. "|" .. E.epoch)
     local i = 1
     while i <= E.n do
         local j, len = i, #E.buf[i]
@@ -546,34 +641,45 @@ else
         print("EV|" .. table.concat(E.buf, ";", i, j))
         i = j + 1
     end
-    E.buf = {}
-    E.n = 0
-    E.dropped = 0
 end
 print("DONE")
 print("{SENTINEL}")
 """
 
 
-def build_replay_events_install() -> str:
+def build_replay_events_install(epoch: str | None = None) -> str:
     """Register the event handlers (idempotent). InGame context.
 
     Handlers live in the InGame Lua state, so a game load discards them;
     ``build_replay_events_drain`` reports that and the caller installs again.
+    ``epoch`` names the new install (random by default); a game that already
+    holds a current install keeps its own.
     """
     names = ", ".join(f'"{n}"' for n in EVENT_NAMES)
     return (
         _EVENTS_INSTALL_LUA.replace("{VER}", str(EVENT_HOOK_VERSION))
         .replace("{CAP}", str(EVENT_BUFFER_CAP))
+        .replace("{ENTRY_MAX}", str(EVENT_ENTRY_MAX))
+        .replace("{EPOCH}", _token(epoch or uuid.uuid4().hex[:12]))
         .replace("{NAMES}", names)
         .replace("{SENTINEL}", SENTINEL)
     )
 
 
-def build_replay_events_drain() -> str:
-    """Print and clear the buffered events. InGame context."""
-    return _EVENTS_DRAIN_LUA.replace("{VER}", str(EVENT_HOOK_VERSION)).replace(
-        "{SENTINEL}", SENTINEL
+def build_replay_events_drain(ack: int = 0, epoch: str = "") -> str:
+    """Print the buffered events, discarding those already received.
+
+    ``ack`` and ``epoch`` are the ``seq`` and ``epoch`` of the last drain the
+    caller received in full and kept. Events up to ``ack`` are discarded and
+    everything after is printed, so running this twice, or losing a response,
+    loses nothing: the next drain sends the same events again. With the
+    defaults nothing is discarded. InGame context.
+    """
+    return (
+        _EVENTS_DRAIN_LUA.replace("{VER}", str(EVENT_HOOK_VERSION))
+        .replace("{ACK}", str(int(ack)))
+        .replace("{EPOCH}", _token(epoch))
+        .replace("{SENTINEL}", SENTINEL)
     )
 
 
@@ -587,13 +693,18 @@ def parse_replay_events_install(lines: list[str]) -> list[str]:
 
 @dataclass
 class ReplayEvents:
-    """Drained event buffer."""
+    """One drain of the event buffer."""
 
     installed: bool
     # Each event: [seq, turn, name, *raw handler args]
     events: list[list] = field(default_factory=list)
+    # Events lost to the buffer cap since the last acknowledged drain
     dropped: int = 0
+    # False when the output was cut short or does not match what was announced
     complete: bool = True
+    # Pass these to the next drain to acknowledge this one
+    seq: int = 0
+    epoch: str = ""
 
 
 def _event_value(text: str) -> int | float | bool | str | None:
@@ -608,22 +719,43 @@ def _event_value(text: str) -> int | float | bool | str | None:
 
 
 def parse_replay_events_drain(lines: list[str]) -> ReplayEvents:
-    """Parse the output of ``build_replay_events_drain``."""
+    """Parse the output of ``build_replay_events_drain``.
+
+    ``complete`` is True only when the DONE line arrived and the events
+    parsed are exactly the number EVSTATE announced: a printed line can be
+    cut short while the lines after it survive. An incomplete drain must not
+    be acknowledged; the next one then sends the same events again.
+    """
     out = ReplayEvents(installed=False, complete=False)
+    announced: int | None = None
+    done = False
+    damaged = False
     for line in lines:
         tag, _, rest = line.partition("|")
         if tag == "EVSTATE":
             p = rest.split("|")
             out.installed = p[0] == "1"
-            if out.installed and len(p) >= 3:
-                out.dropped = int(p[2])
+            if out.installed:
+                try:
+                    announced = int(p[1])
+                    out.dropped = int(p[2])
+                    out.seq = int(p[3])
+                    out.epoch = p[4]
+                except (IndexError, ValueError):
+                    damaged = True
         elif tag == "EV" and rest:
             for entry in rest.split(";"):
                 p = entry.split(",")
-                if len(p) >= 3:
+                try:
                     out.events.append(
                         [int(p[0]), int(p[1]), p[2], *map(_event_value, p[3:])]
                     )
+                except (IndexError, ValueError):
+                    damaged = True
         elif tag == "DONE":
-            out.complete = True
+            done = True
+    if out.installed:
+        out.complete = done and not damaged and len(out.events) == announced
+    else:
+        out.complete = done
     return out
