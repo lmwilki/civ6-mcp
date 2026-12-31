@@ -12,7 +12,7 @@ server reads.
 
 **Status: prototype.** The transport, the tools and a full hotseat turn loop
 (start turn, play, end turn, hand-off, for both human seats) were run in a
-real hotseat game on 30 December 2026; see "Verified in a live game". What
+real hotseat game on 30 and 31 December 2026. See "Verified in a live game". What
 has not been exercised is listed after it.
 
 ## Hotseat only
@@ -215,10 +215,10 @@ FireTuner path runs exactly what it ran before.
 | `promote_unit` | `Experience:SetPromotion`, `ChangeStoredPromotions`, `Unit:SetDamage` | Requests `UnitCommandTypes.PROMOTE` as the promotion popup does and answers `PROMOTE_REQUESTED`; confirm with `get_unit_promotions`. The project's notes say this request can silently fail in InGame, which is why GameCore was used |
 | `set_research` / `set_civic` fallback (`build_set_*_gamecore`), used only when the game ignored the normal request | `Techs:SetResearchingTech`, `Culture:SetProgressingCivic` | No equivalent: `ERR:UNSUPPORTED|The game did not accept ...` |
 | `end_turn`'s clearing of stale promotion blockers | `Experience:GetStoredPromotions`, `ChangeStoredPromotions` | Already inside `pcall`; in a UI context nothing is cleared and the blocker is reported |
-| `get_map_area`, `get_settle_advisor`, `get_global_settle_advisor` | `Plot:IsFreshWater`, `Plot:IsCoastalLand` appear only in gameplay scripts | `get_map_area` worked live, so they exist in UI contexts too; the two advisors are untested |
+| `get_map_area`, `get_settle_advisor`, `get_global_settle_advisor` | `Plot:IsFreshWater`, `Plot:IsCoastalLand` appear only in gameplay scripts | `get_map_area` worked live, so they exist in UI contexts too; the global scan ran on turn 2. The local advisor still needs a settler test |
 | `set_city_production` readback (`build_verify_production`) | `BuildQueue:CurrentlyBuilding()` (failed live; the result was still right) | Compares `GetCurrentProductionTypeHash()` with the expected item's hash |
 | `check_game_over`, and so `end_turn` | none missing, but `Game.GetWinningTeam()` is `nil`, not -1, in a UI context while nobody has won, and the Lua compared it with 0 (failed live) | `nil` is treated as -1. This also applies to the InGame check over FireTuner, which hit the same error and fell through to "not over" |
-| `check_game_over` GameCore fallback | none | Not reached: the InGame check runs first. (The fallback builder is not exported from `civ_mcp.lua`, so it fails on FireTuner as well; left alone) |
+| `check_game_over` GameCore fallback | none | The fallback builder is exported. On the bridge both attempts run in the same UI context. |
 | Position, visibility and "did it take" re-reads after `move_unit`, `found_city`, `set_research`, `set_civic`, `set_city_production` | none | Same Lua, now run in the UI context one command (about 0.2 s) later; `move_unit`, `found_city`, `set_research` and `set_city_production` worked live |
 
 Other consequences:
@@ -322,18 +322,29 @@ The turn loop:
   and unpinned tools return its data. With the pin set to the other seat the
   mod refuses the command.
 
+### Follow-up on 31 December 2026
+
+Loaded the turn 2 hotseat autosave with Simón Bolívar and Jadwiga as human
+players. The read audit on the first handoff screen passed 38 checks and
+skipped five. Each seat's action audit passed 53 checks and skipped seven,
+with no partial results or failures. The first move was blocked by water,
+and the second player's warrior moved one tile.
+
+- Both seats reported no winner without a Lua error and queued a Builder.
+  On turn 3, production readback confirmed the Builder with five turns left
+  and rejected a Scout as a mismatch.
+- Seat 0 handed off to seat 1 in 3.4 seconds. A new seat 0 connection was
+  refused an overview on seat 1's turn. Seat 1 handed back to seat 0 on
+  turn 3 in 4.6 seconds, including the AI turns.
+- This UI context has no `io` library. The data-only mode cannot run here.
+  These results cover only the trusted, local raw Lua prototype.
+
 ## Not verified yet
-
-Fixed after the last live run, tested offline only:
-
-1. `check_game_over` no longer hits a Lua error on a `nil` winner, and
-   `set_city_production`'s readback uses the production hash (see the table
-   above). Both should now show OK in the audit, not PART.
 
 Seen only in the easy case:
 
-2. **A long AI phase.** The last human seat's `end_turn` was only tried on
-   turn 1, where the AI players move in a few seconds. `end_turn` decides
+1. **A long AI phase.** The last human seat's `end_turn` was only tried on
+   turns 1 and 2, where the AI players move in a few seconds. `end_turn` decides
    the request "did not take" if the seat's turn still reads as active 8
    seconds after it. If a late-game AI phase leaves the local seat's turn
    reading active for longer than that, `end_turn` will wrongly report "still
@@ -342,22 +353,22 @@ Seen only in the easy case:
 
 Not exercised at all:
 
-3. `skip_unit` (no unit had moves left when it was tried) and so the
+2. `skip_unit` (no unit had moves left when it was tried) and so the
    `UNITOPERATION_SKIP_TURN` path for a single unit; `promote_unit` through
    the UI request, which may not apply the promotion.
-4. **Hotseat passwords.** With a password on the agent's seat,
+3. **Hotseat passwords.** With a password on the agent's seat,
    `begin_hotseat_turn` must refuse and nothing the server does may get past
    the password screen. With a password on the human's seat, same.
-5. **Popups during the agent's turn** (tech or civic completed, wonders, era
+4. **Popups during the agent's turn** (tech or civic completed, wonders, era
    screens) and whether the turn can go on without a key press.
-6. **World Congress** in hotseat.
-7. **LAN and internet sessions** report `off`.
-8. **Loading a save mid-session:** the new Lua state prints a fresh start
+5. **World Congress** in hotseat.
+6. **LAN and internet sessions** report `off`.
+7. **Loading a save mid-session:** the new Lua state prints a fresh start
    line, does not re-run the last command, and the server carries on or
    reconnects cleanly.
-9. The game-over and "no hand-off in ten minutes" results of `end_turn`, and
+8. The game-over and "no hand-off in ten minutes" results of `end_turn`, and
    a game with a single living human seat.
-10. An agent seat, pinned, cannot learn anything about the human seat from
+9. An agent seat, pinned, cannot learn anything about the human seat from
     any tool while the human's hand-off screen or turn is up (the pin was
     seen refusing; a full pass over the tools has not been done).
-11. macOS and Linux paths.
+10. macOS and Linux paths.
