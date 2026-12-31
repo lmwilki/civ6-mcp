@@ -298,6 +298,7 @@ _BENIGN_BY_PARAM = {
     "action": "keep",
     "mission_type": "COUNTERSPY",
     "alliance_type": "MILITARY",
+    "op": "WAR",
 }
 
 
@@ -325,7 +326,11 @@ class TestBuildersResistInjection:
     def test_hostile_string_cannot_change_structure(self, fn, str_idx, payload):
         param = list(inspect.signature(fn).parameters.values())[str_idx]
         benign = _call(fn, str_idx, _BENIGN_BY_PARAM.get(param.name, BENIGN))
-        benign_unknown = _call(fn, str_idx, BENIGN)
+        try:
+            benign_unknown = _call(fn, str_idx, BENIGN)
+        except ValueError:
+            # allowlist builders reject any value they do not know
+            benign_unknown = benign
         try:
             hostile = _call(fn, str_idx, payload)
         except ValueError:
