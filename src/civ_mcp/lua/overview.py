@@ -194,6 +194,7 @@ def build_gameover_check_gamecore() -> str:
     return f"""
 local winTeam = -1
 pcall(function() winTeam = Game.GetWinningTeam() end)
+if winTeam == nil then winTeam = -1 end -- a UI context answers nil, not -1, while nobody has won
 local me = Game.GetLocalPlayer()
 if winTeam < 0 then
     -- No formal winner yet — check for player elimination or turn limit.
@@ -256,6 +257,7 @@ def build_gameover_check() -> str:
 -- EndGameMenu control lookup can fail when blockers coexist with victory screen.
 local winTeam = -1
 pcall(function() winTeam = Game.GetWinningTeam() end)
+if winTeam == nil then winTeam = -1 end -- a UI context answers nil, not -1, while nobody has won
 local me = Game.GetLocalPlayer()
 if winTeam < 0 then
     -- No formal winner — check EndGameMenu, elimination, and turn limit
@@ -284,6 +286,7 @@ end
 local meAlive = Players[me]:IsAlive()
 local winTeam = -1
 pcall(function() winTeam = Game.GetWinningTeam() end)
+if winTeam == nil then winTeam = -1 end -- a UI context answers nil, not -1, while nobody has won
 local winnerId = -1
 local winnerName = "Unknown"
 local winnerLeader = "Unknown"

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Mod id="dc508088-f6d2-4cb7-96bc-47556884bf4a" version="1">
+	<Properties>
+		<Name>civ6-mcp Hotseat Bridge</Name>
+		<Teaser>Lets the civ6-mcp server talk to a local hotseat game. Off in every other kind of session.</Teaser>
+		<Description>UI-only helper for civ6-mcp. In a local hotseat game it reads a command file written by the civ6-mcp server on this PC, runs it in the game's UI Lua state and prints the result to Lua.log. It does nothing in single player, network multiplayer or play-by-cloud games. It changes no rules, no database and no saved games.</Description>
+		<Authors>civ6-mcp</Authors>
+		<AffectsSavedGames>0</AffectsSavedGames>
+		<!--
+			The .modinfo format has one multiplayer flag and it covers hotseat
+			as well as network play, so it cannot say "hotseat only". It is
+			left on so that the mod loads in hotseat; the hotseat-only rule is
+			enforced at run time in UI/C6HotseatBridgeCore.lua.
+		-->
+		<SupportsSinglePlayer>1</SupportsSinglePlayer>
+		<SupportsMultiplayer>1</SupportsMultiplayer>
+		<CompatibleVersions>1.2,2.0</CompatibleVersions>
+	</Properties>
+	<InGameActions>
+		<!-- Files the UI context reads with include(). -->
+		<ImportFiles id="C6HotseatBridge_Files">
+			<File>UI/C6HotseatBridgeCore.lua</File>
+			<File>UI/c6hb_command.lua</File>
+		</ImportFiles>
+		<AddUserInterfaces id="C6HotseatBridge_UI">
+			<Properties>
+				<Context>InGame</Context>
+			</Properties>
+			<File>UI/C6HotseatBridge.xml</File>
+		</AddUserInterfaces>
+	</InGameActions>
+	<Files>
+		<File>UI/C6HotseatBridge.xml</File>
+		<File>UI/C6HotseatBridge.lua</File>
+		<File>UI/C6HotseatBridgeCore.lua</File>
+		<File>UI/c6hb_command.lua</File>
+	</Files>
+</Mod>

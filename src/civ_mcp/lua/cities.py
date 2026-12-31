@@ -541,18 +541,32 @@ print("{SENTINEL}")
 
 
 def build_verify_production(city_id: int, item_name: str) -> str:
-    """GameCore readback: verify production was set after RequestOperation.
+    """Readback: verify production was set after RequestOperation.
 
-    Uses CurrentlyBuilding() (GameCore) instead of GetCurrentProductionTypeHash()
-    which is InGame-only and returns nil in GameCore context.
+    In GameCore it uses CurrentlyBuilding(); GetCurrentProductionTypeHash()
+    is UI-only and returns nil there. A UI context (the hotseat bridge has
+    no other) is the other way round: CurrentlyBuilding() does not exist, so
+    the hash is compared with the expected item's.
     """
     lua_ident(item_name, "item_name")
-    return f"""
+    return f"""{_LUA_COMPAT}
 local me = Game.GetLocalPlayer()
 local pCity = Players[me]:GetCities():FindID({city_id} % 65536)
 if pCity == nil then print("NOT_FOUND"); print("{SENTINEL}"); return end
 local bq = pCity:GetBuildQueue()
-local cur = bq:CurrentlyBuilding()
+local cur = nil
+if civmcpHas(bq, "CurrentlyBuilding") then
+    cur = bq:CurrentlyBuilding()
+else
+    local hash = civmcpCall(nil, bq, "GetCurrentProductionTypeHash")
+    if hash ~= nil and hash ~= 0 then
+        cur = "hash:" .. tostring(hash)
+        for _, tbl in ipairs({{"Units", "Buildings", "Districts", "Projects"}}) do
+            local row = GameInfo[tbl] and GameInfo[tbl]["{item_name}"]
+            if row ~= nil and row.Hash == hash then cur = "{item_name}" end
+        end
+    end
+end
 if cur == "{item_name}" then
     print("CONFIRMED|" .. bq:GetTurnsLeft() .. " turns")
 else
