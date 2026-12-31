@@ -68,6 +68,21 @@ from civ_mcp.lua.diplomacy import (  # noqa: F401
     parse_pending_deals_response,
     parse_test_trade_response,
 )
+from civ_mcp.lua.diplomacy_watch import (  # noqa: F401
+    DiplomacyWatchState,
+    build_diplomacy_handlers_check,
+    build_diplomacy_probe_install,
+    build_diplomacy_probe_tail,
+    build_diplomacy_watch_install,
+    build_diplomacy_watch_read,
+    build_reopened_end_turn,
+    build_player_name_query,
+    parse_diplomacy_probe_install,
+    parse_diplomacy_probe_tail,
+    parse_diplomacy_watch,
+    parse_diplomacy_watch_install,
+    parse_player_name,
+)
 from civ_mcp.lua.economy import (  # noqa: F401
     build_make_trade_route,
     build_teleport_to_city,

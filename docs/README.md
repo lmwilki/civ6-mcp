@@ -3,7 +3,7 @@
 ## For Users
 
 - [Getting Started](../README.md#quick-start) — Setup and first game
-- [Tool Reference](https://civ6-mcp.lwilko.com/docs/tools) — All 79 MCP tools (web)
+- [Tool Reference](https://civ6-mcp.lwilko.com/docs/tools) — All 80 MCP tools (web)
 
 ## For Developers
 

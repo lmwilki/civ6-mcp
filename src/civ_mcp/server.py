@@ -80,6 +80,7 @@ class AppContext:
     map_capture: MapCapture
     replay_capture: ReplayCapture
     watchdog: GameOverWatchdog
+    end_turn_in_progress: bool = False
 
 
 def _load_failed(result: str) -> bool:
@@ -1192,6 +1193,21 @@ async def get_pending_diplomacy(ctx: Context) -> str:
     )
 
 
+@mcp.tool(annotations=READ_ONLY)
+async def get_diplomacy_signal(ctx: Context) -> str:
+    """Check whether a leader screen is open and waiting for an answer.
+
+    In single-player, checks the UI handlers during an active local turn
+    and uses only GameCore while other players move. Reports who wants to
+    talk and the kind of screen (first meeting, war, deal, message). Use
+    get_pending_diplomacy for the leader's text and the response options.
+    """
+    gs = _get_game(ctx)
+    if hotseat.bridge(gs.conn) is not None:
+        return "The diplomacy watcher requires FireTuner. Use get_pending_diplomacy in hotseat."
+    return await _logged(ctx, "get_diplomacy_signal", {}, gs.get_diplomacy_signal)
+
+
 # ---------------------------------------------------------------------------
 # Action tools (mutating)
 # ---------------------------------------------------------------------------
@@ -2033,8 +2049,6 @@ async def end_turn(
     If end_turn is blocked and you call it again after resolving the blocker,
     the diary entry from the first call is kept — do not repeat reflections.
     """
-    gs = _get_game(ctx)
-
     reflections = {
         "tactical": tactical,
         "strategic": strategic,
@@ -2050,6 +2064,20 @@ async def end_turn(
             "tactical, strategic, tooling, planning, hypothesis."
         )
 
+    # Include diary capture and hang recovery in the busy interval. Otherwise
+    # a second tool call could reach GameState after the first already advanced.
+    app = ctx.request_context.lifespan_context
+    if app.end_turn_in_progress:
+        return "Waiting for the current end_turn call to finish."
+    app.end_turn_in_progress = True
+    try:
+        return await _end_turn_with_diary(ctx, reflections)
+    finally:
+        app.end_turn_in_progress = False
+
+
+async def _end_turn_with_diary(ctx: Context, reflections: dict[str, str]) -> str:
+    gs = _get_game(ctx)
     # Model ID comes from CIV_MCP_AGENT_MODEL env var (set by eval runner)
     env_model = os.environ.get("CIV_MCP_AGENT_MODEL", "")
     if env_model:

@@ -20,6 +20,7 @@ from civ_mcp.connection import GameConnection
 from civ_mcp.run_id import safe_filename_part
 from civ_mcp.narrate import (
     narrate_combat_estimate,
+    narrate_diplomacy_signal,
     narrate_move_discoveries,
     narrate_settle_candidates,
     narrate_test_trade,
@@ -43,6 +44,9 @@ class GameState:
             None  # guard against double-write per turn
         )
         self._end_turn_blocked: bool = False  # last end_turn hit a blocker (diplo/WC)
+        self._end_turn_lock = asyncio.Lock()
+        self._last_reopen: tuple[str, int] | None = None
+        self._uncertain_epoch: str | None = None
         self._pending_end_turn: bool = False  # ACTION_ENDTURN already in flight
         self._pending_end_turn_from: int | None = (
             None  # turn number when ACTION_ENDTURN was sent
@@ -89,6 +93,9 @@ class GameState:
                 if self._game_identity is not None and new_id != self._game_identity:
                     log.info("Game changed: %s → %s", self._game_identity, new_id)
                     self._last_snapshot = None
+                    self._pending_end_turn = False
+                    self._pending_end_turn_from = None
+                    self._last_reopen = None
                     self._diary_written_turn = None
                     self._last_game_over = None
                     self._save_load_history = []
@@ -814,6 +821,57 @@ class GameState:
         lua = lq.build_diplomacy_session_query()
         lines = await self.conn.execute_write(lua)
         return lq.parse_diplomacy_sessions(lines)
+
+    async def install_diplomacy_watch(self) -> str | None:
+        """Register the diplomacy watcher's event handlers (InGame, idempotent).
+
+        Returns the installation epoch or None if unavailable. Call it only
+        while the local player's turn is open, never while the AI players move.
+        """
+        lines = await self.conn.execute_write(lq.build_diplomacy_watch_install())
+        if lq.parse_diplomacy_watch_install(lines) is None:
+            return None
+        return next(line.split("|")[2] for line in lines if line.startswith("DWHOOK|"))
+
+    async def get_diplomacy_watch(self) -> lq.DiplomacyWatchState | None:
+        """Read the diplomacy watcher's state (GameCore only, one short line).
+
+        Safe on every poll tick while the AI players move. ``installed`` is
+        False when the watcher is absent (never installed, or the game was
+        restarted); None means the read itself was unusable.
+        """
+        lines = await self.conn.execute_read(lq.build_diplomacy_watch_read())
+        return lq.parse_diplomacy_watch(lines)
+
+    async def get_diplomacy_signal(self, install_if_missing: bool = True) -> str:
+        """Say whether a leader screen is open and waiting for the local player.
+
+        During AI turns read GameCore alone. While the local turn is active
+        verify the UI handlers, since a save load can leave the table behind.
+        """
+        state = await self.get_diplomacy_watch()
+        if install_if_missing and state is not None and state.turn_active is True:
+            try:
+                live = state.installed and "LIVE" in await self.conn.execute_write(
+                    lq.build_diplomacy_handlers_check(state.epoch)
+                )
+                if not live:
+                    state = None
+                    if await self.install_diplomacy_watch():
+                        state = await self.get_diplomacy_watch()
+            except Exception:
+                state = None
+                log.debug("Diplomacy watcher validation failed", exc_info=True)
+        who = ""
+        if state is not None and state.installed and state.waiting:
+            try:
+                lines = await self.conn.execute_read(
+                    lq.build_player_name_query(state.wother)
+                )
+                who = lq.parse_player_name(lines)
+            except Exception:
+                log.debug("Player name lookup failed", exc_info=True)
+        return narrate_diplomacy_signal(state, who)
 
     async def diplomacy_respond(self, other_player_id: int, response: str) -> str:
         # Capture dialogue text BEFORE response to detect goodbye phase

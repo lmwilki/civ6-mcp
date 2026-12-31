@@ -323,6 +323,13 @@ def test_server_end_turn_at_a_handoff_skips_turn_advance_bookkeeping(harness):  
     assert harness.calls == []
 
 
+def test_diplomacy_signal_does_not_install_ui_handlers_in_hotseat(harness, env):  # noqa: F811
+    harness.game.conn = env.connection(3)
+    result = asyncio.run(server.get_diplomacy_signal(harness.ctx))
+    assert "get_pending_diplomacy" in result
+    harness.game.get_diplomacy_signal.assert_not_called()
+
+
 def test_hotseat_tools_are_not_registered_on_the_default_transport():
     names = {tool.name for tool in asyncio.run(server.mcp.list_tools())}
     assert "hotseat_status" not in names and "begin_hotseat_turn" not in names
