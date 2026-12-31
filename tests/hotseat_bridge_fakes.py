@@ -257,6 +257,7 @@ class GameThread:
         self._step = step
         self._setup = setup
         self._stop = threading.Event()
+        self._ready = threading.Event()
         self.error: BaseException | None = None
         self._thread = threading.Thread(target=self._run, daemon=True)
 
@@ -264,14 +265,23 @@ class GameThread:
         try:
             if self._setup is not None:
                 self._setup()
+            self._ready.set()
             while not self._stop.is_set():
                 self._step()
                 time.sleep(0.005)
         except BaseException as e:  # surfaced by __exit__
             self.error = e
+            self._ready.set()
 
     def __enter__(self) -> "GameThread":
         self._thread.start()
+        # A loaded game has emitted its startup mode and consumed any stale
+        # command before a client connects. Do not race the fixture startup.
+        if not self._ready.wait(timeout=5):
+            self._stop.set()
+            raise TimeoutError("fake hotseat game did not start")
+        if self.error:
+            raise self.error
         return self
 
     def __exit__(self, *exc: object) -> None:

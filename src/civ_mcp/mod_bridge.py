@@ -587,12 +587,9 @@ class ModBridgeConnection:
                     return status
         return None
 
-    async def _replace_command_file(self, text: str) -> None:
+    async def _replace_command_file(self, path: Path, text: str) -> None:
         """Put ``text`` in the command file in one step, so the mod never
         includes half of it."""
-        path = self.command_path
-        if self.status and self.status.mode == "allow-list":
-            path = path.with_suffix(".txt")
         tmp = path.with_suffix(".tmp")
         data = text.encode("utf-8")
         last: OSError | None = None
@@ -653,18 +650,20 @@ class ModBridgeConnection:
             if code is not None or name is None:
                 raise LuaError("Raw Lua is disabled by the hotseat bridge")
             text = render_named_request(request_id, name, args, seat)
+            path = self.command_path.with_suffix(".txt")
             idle = ""
         else:
             text = render_command(
                 request_id, code=code, name=name, args=args, seat=seat
             )
+            path = self.command_path
             idle = IDLE_COMMAND
-        await self._replace_command_file(text)
+        await self._replace_command_file(path, text)
         try:
             return await self._collect(request_id, timeout)
         finally:
             try:
-                await self._replace_command_file(idle)
+                await self._replace_command_file(path, idle)
             except ConnectionError as e:
                 log.warning("Could not clear the bridge command file: %s", e)
 
