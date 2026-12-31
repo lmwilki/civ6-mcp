@@ -799,7 +799,7 @@ for pid = 0, 63 do
         end -- close city-state skip if/else
     end -- close if pid alive
 end -- close for pid
-if not found then print("NO_THREATS") end
+if found then print("THREATS_END") else print("NO_THREATS") end
 print("{SENTINEL}")
 """.replace("{SENTINEL}", SENTINEL)
 

@@ -24,6 +24,7 @@ class FakeGame:
         self.connections = 0
         self.live = 0
         self.commands: list[tuple[int, str]] = []
+        self.received: list[str] = []  # every frame a client got through to us
         self.writer: asyncio.StreamWriter | None = None
         self.server: asyncio.base_events.Server | None = None
         self.port = 0
@@ -58,6 +59,7 @@ class FakeGame:
                 header = await reader.readexactly(tuner_client.HEADER_SIZE)
                 length, _tag = struct.unpack(tuner_client.HEADER_FMT, header)
                 request = (await reader.readexactly(length)).rstrip(b"\x00").decode()
+                self.received.append(request)
                 if "late" in request:
                     await asyncio.sleep(0.6)  # states run their commands in order
                 for tag, payload in self._replies(request):
@@ -107,10 +109,18 @@ def _env(monkeypatch):
     monkeypatch.delenv("CIV_MCP_TUNER_PORT", raising=False)
 
 
-async def _setup(idle_timeout: float = 30.0) -> tuple[FakeGame, TunerBroker]:
+async def _setup(
+    idle_timeout: float = 30.0, settle: float = 0.0, **kw
+) -> tuple[FakeGame, TunerBroker]:
     game = FakeGame()
     await game.start()
-    broker = TunerBroker(game_port=game.port, listen_port=0, idle_timeout=idle_timeout)
+    broker = TunerBroker(
+        game_port=game.port,
+        listen_port=0,
+        idle_timeout=idle_timeout,
+        settle=settle,
+        **kw,
+    )
     await broker.start()
     os.environ["CIV_MCP_BROKER_PORT"] = str(broker.listen_port)
     return game, broker
@@ -506,6 +516,234 @@ class TestReviewCases:
             await b.connect()  # APP:/LSQ: queue behind the slow command
             assert b.ingame_index == 210 and b.gamecore_index == 58
             assert await slow == ["echo late"]
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+
+MENU_TOKENS = ["0", "Main State", "3", "FrontEnd"]  # no GameCore, no InGame
+
+
+async def _raw_client(port: int):
+    """A client that skips the status question and just talks, as an old or
+    careless one would."""
+    return await tuner_client.connect("127.0.0.1", port)
+
+
+class TestLeavingAStartingGameAlone:
+    """Civ VI can crash if the tuner is spoken to while the game is still
+    starting. The broker takes the connection at once and then keeps quiet."""
+
+    def test_the_default_settle_is_thirty_seconds(self):
+        assert TunerBroker().settle == 30.0 == tuner_broker.DEFAULT_SETTLE
+
+    def test_nothing_reaches_the_game_during_the_settle_window(self):
+        async def go():
+            game, broker = await _setup(settle=30.0)
+            for _ in range(50):  # the keep-alive takes the connection at once
+                if broker.game_connected:
+                    break
+                await asyncio.sleep(0.02)
+            assert broker.game_connected and broker.settling
+            assert game.connections == 1  # the connection itself is taken
+
+            # A well-behaved client asks the broker first and is told to wait.
+            c = GameConnection("127.0.0.1", broker.listen_port)
+            with pytest.raises(ConnectionError, match="leaves a starting game alone"):
+                await c.connect()
+
+            # One that just sends a handshake, or a command, is hung up on.
+            for tag, payload in (
+                (tuner_client.TAG_HANDSHAKE, "APP:"),
+                (tuner_client.TAG_HANDSHAKE, "LSQ:"),
+                (tuner_client.TAG_COMMAND, 'CMD:58:print("hello")'),
+            ):
+                reader, writer = await _raw_client(broker.listen_port)
+                await tuner_client.send_message(writer, tag, payload)
+                assert await reader.read() == b""  # closed, nothing relayed
+                writer.close()
+
+            await asyncio.sleep(0.1)
+            assert game.received == [] and game.commands == []
+            assert broker.refused_settling == 3
+            assert broker.game_connected  # and the link is still held
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+    def test_status_says_how_long_the_game_has_been_held(self):
+        async def go():
+            game, broker = await _setup(settle=0.4)
+            for _ in range(50):
+                if broker.game_connected:
+                    break
+                await asyncio.sleep(0.02)
+            ask = lambda: asyncio.to_thread(  # noqa: E731
+                tuner_broker.query_status, "127.0.0.1", broker.listen_port
+            )
+            status = await ask()
+            assert status["game"] is True and status["settling"] is True
+            assert status["settle"] == 0.4 and 0 <= status["game_for"] < 0.4
+            assert status["game_states"] is None
+            await asyncio.sleep(0.45)
+            status = await ask()
+            assert status["settling"] is False and status["game_for"] >= 0.4
+            assert game.received == []  # asking the broker costs the game nothing
+
+            await game.stop()
+            await asyncio.sleep(0.05)
+            status = await ask()
+            assert status["game"] is False and status["game_for"] is None
+            assert status["settling"] is False
+            await broker.stop()
+
+        run(go())
+
+    def test_clients_get_through_once_the_window_has_passed(self):
+        async def go():
+            game, broker = await _setup(settle=0.3)
+            c = GameConnection("127.0.0.1", broker.listen_port)
+            with pytest.raises(ConnectionError):
+                await c.connect()
+            await asyncio.sleep(0.35)
+            await c.connect()
+            assert await c.execute_write("now") == ["echo now"]
+            assert game.received[:2] == ["APP:", "LSQ:"]
+            await c.disconnect()
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+    def test_a_restarted_game_is_left_alone_again(self):
+        async def go():
+            game, broker = await _setup(settle=0.3)
+            await asyncio.sleep(0.35)
+            c = GameConnection("127.0.0.1", broker.listen_port)
+            await c.connect()
+            port = game.port
+            await game.stop()
+            await asyncio.sleep(0.05)
+            game.received.clear()
+            await game.start(port)
+            for _ in range(60):  # the keep-alive retakes the connection
+                if broker.game_connected:
+                    break
+                await asyncio.sleep(0.1)
+            assert broker.game_connected and broker.settling
+            with pytest.raises(ConnectionError):
+                await c.execute_write("too soon")
+            assert game.received == []
+            await asyncio.sleep(0.35)
+            assert await c.execute_write("later") == ["echo later"]
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+    def test_the_first_request_cannot_start_the_clock_and_slip_through(self):
+        """With no keep-alive yet, a client's request is what makes the
+        broker take the game's connection. It must still wait."""
+
+        async def go():
+            game = FakeGame()
+            await game.start()
+            broker = TunerBroker(game_port=game.port, listen_port=0, settle=30.0)
+            broker._keepalive = lambda: asyncio.sleep(3600)  # never connects
+            await broker.start()
+            assert not broker.game_connected
+            reader, writer = await _raw_client(broker.listen_port)
+            await tuner_client.send_message(writer, tuner_client.TAG_HANDSHAKE, "APP:")
+            assert await reader.read() == b""
+            assert broker.game_connected and game.received == []
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+
+class TestHandshakesAtTheMenu:
+    def test_many_clients_cost_the_game_one_handshake(self):
+        async def go():
+            game, broker = await _setup(menu_handshake_interval=60.0)
+            game.tokens = list(MENU_TOKENS)
+            clients = [
+                GameConnection("127.0.0.1", broker.listen_port) for _ in range(4)
+            ]
+            for c in clients:
+                await c.connect()
+                assert c.gamecore_index is None and c.app_identity == "FakeCiv6"
+                assert c.lua_states == {0: "Main State", 3: "FrontEnd"}
+            for c in clients:  # and each asks again, as a waiting client does
+                await c.refresh_states()
+            assert game.received == ["APP:", "LSQ:"]
+            assert broker.handshakes_from_memory == 14  # 7 handshakes x 2 frames
+            assert broker.has_game_states is False
+
+            for key, (at, reply) in broker._handshake_replies.items():
+                broker._handshake_replies[key] = (at - 61, reply)
+            await asyncio.gather(*(client.refresh_states() for client in clients))
+            assert game.received == ["APP:", "LSQ:", "APP:", "LSQ:"]
+            for c in clients:
+                await c.disconnect()
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+    def test_a_game_that_loads_is_noticed_at_the_next_real_handshake(self):
+        async def go():
+            game, broker = await _setup(menu_handshake_interval=60.0)
+            game.tokens = list(MENU_TOKENS)
+            c = GameConnection("127.0.0.1", broker.listen_port)
+            await c.connect()
+            assert not c.has_game_states
+            game.tokens = list(TOKENS)  # a save finishes loading
+            await c.refresh_states()
+            assert not c.has_game_states  # still the remembered answer
+            for key, (at, reply) in broker._handshake_replies.items():
+                broker._handshake_replies[key] = (at - 61, reply)
+            await c.refresh_states()
+            assert c.has_game_states and broker.has_game_states is True
+            assert await c.execute_read("hi") == ["echo hi"]
+            await c.disconnect()
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+    def test_in_a_game_every_handshake_is_passed_on(self):
+        async def go():
+            game, broker = await _setup(menu_handshake_interval=60.0)
+            for _ in range(3):
+                c = GameConnection("127.0.0.1", broker.listen_port)
+                await c.connect()
+                await c.disconnect()
+            assert game.received == ["APP:", "LSQ:"] * 3
+            assert broker.handshakes_from_memory == 0
+            await broker.stop()
+            await game.stop()
+
+        run(go())
+
+    def test_the_remembered_answer_goes_with_the_game(self):
+        async def go():
+            game, broker = await _setup(menu_handshake_interval=60.0)
+            game.tokens = list(MENU_TOKENS)
+            c = GameConnection("127.0.0.1", broker.listen_port)
+            await c.connect()
+            port = game.port
+            await game.stop()
+            await asyncio.sleep(0.05)
+            assert broker.has_game_states is None
+            game.received.clear()
+            game.tokens = list(TOKENS)
+            await game.start(port)
+            c2 = GameConnection("127.0.0.1", broker.listen_port)
+            await c2.connect()  # asked afresh: this is a different game process
+            assert c2.has_game_states and game.received == ["APP:", "LSQ:"]
             await broker.stop()
             await game.stop()
 
