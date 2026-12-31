@@ -135,7 +135,7 @@
   },
   {
     "name": "get_diplomacy_signal",
-    "description": "Check whether a leader screen is open and waiting for an answer.\n\n    In single-player the first call installs event handlers in the UI if\n    needed. Subsequent calls read their flag from GameCore, including while\n    other players take their turns. Says who wants to talk and what kind\n    of screen it is (first meeting, declaration of war, deal, message). Use\n    get_pending_diplomacy for the leader's text and the response options.\n    ",
+    "description": "Check whether a leader screen is open and waiting for an answer.\n\n    In single-player, checks the UI handlers during an active local turn\n    and uses only GameCore while other players move. Reports who wants to\n    talk and the kind of screen (first meeting, war, deal, message). Use\n    get_pending_diplomacy for the leader's text and the response options.\n    ",
     "parameters": {
       "properties": {},
       "title": "get_diplomacy_signalArguments",

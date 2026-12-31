@@ -35,7 +35,7 @@ The table (``ExposedMembers.CivMcpDiplo``), all scalars:
     ver, epoch       version of this script, and a token naming this install
     seed             game seed, to reject a table left by another game
     seq              event counter, only ever increases
-    answered         last opening for which recovery requested an end turn
+    answered, answeredTurn    last opening and turn sent to RequestAction
     kind, other,     the last event: its kind, the other player (-1 if none)
     turn             and the game turn it happened in
     waiting          true while a session another player opened with the local
@@ -69,7 +69,7 @@ from civ_mcp.lua._helpers import SENTINEL, lua_int, lua_str
 
 # Bump when the handlers or the table layout change; an install then replaces
 # an older one, and a read of an older table reports "not installed".
-WATCH_VERSION = 2
+WATCH_VERSION = 3
 
 # The kinds a waiting screen can have (``wkind``).
 SCREEN_KINDS = ("statement", "deal", "first-meet", "war")
@@ -102,7 +102,7 @@ if fresh then
         lead = false, scene = false,
         oseq = 0, oturn = -1, opid = -1, cseq = 0, cturn = -1, cpid = -1, fix = 0 }
     ExposedMembers.CivMcpDiplo = S
-    W = { ver = VER, epoch = S.epoch, handlers = {}, lhandlers = {}, hooked = {}, open = {}, nopen = 0 }
+    W = { ver = VER, epoch = S.epoch, handlers = {}, lhandlers = {}, hooked = {}, open = {} }
     __civmcp_dw = W
 
     local function bump(kind, other)
@@ -117,12 +117,13 @@ if fresh then
         if st == "MAKE_DEAL" or st == "MAKE_DEMAND" then return "deal" end
         return "statement"
     end
-    local function clear_waiting()
-        S.waiting = false
-        S.wkind = ""
-        S.wother = -1
-        S.wsid = -1
-        S.stype = ""
+    function W.select_session(entry)
+        S.waiting = entry ~= nil
+        S.wkind = entry and entry.kind or ""
+        S.wother = entry and entry.other or -1
+        S.wsid = entry and entry.sid or -1
+        S.stype = entry and entry.stype or ""
+        if entry then S.wseq, S.wturn = entry.seq, entry.turn end
     end
     -- Every handler body runs inside pcall and only writes to S and W.
     local function hook(tbl, list, name, fn)
@@ -153,21 +154,14 @@ if fresh then
         bump(kind, other)
         if init == me then return end  -- the local player opened this one
         local key = sid or ("p" .. other)
-        if W.open[key] == nil then
-            W.open[key] = other
-            W.nopen = W.nopen + 1
-            S.wkind = kind
-            S.wseq = S.seq
-            S.wturn = S.turn
-        end
-        S.wother = other
-        S.wsid = sid or -1
-        S.stype = stype
-        S.waiting = true
+        local entry = W.open[key] or { other=other, sid=sid, kind=kind, seq=S.seq, turn=S.turn }
+        entry.stype = stype
+        W.open[key] = entry
+        W.select_session(entry)
     end)
     ev("DiplomacySessionClosed", function(sid)
         local me = Game.GetLocalPlayer()
-        local key, other = sid, W.open[sid]
+        local key, other = sid, W.open[sid] and W.open[sid].other
         if other == nil then
             -- Not tracked by id: find the other player from the session.
             local from, to
@@ -179,12 +173,12 @@ if fresh then
             other = (from == me) and to or from
             key = "p" .. other
         end
-        if W.open[key] ~= nil then
+        local closing = W.open[key]
+        if closing then
             W.open[key] = nil
-            W.nopen = W.nopen - 1
-            if W.nopen <= 0 then
-                W.nopen = 0
-                clear_waiting()
+            if closing.seq == S.wseq then
+                local _, remaining = next(W.open)
+                W.select_session(remaining)
             end
         end
         bump("session-closed", other)
@@ -243,7 +237,7 @@ end
 -- that was already open when the handlers were installed.
 if DiplomacyManager and DiplomacyManager.FindOpenSessionID then
     local me = Game.GetLocalPlayer()
-    local found, n, anySid, anyOther = {}, 0, nil, nil
+    local found = {}
     for i = 0, 62 do
         if i ~= me and Players[i] and Players[i]:IsAlive() then
             local ok, sid = pcall(function() return DiplomacyManager.FindOpenSessionID(me, i) end)
@@ -254,31 +248,21 @@ if DiplomacyManager and DiplomacyManager.FindOpenSessionID then
                     if info and info.FromPlayer ~= nil then from = info.FromPlayer end
                 end)
                 if from ~= me then
-                    found[sid] = i
-                    n = n + 1
-                    anySid, anyOther = sid, i
+                    found[sid] = W.open[sid] or {other=i, sid=sid, kind="statement",
+                        stype="", seq=S.seq+1, turn=Game.GetCurrentGameTurn()}
                 end
             end
         end
     end
-    W.open, W.nopen = found, n
-    local wrong = false
-    if n == 0 and S.waiting then
-        S.waiting, S.wkind, S.wother, S.wsid, S.stype = false, "", -1, -1, ""
-        wrong = true
-    elseif n > 0 and (not S.waiting or found[S.wsid] == nil) then
-        if not S.waiting then S.wkind = "statement"; S.stype = "" end
-        S.waiting, S.wother, S.wsid = true, anyOther, anySid
-        wrong = true
-    end
-    if wrong then
+    W.open = found
+    local _, remaining = next(found)
+    if (S.waiting and not found[S.wsid]) or (not S.waiting and remaining) then
+        W.select_session(remaining)
         S.fix = S.fix + 1
         S.seq = S.seq + 1
         S.kind, S.other, S.turn = "reconciled", S.wother, Game.GetCurrentGameTurn()
-        if S.waiting then S.wseq, S.wturn = S.seq, S.turn end
     end
 end
-
 print("DWHOOK|1|" .. S.epoch .. "|" .. (fresh and "new" or "kept") .. "|" .. (S.waiting and "1" or "0")
     .. "|" .. table.concat(W.hooked, ","))
 print("{SENTINEL}")
@@ -336,6 +320,14 @@ def parse_diplomacy_watch_install(lines: list[str]) -> list[str] | None:
                 return None
             return [n for n in p[5].split(",") if n]
     return None
+
+
+def build_diplomacy_handlers_check(epoch: str, probe_epoch: str | None = None) -> str:
+    """Check the UI globals themselves, only while the local turn is active."""
+    check = f"__civmcp_dw and __civmcp_dw.epoch == {lua_str(epoch)}"
+    if probe_epoch is not None:
+        check += f" and __civmcp_dp and __civmcp_dp.epoch == {lua_str(probe_epoch)}"
+    return f'print(({check}) and "LIVE" or "ABSENT"); print("{SENTINEL}")'
 
 
 def build_diplomacy_watch_read() -> str:
@@ -406,7 +398,9 @@ class DiplomacyWatchState:
         )
 
 
-def build_reopened_end_turn(state: DiplomacyWatchState) -> str:
+def build_reopened_end_turn(
+    state: DiplomacyWatchState, *, uncertain: bool = False
+) -> str:
     """Check the same opening in the UI immediately before requesting an action.
 
     A disconnect can lose the reply after RequestAction ran. Remember the
@@ -423,15 +417,19 @@ local function recover()
     if not Players[me] or not Players[me]:IsTurnActive() then return end
     if epoch ~= "" then
         if not __civmcp_dw or __civmcp_dw.epoch ~= epoch then return end
-        if not S or S.epoch ~= epoch or S.oseq ~= seq or S.cseq >= seq
-            or S.waiting then return end
-        if S.answered == seq then return "ALREADY_SENT" end
+        if not S or S.epoch ~= epoch or S.oseq ~= seq or S.waiting then return end
+        if S.cseq ~= {lua_int(state.close_seq)} then return end
+        if S.cseq > seq or (S.cseq == seq and not {"true" if uncertain else "false"}) then return end
+        if seq > 0 and (S.opid ~= me or S.oturn ~= turn) then return end
+        if S.answered == seq and S.answeredTurn == turn then return "ALREADY_SENT" end
         UI.RequestAction(ActionTypes.ACTION_ENDTURN)
-        S.answered = seq
+        S.answered, S.answeredTurn = seq, turn
     else
         -- No watcher. Permit one recovery per turn in this InGame state.
         if S then return end
-        if CivMcpRecoveredTurn == turn then return "ALREADY_SENT" end
+        if CivMcpRecoveredTurn == turn or ({"true" if uncertain else "false"} and CivMcpSentTurn == turn) then
+            return "ALREADY_SENT"
+        end
         UI.RequestAction(ActionTypes.ACTION_ENDTURN)
         CivMcpRecoveredTurn = turn
     end

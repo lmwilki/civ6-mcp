@@ -70,6 +70,7 @@ from civ_mcp.lua.diplomacy import (  # noqa: F401
 )
 from civ_mcp.lua.diplomacy_watch import (  # noqa: F401
     DiplomacyWatchState,
+    build_diplomacy_handlers_check,
     build_diplomacy_probe_install,
     build_diplomacy_probe_tail,
     build_diplomacy_watch_install,

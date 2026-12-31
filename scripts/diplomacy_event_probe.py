@@ -13,8 +13,8 @@ declaration of war is what this probe records.
 Leave it running while turns are played until each kind of screen has come
 up at least once, then send ``diplomacy_probe.log`` (or the ``--summary``
 output). It installs the watcher and a recorder for every candidate event
-(one InGame call at the start), then reads them back from GameCore once a
-second. It never answers or dismisses anything.
+during an active local turn. It checks the handlers on local turns and
+reads only GameCore while other players move. It never answers or dismisses anything.
 
 It connects like any other client: through the tuner broker when one is
 running, so the MCP server can stay up. Without a broker, stop the MCP server
@@ -145,26 +145,37 @@ class Recorder:
         state = lq.parse_diplomacy_watch(
             await conn.execute_read(lq.build_diplomacy_watch_read())
         )
-        if not tail.installed:
-            # The game was restarted or a save was loaded. Install again, but
-            # only while the local player's turn is open: no InGame call
-            # while the other players move.
-            if self.install_allowed and (
-                state is None or state.turn_active is not False
-            ):
-                self.out(
-                    "# recorder absent (game restarted or save loaded): installing"
+        if self.install_allowed and state is not None and state.turn_active is True:
+            if (
+                not tail.installed
+                or not state.installed
+                or "LIVE"
+                not in await conn.execute_write(
+                    lq.build_diplomacy_handlers_check(state.epoch, tail.epoch)
                 )
-                self.since, self.epoch = 0, ""
-                await self.install(conn)
+            ):
+                if not await self.install(conn):
+                    return
+                state = lq.parse_diplomacy_watch(
+                    await conn.execute_read(lq.build_diplomacy_watch_read())
+                )
+                tail = lq.parse_diplomacy_probe_tail(
+                    await conn.execute_read(lq.build_diplomacy_probe_tail(self.since))
+                )
+        if not tail.installed:
             return
         if tail.epoch != self.epoch:
             if self.epoch:
                 self.out(f"# recorder restarted ({self.epoch} -> {tail.epoch})")
             self.epoch = tail.epoch
-            if self.since >= tail.first:
+            self.last_watch = None
+            if self.since:
                 self.since = 0
-                return
+                tail = lq.parse_diplomacy_probe_tail(
+                    await conn.execute_read(lq.build_diplomacy_probe_tail(0))
+                )
+                if not tail.installed or tail.epoch != self.epoch:
+                    return
         if tail.entries and tail.entries[0].seq > self.since + 1:
             self.out(
                 f"# LOST events {self.since + 1}..{tail.entries[0].seq - 1} (buffer overrun)"
@@ -190,14 +201,9 @@ async def record(args, lines: list[str]) -> None:
     rec.lines = lines
     rec.out(f"# diplomacy event probe started {time.strftime('%Y-%m-%d %H:%M:%S')}")
     conn = GameConnection()
-    installed = args.no_install
     try:
         while True:
             try:
-                if not installed:
-                    installed = await rec.install(conn)
-                    if not installed:
-                        break
                 await rec.poll(conn)
             except (ConnectionError, OSError, asyncio.TimeoutError) as e:
                 rec.out(f"# connection problem ({type(e).__name__}: {e}); retrying")
@@ -256,6 +262,7 @@ class Ev:
     name: str
     flags: str
     args: list[str]
+    recording: int = 0
 
     def kv(self) -> dict[str, str]:
         return dict(a.split("=", 1) for a in self.args if "=" in a)
@@ -292,17 +299,32 @@ def parse_log(lines: list[str]) -> tuple[list[Ev], list[tuple[int, dict[str, str
     """(events, watcher lines as (position among events, fields))."""
     events: list[Ev] = []
     watch: list[tuple[int, dict[str, str]]] = []
+    recording = 0
     for line in lines:
         line = line.strip()
+        if line.startswith(
+            ("# diplomacy event probe started", "# recorder restarted", "# started")
+        ):
+            recording += 1
+            continue
         m = _E_RE.match(line)
         if m:
             events.append(
-                Ev(int(m[1]), int(m[2]), float(m[3]), m[4], m[5], m[6].split())
+                Ev(
+                    int(m[1]),
+                    int(m[2]),
+                    float(m[3]),
+                    m[4],
+                    m[5],
+                    m[6].split(),
+                    recording,
+                )
             )
             continue
         m = _W_RE.match(line)
         if m:
             fields = dict(a.split("=", 1) for a in m[3].split() if "=" in a)
+            fields["recording"] = str(recording)
             watch.append((len(events), fields))
     return events, watch
 
@@ -315,7 +337,13 @@ def build_screens(events: list[Ev], me: str) -> tuple[list[Screen], Counter]:
     screens: list[Screen] = []
     open_by_sid: dict[str, Screen] = {}
     outside: Counter = Counter()
+    recording = None
     for ev in events:
+        if ev.recording != recording:
+            recording = ev.recording
+            open_by_sid.clear()
+            for s in screens:
+                s.done = True
         live = [s for s in screens if not s.done]
         kv = ev.kv()
         if ev.name == "DiplomacyStatement" and kv.get("local") == "1":
@@ -391,10 +419,19 @@ def summarize(lines: list[str]) -> str:
     for s in screens:
         lo = index[id(s.events[0])]
         hi = index[id(s.events[-1])] + 1
-        for pos, f in watch:
-            if lo < pos <= hi + 1 and f.get("waiting") == "1" and f.get("sid") == s.sid:
+        for ev in s.events:
+            if ev.kv().get("sid") != s.sid:
+                continue
+            if ev.name == "DiplomacyStatement" and "W=1" in ev.flags.split():
                 s.watcher_set = True
-            if s.watcher_set and pos > lo and f.get("waiting") == "0":
+            if ev.name == "DiplomacySessionClosed" and "W=0" in ev.flags.split():
+                s.watcher_cleared = True
+        for pos, f in watch:
+            if f["recording"] != str(s.events[0].recording):
+                continue
+            if lo < pos <= hi and f.get("waiting") == "1" and f.get("sid") == s.sid:
+                s.watcher_set = True
+            if s.watcher_set and lo < pos <= hi and f.get("waiting") == "0":
                 s.watcher_cleared = True
 
     out.append(
@@ -457,7 +494,7 @@ def summarize(lines: list[str]) -> str:
         )
         if local_close:
             last_end = ev
-        elif local_open and last_end is not None:
+        elif local_open and last_end is not None and last_end.recording == ev.recording:
             if ev.turn == last_end.turn:
                 reopen += 1
                 notes.append(

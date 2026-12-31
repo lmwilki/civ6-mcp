@@ -149,16 +149,16 @@ _WATCH_SETTLE = 1.0
 _REOPEN_CONFIRM_SECONDS = 2.0
 
 
-async def _install_diplomacy_watch(gs: GameState) -> None:
+async def _install_diplomacy_watch(gs: GameState) -> str | None:
     """Install the diplomacy watcher before the end-turn request (InGame).
 
     Never fatal: without it the polling falls back to the delayed probes.
     """
     try:
-        if not await gs.install_diplomacy_watch():
-            log.debug("Diplomacy watcher unavailable in this game")
+        return await gs.install_diplomacy_watch()
     except Exception:
         log.debug("Diplomacy watcher install failed", exc_info=True)
+        return None
 
 
 async def _read_diplomacy_watch(gs: GameState) -> lq.DiplomacyWatchState | None:
@@ -216,7 +216,12 @@ class _DiplomacyWatchPoll:
         ):
             return None
         if state.installed:
-            if not state.epoch or not state.reopened_in(self.turn_before):
+            # An undelivered initial request leaves even a brand-new watcher
+            # active at sequence zero. Only its original UI may retry it.
+            uncertain = self._pending and state.epoch == self.gs._uncertain_epoch
+            if not state.epoch or (
+                not state.reopened_in(self.turn_before) and not uncertain
+            ):
                 return None
         elif not self._pending or self.gs._last_reopen is not None:
             return None
@@ -252,12 +257,17 @@ class _DiplomacyWatchPoll:
         assert state is not None
         try:
             result = await self.gs.conn.execute_write(
-                lq.build_reopened_end_turn(state), replay_on_disconnect=False
+                lq.build_reopened_end_turn(
+                    state,
+                    uncertain=self._pending and state.epoch == self.gs._uncertain_epoch,
+                ),
+                replay_on_disconnect=False,
             )
         except (OSError, asyncio.IncompleteReadError, LuaError):
             log.debug("Re-sending ACTION_ENDTURN failed", exc_info=True)
             return
         if "OK:TURN_ENDED" in result or "ALREADY_SENT" in result:
+            self.gs._uncertain_epoch = None
             self.gs._last_reopen = key
             self._resends += 1
 
@@ -1058,8 +1068,9 @@ async def _execute_end_turn(gs: GameState) -> str:
     # screen in a table GameCore can read. Installed here, while the local
     # turn is still open, so the polling below never needs an InGame query to
     # notice an AI proposal.
-    if hotseat_turn is None:
-        await _install_diplomacy_watch(gs)
+    epoch = None
+    if hotseat_turn is None and not gs._pending_end_turn:
+        epoch = await _install_diplomacy_watch(gs)
 
     # Request end turn — but skip if a previous ACTION_ENDTURN is still in flight.
     # This prevents duplicate requests that cause turns to skip (e.g. 412 → 415).
@@ -1077,6 +1088,7 @@ async def _execute_end_turn(gs: GameState) -> str:
             await watch.resume()
     else:
         gs._last_reopen = None
+        gs._uncertain_epoch = None
         if hotseat_turn is not None:
             hotseat_turn.mark()
         gs._pending_end_turn = True
@@ -1084,6 +1096,7 @@ async def _execute_end_turn(gs: GameState) -> str:
         try:
             await gs.conn.execute_write(lua, replay_on_disconnect=False)
         except (OSError, asyncio.IncompleteReadError) as exc:
+            gs._uncertain_epoch = epoch or ""
             # The action might have reached the game. Leave it pending for
             # re-entry. A dead tuner must still reach normal connection recovery.
             raise ConnectionError(

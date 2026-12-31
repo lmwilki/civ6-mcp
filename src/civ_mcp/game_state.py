@@ -46,6 +46,7 @@ class GameState:
         self._end_turn_blocked: bool = False  # last end_turn hit a blocker (diplo/WC)
         self._end_turn_lock = asyncio.Lock()
         self._last_reopen: tuple[str, int] | None = None
+        self._uncertain_epoch: str | None = None
         self._pending_end_turn: bool = False  # ACTION_ENDTURN already in flight
         self._pending_end_turn_from: int | None = (
             None  # turn number when ACTION_ENDTURN was sent
@@ -821,14 +822,16 @@ class GameState:
         lines = await self.conn.execute_write(lua)
         return lq.parse_diplomacy_sessions(lines)
 
-    async def install_diplomacy_watch(self) -> bool:
+    async def install_diplomacy_watch(self) -> str | None:
         """Register the diplomacy watcher's event handlers (InGame, idempotent).
 
-        Returns False when the game cannot hold the shared table. Call it only
+        Returns the installation epoch or None if unavailable. Call it only
         while the local player's turn is open, never while the AI players move.
         """
         lines = await self.conn.execute_write(lq.build_diplomacy_watch_install())
-        return lq.parse_diplomacy_watch_install(lines) is not None
+        if lq.parse_diplomacy_watch_install(lines) is None:
+            return None
+        return next(line.split("|")[2] for line in lines if line.startswith("DWHOOK|"))
 
     async def get_diplomacy_watch(self) -> lq.DiplomacyWatchState | None:
         """Read the diplomacy watcher's state (GameCore only, one short line).
@@ -843,17 +846,22 @@ class GameState:
     async def get_diplomacy_signal(self, install_if_missing: bool = True) -> str:
         """Say whether a leader screen is open and waiting for the local player.
 
-        Reads the watcher from GameCore, so it can be polled without touching
-        the UI. When the watcher is absent it is installed once (one InGame
-        call), which also picks up a screen that is already open.
+        During AI turns read GameCore alone. While the local turn is active
+        verify the UI handlers, since a save load can leave the table behind.
         """
         state = await self.get_diplomacy_watch()
-        if (state is None or not state.installed) and install_if_missing:
+        if install_if_missing and state is not None and state.turn_active is True:
             try:
-                if await self.install_diplomacy_watch():
-                    state = await self.get_diplomacy_watch()
+                live = state.installed and "LIVE" in await self.conn.execute_write(
+                    lq.build_diplomacy_handlers_check(state.epoch)
+                )
+                if not live:
+                    state = None
+                    if await self.install_diplomacy_watch():
+                        state = await self.get_diplomacy_watch()
             except Exception:
-                log.debug("Diplomacy watcher install failed", exc_info=True)
+                state = None
+                log.debug("Diplomacy watcher validation failed", exc_info=True)
         who = ""
         if state is not None and state.installed and state.waiting:
             try:

@@ -22,6 +22,7 @@ import pytest
 
 from civ_mcp import end_turn as et
 from civ_mcp.connection import GameConnection
+from civ_mcp.game_state import GameState
 from civ_mcp import lua as lq
 from civ_mcp import narrate as nr
 from civ_mcp.lua import diplomacy_watch as dw
@@ -828,6 +829,7 @@ class FakeGame:
         self._end_turn_lock = asyncio.Lock()
         self._local_player_id = 0
         self._last_reopen = None
+        self._uncertain_epoch = None
         self._pending_end_turn = False
         self._pending_end_turn_from = None
         self._last_snapshot = None
@@ -839,7 +841,7 @@ class FakeGame:
     # -- watcher ------------------------------------------------------------
     async def install_diplomacy_watch(self):
         self.installs += 1
-        return True
+        return "e"
 
     async def get_diplomacy_watch(self):
         self.watch_reads += 1
@@ -1102,7 +1104,7 @@ class TestEndTurnReentry:
         game._watch = [quiet()]
         game.advance_after_sleep = game.slept + 2
         assert run(game) == f"REPORT {T}->{T + 1}"
-        assert game.end_turn_requests == 1 and game.installs == 2
+        assert game.end_turn_requests == 1 and game.installs == 1
 
 
 @pytest.mark.parametrize("replay", [False, True])
@@ -1246,3 +1248,134 @@ def test_initial_disconnect_preserves_pending_request(run):
     assert game._pending_end_turn and game._pending_end_turn_from == T
     assert run(game) == f"REPORT {T}->{T + 1}"
     assert game.end_turn_requests == 1
+
+
+def test_closing_selected_session_restores_previous_metadata(world):
+    world.install()
+    world.do('ai_opens(7, 2, "DENOUNCE")')
+    first = world.read()
+    world.do('ai_opens(8, 3, "MAKE_DEAL")')
+    world.install()  # reconciliation must preserve existing session metadata
+    world.do("closes(8)")
+    s = world.read()
+    assert (s.waiting, s.wsid, s.wother, s.wkind, s.stype, s.wseq, s.wturn) == (
+        True,
+        7,
+        2,
+        "statement",
+        "DENOUNCE",
+        first.wseq,
+        first.wturn,
+    )
+
+
+def _world_connection(world):
+    return SimpleNamespace(
+        execute_read=AsyncMock(side_effect=world.run),
+        execute_write=AsyncMock(side_effect=world.run),
+    )
+
+
+@pytest.mark.parametrize("active", [False, None])
+def test_no_ui_install_when_inactive_or_unknown(world, active):
+    conn = _world_connection(world)
+    game = GameState(conn)
+    world.do("ACTIVE=false" if active is False else "Players=nil")
+    assert "not installed" in asyncio.run(game.get_diplomacy_signal())
+    rec = _load_probe_script().Recorder(None, True)
+    asyncio.run(rec.poll(conn))
+    conn.execute_write.assert_not_called()
+
+
+def test_signal_repairs_a_stale_table_even_with_same_seed_and_turn(world):
+    world.install("old")
+    world.do('ai_opens(7, 2, "DENOUNCE")')
+    world.do("__civmcp_dw=nil; SESSIONS={}; HANDLERS={}; LHANDLERS={}")
+    assert world.read().waiting
+    game = GameState(_world_connection(world))
+    assert "No leader" in asyncio.run(game.get_diplomacy_signal())
+    assert world.read().epoch != "old"
+
+
+def test_recorder_checks_handlers_and_restarts_at_sequence_one(world):
+    conn = _world_connection(world)
+    rec = _load_probe_script().Recorder(None, True)
+    asyncio.run(rec.poll(conn))
+    old = rec.epoch
+    world.do("__civmcp_dp=nil; ACTIVE=false")
+    conn.execute_write.reset_mock()
+    asyncio.run(rec.poll(conn))
+    conn.execute_write.assert_not_called()
+    world.do("ACTIVE=true")
+    asyncio.run(rec.poll(conn))
+    assert rec.epoch and rec.epoch != old
+    rec.since = 100
+    world.do("__civmcp_dp=nil; HANDLERS={}; LHANDLERS={}")
+    world.run(lq.build_diplomacy_probe_install("next"))
+    world.do('fire("LocalPlayerTurnBegin")')
+    asyncio.run(rec.poll(conn))
+    assert rec.epoch == "next" and rec.since == 1
+    assert any(line.startswith("E 000001") for line in rec.lines)
+
+
+@pytest.mark.parametrize(
+    "boundary", ["# diplomacy event probe started", "# recorder restarted (a -> b)"]
+)
+def test_summary_splits_reused_ids_and_uses_event_flags(boundary):
+    probe = _load_probe_script()
+    opened = "E 000001 T010 +1.0 DiplomacyStatement [W=1 AV=? DV=?] local=1 from=2 to=0 sid=7 init=2 type=DENOUNCE"
+    closed = "E 000002 T010 +1.2 DiplomacySessionClosed [W=0 AV=? DV=?] sid=7"
+    summary = probe.summarize([opened, boundary, opened, closed])
+    assert "2 diplomacy screen(s)" in summary
+    assert "NEVER CLOSED in this log" in summary
+    assert "watcher flag set, cleared" in summary
+
+
+@pytest.mark.parametrize("delivered", [False, True])
+def test_initial_delivery_is_checked_in_the_ui(world, delivered):
+    world.install("original")
+    world.do(
+        "sent=0; ActionTypes={ACTION_ENDTURN=5}; UI={RequestAction=function() sent=sent+1 end}"
+    )
+    if delivered:
+        world.run(END_TURN_LUA)
+    state = world.read()
+    assert state.open_seq == state.close_seq == 0
+    assert world.run(lq.build_reopened_end_turn(state)) == ["STALE"]
+    retry = lq.build_reopened_end_turn(state, uncertain=True)
+    assert world.run(retry) == ["ALREADY_SENT" if delivered else "OK:TURN_ENDED"]
+    assert world.run(retry) == ["ALREADY_SENT"]
+    assert world.lua.globals().sent == 1
+
+
+def test_undelivered_initial_command_recovers_without_a_reopen(run):
+    game = FakeGame(
+        watch=[quiet(turn_active=True, open_seq=0, close_seq=0)], advance_after_sleep=4
+    )
+    write = game.conn.execute_write
+
+    async def drop_first(lua, **kwargs):
+        if lua == END_TURN_LUA:
+            raise ConnectionResetError()
+        return await write(lua, **kwargs)
+
+    game.conn.execute_write = drop_first
+    with pytest.raises(ConnectionError):
+        run(game)
+    assert game.end_turn_requests == 0
+    assert run(game) == f"REPORT {T}->{T + 1}"
+    assert game.end_turn_requests == 1
+
+
+def test_no_watcher_distinguishes_a_known_pause_from_a_lost_reply(world):
+    world.do(
+        "sent=0; ActionTypes={ACTION_ENDTURN=5}; UI={RequestAction=function() sent=sent+1 end}"
+    )
+    world.run(END_TURN_LUA)
+    state = world.read()
+    assert world.run(lq.build_reopened_end_turn(state, uncertain=True)) == [
+        "ALREADY_SENT"
+    ]
+    assert world.run(lq.build_reopened_end_turn(state)) == ["OK:TURN_ENDED"]
+    assert world.run(lq.build_reopened_end_turn(state)) == ["ALREADY_SENT"]
+    assert world.lua.globals().sent == 2

@@ -1197,10 +1197,9 @@ async def get_pending_diplomacy(ctx: Context) -> str:
 async def get_diplomacy_signal(ctx: Context) -> str:
     """Check whether a leader screen is open and waiting for an answer.
 
-    In single-player the first call installs event handlers in the UI if
-    needed. Subsequent calls read their flag from GameCore, including while
-    other players take their turns. Says who wants to talk and what kind
-    of screen it is (first meeting, declaration of war, deal, message). Use
+    In single-player, checks the UI handlers during an active local turn
+    and uses only GameCore while other players move. Reports who wants to
+    talk and the kind of screen (first meeting, war, deal, message). Use
     get_pending_diplomacy for the leader's text and the response options.
     """
     gs = _get_game(ctx)

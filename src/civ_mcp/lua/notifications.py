@@ -45,7 +45,13 @@ print("{SENTINEL}")
 
 def build_end_turn() -> str:
     return """
+local S = __civmcp_dw and ExposedMembers and ExposedMembers.CivMcpDiplo
+local turn = Game.GetCurrentGameTurn()
+local opening = S and S.oseq
 UI.RequestAction(ActionTypes.ACTION_ENDTURN)
+-- A client disconnect can lose the response after the game acted.
+if S then S.answered, S.answeredTurn = opening, turn
+else CivMcpSentTurn = turn end
 print("OK:TURN_ENDED")
 print("{SENTINEL}")
 """.replace("{SENTINEL}", SENTINEL)
