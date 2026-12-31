@@ -15,6 +15,7 @@ import re
 from typing import TYPE_CHECKING
 
 from civ_mcp import lua as lq
+from civ_mcp import pins
 from civ_mcp.connection import GameConnection
 from civ_mcp.run_id import safe_filename_part
 from civ_mcp.narrate import (
@@ -187,6 +188,59 @@ class GameState:
             lq.build_pathing_estimate_query(unit_index, target_x, target_y)
         )
         return lq.parse_pathing_estimate(lines)
+
+    # -- map pins ---------------------------------------------------------
+    # Pins are player-configuration data edited through the UI context, so
+    # every call goes to InGame. None of them moves the camera or opens UI.
+
+    async def _pin_registry(self) -> pins.PinRegistry:
+        civ, seed = await self.get_game_identity()
+        if (civ, seed) == ("unknown", 0):
+            raise ValueError("Could not identify the current game")
+        return pins.PinRegistry.for_game(civ, seed)
+
+    async def _live_pins(self) -> lq.MapPinList:
+        lines = await self.conn.execute_write(lq.build_list_pins_query())
+        return lq.parse_list_pins_response(lines)
+
+    async def list_map_pins(self) -> list[pins.ListedPin]:
+        registry = await self._pin_registry()
+        listed = pins.classify(registry, (await self._live_pins()).pins)
+        try:
+            registry.save()  # ids refreshed after a reload
+        except OSError:
+            log.warning("Could not write pin registry %s", registry.path)
+        return listed
+
+    async def set_map_pins(
+        self, requests: list[pins.PinRequest], prune_key_prefix: str = ""
+    ) -> pins.SetReport:
+        registry = await self._pin_registry()
+        listing = await self._live_pins()
+        plan = pins.plan_set(registry, listing, requests, prune_key_prefix)
+        result = None
+        if plan.needs_game:
+            lines = await self.conn.execute_write(
+                lq.build_set_pins(plan.sets, remove=plan.removes)
+            )
+            result = lq.parse_pin_batch_response(lines)
+        return pins.apply_set(registry, plan, listing, result)
+
+    async def clear_map_pins(
+        self, scope: str = "mine", ids: list[int] | None = None, key_prefix: str = ""
+    ) -> pins.ClearReport:
+        registry = await self._pin_registry()
+        listing = await self._live_pins()
+        plan = pins.plan_clear(registry, listing, scope, ids, key_prefix)
+        result = None
+        if plan.removes:
+            lines = await self.conn.execute_write(
+                lq.build_remove_pins(
+                    ids=plan.removes, require_marker=(plan.scope == pins.MINE)
+                )
+            )
+            result = lq.parse_pin_batch_response(lines)
+        return pins.apply_clear(registry, plan, listing, result)
 
     async def get_victory_progress(self) -> lq.VictoryProgress:
         lines = await self.conn.execute_write(lq.build_victory_progress_query())

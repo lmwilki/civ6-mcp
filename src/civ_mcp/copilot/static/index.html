@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="darkreader-lock" content="true">
+<title>Co-pilot · civ6-mcp</title>
+<link rel="preload" href="/static/fonts/albert-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/lora-500-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/copilot.css">
+</head>
+<body>
+
+<header class="nav">
+  <span class="wordmark">civ6-mcp</span>
+  <span class="here" aria-current="page">Co-pilot</span>
+  <div class="conn" id="conn" role="status"><span class="dot"></span>Connecting</div>
+</header>
+
+<main>
+  <div class="col" aria-live="polite">
+    <div class="game-head" id="game-head" hidden></div>
+    <div class="stack" id="brief"></div>
+  </div>
+
+  <div class="col-right">
+    <section class="map" aria-label="Map of what you have explored">
+      <div class="section-head"><h2>Explored map</h2><label class="meta"><input type="checkbox" id="game-orientation"> Match game orientation</label><span class="meta" id="map-meta"></span></div>
+      <div class="map-frame" id="map-frame" tabindex="0" role="group" aria-label="Explored cities. Use the arrow keys to inspect cities.">
+        <canvas id="map"></canvas>
+        <p class="placeholder meta" id="map-empty"></p>
+        <div class="map-tip" id="map-tip" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+      </div>
+      <div class="legend meta" id="legend"></div>
+    </section>
+    <div class="advice" id="advice" aria-live="polite"></div>
+  </div>
+</main>
+
+<footer class="orders" id="orders"></footer>
+
+<script src="/static/icons.js"></script>
+<script src="/static/copilot.js"></script>
+</body>
+</html>

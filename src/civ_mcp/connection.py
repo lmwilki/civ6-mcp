@@ -130,6 +130,18 @@ class GameConnection:
         if status is None:  # something else is listening there
             writer.close()
             return
+        if status.get("settling"):
+            # The broker has only just taken the game's connection and is
+            # leaving a possibly starting game alone. Do not fall back to the
+            # game's own port, and do not make the broker hang up on us.
+            writer.close()
+            held = float(status.get("game_for") or 0.0)
+            wait = max(0.0, float(status.get("settle") or 0.0) - held)
+            raise ConnectionError(
+                f"The tuner broker took the game's connection {held:.0f} s ago "
+                f"and leaves a starting game alone for {status.get('settle'):.0f} s. "
+                f"Try again in about {wait:.0f} s."
+            )
         # A broker without the game right now still gets the connection: it
         # takes the game's port on the first request, and hangs up if it
         # cannot, which the handshake reports as a connection error.
@@ -151,6 +163,45 @@ class GameConnection:
             return
         log.info("Connecting to Civ 6...")
         await self.connect()
+
+    async def refresh_states(self) -> None:
+        """Ask again which Lua states exist, on the connection already open.
+
+        For a client that waits at the main menu for a game to load: one
+        handshake, no new connection. Connects first if not connected.
+        """
+        if not self.is_connected:
+            await self.connect()
+            return
+        async with self._lock:
+            try:
+                app_identity, raw_states = await tuner_client.handshake(
+                    self._reader,
+                    self._writer,
+                    reply_timeout=5.0 + (_BROKER_QUEUE_WAIT if self.via_broker else 0),
+                )
+            except (asyncio.IncompleteReadError, OSError) as e:
+                await self.disconnect()
+                raise ConnectionError(
+                    f"Connection to {self.host}:{self.port} closed during the handshake."
+                ) from e
+        if app_identity == "<no response>" and not raw_states:
+            await self.disconnect()
+            raise ConnectionError(
+                f"No answer to the handshake from {self.host}:{self.port}."
+            )
+        self.app_identity = app_identity
+        self.lua_states = tuner_client.pair_lua_states(raw_states)
+        self.gamecore_index = tuner_client.find_lua_state(
+            self.lua_states, tuner_client.GAMECORE_STATE
+        )
+        self.ingame_index = tuner_client.find_lua_state(
+            self.lua_states, tuner_client.INGAME_STATE
+        )
+
+    @property
+    def has_game_states(self) -> bool:
+        return self.gamecore_index is not None and self.ingame_index is not None
 
     async def reconnect(self) -> None:
         """Force a fresh connection and re-discover Lua states."""

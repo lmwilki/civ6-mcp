@@ -7,9 +7,15 @@ import logging
 from typing import TYPE_CHECKING
 
 import civ_mcp.narrate as nr
+from civ_mcp import hotseat
 from civ_mcp import lua as lq
 from civ_mcp.connection import LuaError
 from civ_mcp.game_lifecycle import cleanup_old_autosaves, save_game
+from civ_mcp.turn_checks import (
+    check_empire_warnings as _check_empire_warnings,
+    check_victory_proximity as _check_victory_proximity,
+    read_end_turn_blockers,
+)
 
 if TYPE_CHECKING:
     from civ_mcp.game_state import GameState
@@ -289,271 +295,6 @@ class _DiplomacyWatchPoll:
         return turn, None, False
 
 
-async def _check_victory_proximity(gs: GameState) -> list[lq.TurnEvent]:
-    """Lightweight per-turn check for foreign victory threats."""
-    events: list[lq.TurnEvent] = []
-    lines = await gs.conn.execute_write(lq.build_victory_proximity_query())
-    enabled: set[str] = set()
-    for line in lines:
-        if line.startswith("VENABLED|"):
-            enabled.add(line.split("|", 1)[1])
-    for line in lines:
-        if line.startswith("REL_THREAT|"):
-            if enabled and "VICTORY_RELIGIOUS" not in enabled:
-                continue
-            parts = line.split("|")
-            if len(parts) >= 4:
-                civ_name, rel_name = parts[1], parts[2]
-                count, total = int(parts[3]), int(parts[4])
-                if count >= total:
-                    events.append(
-                        lq.TurnEvent(
-                            priority=1,
-                            category="victory",
-                            message=f"!!! RELIGIOUS VICTORY IMMINENT: {civ_name}'s {rel_name} is majority in ALL {total} civilizations!",
-                        )
-                    )
-                elif count >= total - 1:
-                    events.append(
-                        lq.TurnEvent(
-                            priority=1,
-                            category="victory",
-                            message=f"!! RELIGIOUS VICTORY THREAT: {civ_name}'s {rel_name} is majority in {count}/{total} civilizations!",
-                        )
-                    )
-        elif line.startswith("DIPLO_THREAT|"):
-            if enabled and "VICTORY_DIPLOMATIC" not in enabled:
-                continue
-            parts = line.split("|")
-            if len(parts) >= 3:
-                dvp = int(parts[2])
-                if dvp >= 20:
-                    events.append(
-                        lq.TurnEvent(
-                            priority=1,
-                            category="victory",
-                            message=f"!!! DIPLOMATIC VICTORY IMMINENT: {parts[1]} has {dvp}/20 DVP — wins immediately, does NOT wait for World Congress!",
-                        )
-                    )
-                elif dvp >= 18:
-                    events.append(
-                        lq.TurnEvent(
-                            priority=1,
-                            category="victory",
-                            message=f"!! DIPLOMATIC VICTORY THREAT: {parts[1]} has {dvp}/20 DVP — wins IMMEDIATELY at 20, does not wait for WC. Must strip DVP at next World Congress BEFORE they reach 20.",
-                        )
-                    )
-                elif dvp >= 15:
-                    events.append(
-                        lq.TurnEvent(
-                            priority=1,
-                            category="victory",
-                            message=f"!! DIPLOMATIC VICTORY THREAT: {parts[1]} has {dvp}/20 DVP!",
-                        )
-                    )
-                else:
-                    events.append(
-                        lq.TurnEvent(
-                            priority=2,
-                            category="victory",
-                            message=f"Diplomatic race: {parts[1]} has {dvp}/20 DVP.",
-                        )
-                    )
-        elif line.startswith("SCI_THREAT|"):
-            if enabled and "VICTORY_TECHNOLOGY" not in enabled:
-                continue
-            parts = line.split("|")
-            if len(parts) >= 4:
-                vp, needed = int(parts[2]), int(parts[3])
-                if vp >= needed - 1:
-                    events.append(
-                        lq.TurnEvent(
-                            priority=1,
-                            category="victory",
-                            message=f"!! SCIENCE VICTORY IMMINENT: {parts[1]} has {vp}/{needed} space race projects!",
-                        )
-                    )
-                elif vp >= 1:
-                    events.append(
-                        lq.TurnEvent(
-                            priority=2,
-                            category="victory",
-                            message=f"Science race: {parts[1]} has {vp}/{needed} space race projects.",
-                        )
-                    )
-    return events
-
-
-async def _check_empire_warnings(
-    gs: GameState,
-    snap: lq.TurnSnapshot | None,
-) -> tuple[list[lq.TurnEvent], int | None]:
-    """Lightweight alerts that compensate for the Sensorium Effect.
-
-    Surfaces information a human player would notice via passive visual cues:
-    scoreboard position, idle trade routes, resource caps, loyalty crises,
-    military imbalance, and gold deficits.
-
-    Returns (events, score) where score is the current game score if available.
-    """
-    events: list[lq.TurnEvent] = []
-    game_score: int | None = None
-
-    # --- Loyalty crisis (from snapshot cities) ---
-    if snap:
-        for cs in snap.cities.values():
-            if cs.loyalty_per_turn < -5:
-                turns_left = (
-                    int(cs.loyalty / abs(cs.loyalty_per_turn))
-                    if cs.loyalty_per_turn < 0
-                    else 99
-                )
-                events.append(
-                    lq.TurnEvent(
-                        priority=1,
-                        category="city",
-                        message=(
-                            f"LOYALTY CRISIS: {cs.name} losing {cs.loyalty_per_turn:+.1f}/t "
-                            f"(loyalty {cs.loyalty:.0f}) — will rebel in ~{turns_left} turns!"
-                        ),
-                    )
-                )
-            elif cs.loyalty < 30 and cs.loyalty_per_turn < 0:
-                events.append(
-                    lq.TurnEvent(
-                        priority=2,
-                        category="city",
-                        message=f"LOYALTY WARNING: {cs.name} at {cs.loyalty:.0f} loyalty ({cs.loyalty_per_turn:+.1f}/t)",
-                    )
-                )
-
-    # --- Resource cap (from snapshot stockpiles) ---
-    if snap:
-        for s in snap.stockpiles:
-            net = s.per_turn - s.demand + s.imported
-            if s.cap > 0 and s.amount >= s.cap and net > 0:
-                events.append(
-                    lq.TurnEvent(
-                        priority=3,
-                        category="economy",
-                        message=(
-                            f"RESOURCE CAP: {s.name} {s.amount}/{s.cap} ({net:+d}/t) "
-                            f"— excess is wasted. Trade surplus or spend it."
-                        ),
-                    )
-                )
-
-    # --- Gold deficit (quick overview query) ---
-    try:
-        ov_lines = await gs.conn.execute_write(lq.build_overview_query())
-        overview = lq.parse_overview_response(ov_lines)
-    except Exception:
-        log.debug("Overview query for warnings failed", exc_info=True)
-        overview = None
-
-    if overview:
-        game_score = overview.score
-        if (
-            overview.gold_per_turn < 0
-            and overview.gold < abs(overview.gold_per_turn) * 20
-        ):
-            turns_to_zero = (
-                int(overview.gold / abs(overview.gold_per_turn))
-                if overview.gold_per_turn < 0
-                else 99
-            )
-            events.append(
-                lq.TurnEvent(
-                    priority=2,
-                    category="economy",
-                    message=(
-                        f"DEFICIT: Gold {overview.gold_per_turn:+.0f}/t with {overview.gold:.0f} in treasury "
-                        f"— bankrupt in ~{turns_to_zero} turns."
-                    ),
-                )
-            )
-
-    # --- Idle trade routes (lightweight Lua query) ---
-    try:
-        tr_lines = await gs.conn.execute_write(lq.build_trade_capacity_check())
-        for line in tr_lines:
-            if line.startswith("TRCAP|"):
-                parts = line.split("|")
-                cap, active = int(parts[1]), int(parts[2])
-                idle = cap - active
-                if idle > 0:
-                    events.append(
-                        lq.TurnEvent(
-                            priority=2,
-                            category="economy",
-                            message=(
-                                f"IDLE TRADE ROUTE: {idle} unused route "
-                                f"{'capacity' if idle == 1 else 'capacities'} "
-                                f"({active}/{cap} active). Build a Trader or assign an idle one."
-                            ),
-                        )
-                    )
-                break
-    except Exception:
-        log.debug("Trade capacity check failed", exc_info=True)
-
-    # --- Scoreboard + military disparity (rival snapshot, every 5 turns) ---
-    turn = snap.turn if snap else 0
-    if turn > 0 and turn % 5 == 0:
-        try:
-            rival_lines = await gs.conn.execute_write(lq.build_rival_snapshot_query())
-            rivals = lq.parse_rival_snapshot_response(rival_lines)
-            if rivals and overview:
-                our_sci = overview.science_yield
-                # Compute science rankings
-                all_sci = [(r.name, r.sci) for r in rivals] + [("You", our_sci)]
-                all_sci.sort(key=lambda x: x[1], reverse=True)
-                our_rank = next(i + 1 for i, (n, _) in enumerate(all_sci) if n == "You")
-                leader_name, leader_sci = all_sci[0]
-                if our_rank > 1 and len(all_sci) > 2:
-                    events.append(
-                        lq.TurnEvent(
-                            priority=2,
-                            category="scoreboard",
-                            message=(
-                                f"SCOREBOARD: Your science ({our_sci:.1f}/t) ranks "
-                                f"{our_rank} of {len(all_sci)}. "
-                                f"Leader: {leader_name} at {leader_sci:.1f}/t."
-                            ),
-                        )
-                    )
-
-                # Military disparity
-                our_mil_lines = await gs.conn.execute_read(
-                    "local me = Game.GetLocalPlayer(); "
-                    "print(Players[me]:GetStats():GetMilitaryStrength()); "
-                    'print("---END---")'
-                )
-                our_mil = 0
-                if our_mil_lines:
-                    try:
-                        our_mil = int(float(our_mil_lines[0]))
-                    except (ValueError, IndexError):
-                        pass
-                if our_mil > 0:
-                    for r in rivals:
-                        if r.mil >= our_mil * 2:
-                            events.append(
-                                lq.TurnEvent(
-                                    priority=2,
-                                    category="military",
-                                    message=(
-                                        f"MILITARY WARNING: {r.name} has {r.mil} military "
-                                        f"({r.mil / our_mil:.1f}x ours at {our_mil})."
-                                    ),
-                                )
-                            )
-        except Exception:
-            log.debug("Rival snapshot for warnings failed", exc_info=True)
-
-    return events, game_score
-
-
 def _check_save_scumming(gs: GameState) -> tuple[list[lq.TurnEvent], bool]:
     """Detect save-scumming patterns from recent save load history.
 
@@ -674,6 +415,12 @@ async def _execute_end_turn(gs: GameState) -> str:
             "actions will be processed."
         )
 
+    # 0b. Hotseat (bridge transport only; None, None on FireTuner): refuse
+    # while another seat is at the keyboard or our Start Turn screen is up.
+    hotseat_turn, hotseat_refusal = await hotseat.end_turn_guard(gs)
+    if hotseat_refusal is not None:
+        return hotseat_refusal
+
     # 0. Game-over check — don't try to advance a finished game
     gameover = await gs.check_game_over()
     if gameover is not None:
@@ -758,10 +505,7 @@ async def _execute_end_turn(gs: GameState) -> str:
     #    blockers, and report remaining hard blockers in a single message.
     for _round in range(3):
         try:
-            blocking_lines = await gs.conn.execute_write(
-                lq.build_end_turn_blocking_query()
-            )
-            blockers = lq.parse_end_turn_blocking(blocking_lines)
+            blockers = await read_end_turn_blockers(gs)
             if not blockers:
                 break  # nothing blocking
 
@@ -1181,6 +925,7 @@ async def _execute_end_turn(gs: GameState) -> str:
                 if blocking_type == "ENDTURN_BLOCKING_UNITS":
                     try:
                         check_lua = (
+                            f"{lq.LUA_SKIP_UNIT}; "
                             f"local me = Game.GetLocalPlayer(); "
                             f"local anyMoves = false; "
                             f"for _, u in Players[me]:GetUnits():Members() do "
@@ -1188,7 +933,7 @@ async def _execute_end_turn(gs: GameState) -> str:
                             f"    anyMoves = true; break end end; "
                             f"if not anyMoves then "
                             f"  for _, u in Players[me]:GetUnits():Members() do "
-                            f"    if u:GetX() ~= -9999 then UnitManager.FinishMoves(u) end "
+                            f"    if u:GetX() ~= -9999 then civmcpSkipUnit(u) end "
                             f'  end; print("AUTO_SKIPPED") '
                             f'else print("UNITS_NEED_ORDERS") end; '
                             f'print("{lq.SENTINEL}")'
@@ -1313,7 +1058,8 @@ async def _execute_end_turn(gs: GameState) -> str:
     # screen in a table GameCore can read. Installed here, while the local
     # turn is still open, so the polling below never needs an InGame query to
     # notice an AI proposal.
-    await _install_diplomacy_watch(gs)
+    if hotseat_turn is None:
+        await _install_diplomacy_watch(gs)
 
     # Request end turn — but skip if a previous ACTION_ENDTURN is still in flight.
     # This prevents duplicate requests that cause turns to skip (e.g. 412 → 415).
@@ -1327,9 +1073,12 @@ async def _execute_end_turn(gs: GameState) -> str:
         turn_before = gs._pending_end_turn_from
     watch = _DiplomacyWatchPoll(gs, turn_before, pending=gs._pending_end_turn)
     if gs._pending_end_turn:
-        await watch.resume()
+        if hotseat_turn is None:
+            await watch.resume()
     else:
         gs._last_reopen = None
+        if hotseat_turn is not None:
+            hotseat_turn.mark()
         gs._pending_end_turn = True
         gs._pending_end_turn_from = turn_before
         try:
@@ -1345,6 +1094,23 @@ async def _execute_end_turn(gs: GameState) -> str:
             gs._pending_end_turn_from = None
             raise
 
+    # Hotseat: the game turn number does not advance until every human seat
+    # has played, so polling for it would never return. Wait for the hand-off
+    # to the next seat instead. A message ends the call; no message means the
+    # seat's turn is still active (the request did not take), and the checks
+    # below say what is blocking it. The polling phases are skipped either way.
+    if hotseat_turn is not None:
+        hotseat_msg, hotseat_ended = await hotseat_turn.wait(gs, turn_before)
+        if hotseat_msg is not None:
+            if (
+                hotseat_msg.startswith(hotseat.HANDOFF_PREFIX)
+                or "GAME OVER" in hotseat_msg
+            ):
+                gs._advisor_calls_this_turn = 0
+                gs._pending_end_turn = False
+                gs._pending_end_turn_from = None
+            return hotseat_msg
+
     # Poll for turn advancement using GameCore-only queries.
     # CRITICAL: Do NOT send InGame queries while AI civs are processing
     # their turns.  InGame queries (diplomacy sessions, UI.CanEndTurn,
@@ -1358,7 +1124,7 @@ async def _execute_end_turn(gs: GameState) -> str:
     # that screen, and the InGame diplomacy check runs at once.
 
     # Phase 1: Quick check (4s) — turn sometimes advances within 1-2s
-    for _ in range(8):
+    for _ in range(0 if hotseat_turn is not None else 8):
         await asyncio.sleep(0.5)
         turn_after, diplo_msg, diplo_advanced = await watch.tick(0.5)
         if diplo_msg is not None:
@@ -1374,7 +1140,7 @@ async def _execute_end_turn(gs: GameState) -> str:
     # A tutorial advisor popup can appear during the end-turn transition and
     # holds the AI turns until it is answered. One check, in the advisor's own
     # Lua state (not InGame, and not repeated while the AI is processing).
-    if not advanced:
+    if not advanced and hotseat_turn is None:
         try:
             if await gs.dismiss_advisor_popup():
                 log.info("Advisor popup dismissed after end-turn request")
@@ -1383,7 +1149,7 @@ async def _execute_end_turn(gs: GameState) -> str:
 
     # Phase 2: Slow polling (5 min) — AI can take 1-5 min on large maps,
     # especially during wars with many units. GameCore-only queries.
-    if not advanced:
+    if not advanced and hotseat_turn is None:
         # 10 min total: AI can take several minutes on large maps with wars.
         # Quick polls early (catch fast turns), then escalate to 30s intervals.
         diplomacy_probed = False
@@ -1520,6 +1286,15 @@ async def _execute_end_turn(gs: GameState) -> str:
         except Exception:
             log.debug("Post-timeout dismiss failed", exc_info=True)
 
+    if not advanced and hotseat_turn is not None:
+        # The checks above may have let the request through after all.
+        hotseat_msg = await hotseat_turn.recheck(turn_before)
+        if hotseat_msg is not None:
+            gs._advisor_calls_this_turn = 0
+            gs._pending_end_turn = False
+            gs._pending_end_turn_from = None
+            return hotseat_msg
+
     if not advanced:
         # Final verification — turn may have slipped through
         await asyncio.sleep(2.0)
@@ -1562,10 +1337,7 @@ async def _execute_end_turn(gs: GameState) -> str:
         except Exception:
             pass
         try:
-            blocking_lines = await gs.conn.execute_write(
-                lq.build_end_turn_blocking_query()
-            )
-            blockers = lq.parse_end_turn_blocking(blocking_lines)
+            blockers = await read_end_turn_blockers(gs)
             for bt, bm in blockers:
                 display = bt.replace("ENDTURN_BLOCKING_", "").replace("_", " ").title()
                 details.append(f"Blocker: {display}" + (f" ({bm})" if bm else ""))
@@ -1598,6 +1370,15 @@ async def _execute_end_turn(gs: GameState) -> str:
         # No blockers, no diplomacy, no game over — true AI turn hang.
         # Return structured HANG: prefix so server.py can auto-recover.
         turn_num = turn_after or turn_before
+        if hotseat_turn is not None:
+            # No HANG marker in hotseat: it would start the single-player
+            # recovery (kill the game, load an autosave) under other players.
+            return (
+                f"End turn requested (turn is still {turn_num}) but seat "
+                f"{hotseat_turn.seat}'s turn is still active and no blocker was "
+                "found. Check get_notifications and dismiss_popup, then call "
+                "end_turn again."
+            )
         if turn_num is not None:
             from .autosave import get_autosave_for_turn
 

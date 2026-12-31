@@ -145,7 +145,13 @@ for _, entry in ipairs(timeline) do
         local claimant = "Unclaimed"
         if entry.Claimant and entry.Claimant >= 0 then
             local cfg = PlayerConfigurations[entry.Claimant]
-            if cfg then claimant = Locale.Lookup(cfg:GetCivilizationShortDescription()) end
+            if cfg then
+                if entry.Claimant == me or Players[me]:GetDiplomacy():HasMet(entry.Claimant) then
+                    claimant = Locale.Lookup(cfg:GetCivilizationShortDescription())
+                else
+                    claimant = "Unmet Player"
+                end
+            end
         end
         local myPoints = 0
         local threshold = entry.Cost or 0

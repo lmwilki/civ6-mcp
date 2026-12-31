@@ -245,6 +245,27 @@ Use `get_district_advisor(city_id, district_type)` for ranked tiles. Then `set_c
 | Theater Square | +1 per wonder, +2 Entertainment Complex |
 | Encampment | cannot be adjacent to city center |
 
+## Map Pins
+
+Pins are the game's own map tacks — notes on the human player's map. They change nothing in the game. Use them to show a plan (city sites, district tiles, a chokepoint to hold) to the person watching or playing alongside.
+
+- `set_map_pins(pins=[{"x": 12, "y": 8, "label": "Campus +4", "icon": "ICON_DISTRICT_CAMPUS", "key": "site-1/campus"}, ...])` — place or update up to 60 pins in one call
+- `list_map_pins()` — every pin with id, tile, name, icon and who placed it (`mine` / `player's`)
+- `clear_map_pins()` — remove the pins you placed; `ids=[...]` or `key_prefix="site-2"` to narrow it
+
+| Field | Meaning |
+|-------|---------|
+| `x`, `y` | Tile. One pin per tile |
+| `label` | Text under the pin, at most 18 characters. Shown in game as `~ label` — the `~` marks pins you placed |
+| `icon` | Optional, default `circle`. Stock: `strength`, `ranged`, `bombard`, `district`, `charges`, `defense`, `movement`, `no`, `plus`, `circle`, `triangle`, `sun`, `square`, `diamond`. Also `goody_hut`, `barbarian_camp`, `city`, `wonder`, or a game type: `ICON_DISTRICT_CAMPUS`, `ICON_BUILDING_PYRAMIDS`, `ICON_IMPROVEMENT_MINE`, `ICON_UNIT_SETTLER` |
+| `key` | Optional stable name for the pin (`"site-1"`, `"site-1/campus"`). Sending a key again on a different tile moves that pin instead of adding another |
+
+- The player's own pins are never overwritten or removed: a tile holding one is skipped and reported, and `clear_map_pins` leaves them unless called with `scope="all"` — only when the player asks for that.
+- If the player renames one of your pins and drops the `~`, it becomes theirs.
+- Re-sending a whole plan: give every pin a key and pass `prune_key_prefix` (e.g. `"site-"`) so pins that dropped out of the plan are removed. Sending the same plan twice changes nothing.
+- A typical plan: `get_global_settle_advisor` → one `city` pin per site (`key="site-N"`); `get_district_advisor` → one district-icon pin per placement (`key="site-N/campus"`, label = district and adjacency, e.g. `Campus +4`).
+- None of these tools moves the camera or opens a screen.
+
 ## Trade Routes
 
 - `get_trade_routes` — see all active routes and idle traders

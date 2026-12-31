@@ -222,6 +222,21 @@ class TestInstall:
         state = world.read()
         assert state.installed and state.epoch == "b" and not state.waiting
 
+    @pytest.mark.parametrize("load", ["SEED = 22", "TURN = 9"])
+    def test_load_ignores_another_game_or_a_future_turn(self, world, load):
+        world.do(
+            "SEED = 11; GameConfiguration = {GetValue = function() return SEED end}"
+        )
+        world.install("a")
+        world.do('ai_opens(7, 2, "DENOUNCE")')
+        assert world.read().waiting
+        world.do("SESSIONS = {}; " + load)
+        assert not world.read().installed
+        world.install("b")
+        state = world.read()
+        assert state.epoch == "b" and not state.waiting
+        assert world.handlers("DiplomacyStatement") == 1
+
     def test_a_table_that_outlived_its_handlers_is_replaced(self, world):
         # The UI state was rebuilt (handlers gone) but the shared table stayed.
         world.install("a")

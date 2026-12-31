@@ -6,6 +6,7 @@ from civ_mcp.lua._helpers import (
     _ITEM_PARAM_MAP,
     _ITEM_TABLE_MAP,
     _LUA_COMPAT,
+    _LUA_RES_VISIBLE,
     SENTINEL,
     UNSUPPORTED_PREFIX,
     _bail,
@@ -21,6 +22,9 @@ def build_cities_query() -> str:
         _LUA_COMPAT
         + """
 local me = Game.GetLocalPlayer()
+local pVis = PlayersVisibility[me]
+local pTech = Players[me]:GetTechs()
+__RESVIS__
 local hashName = {}
 for u in GameInfo.Units() do hashName[u.Hash] = u.UnitType end
 for b in GameInfo.Buildings() do hashName[b.Hash] = b.BuildingType end
@@ -69,7 +73,8 @@ for i, c in Players[me]:GetCities():Members() do
         for dy = -3, 3 do for dx = -3, 3 do
             local tx, ty = cx + dx, cy + dy
             local d = Map.GetPlotDistance(cx, cy, tx, ty)
-            if d >= 1 and d <= 3 then
+            -- Only units on tiles the player can see right now.
+            if d >= 1 and d <= 3 and pVis:IsVisible(tx, ty) then
                 local pu = Map.GetUnitsAt(tx, ty)
                 if pu then for other in pu:Units() do
                     if other:GetOwner() ~= me then
@@ -115,8 +120,9 @@ for i, c in Players[me]:GetCities():Members() do
             local res = plot:GetResourceType()
             local imp = plot:GetImprovementType()
             if res >= 0 and imp < 0 then
+                -- Not a resource the player's technology does not show yet.
                 local resInfo = GameInfo.Resources[res]
-                if resInfo then
+                if resInfo and resVisible(resInfo) then
                     table.insert(unimproved, resInfo.ResourceType:gsub("RESOURCE_","") .. "@" .. px .. "," .. py)
                 end
             end
@@ -170,7 +176,7 @@ for i = 1, #cityCoords do for j = i + 1, #cityCoords do
     print("DIST|" .. cityCoords[i].name .. "|" .. cityCoords[j].name .. "|" .. d)
 end end
 print("{SENTINEL}")
-""".replace("{SENTINEL}", SENTINEL)
+""".replace("{SENTINEL}", SENTINEL).replace("__RESVIS__", _LUA_RES_VISIBLE)
     )
 
 
@@ -182,6 +188,8 @@ local cx, cy = pCity:GetX(), pCity:GetY()
 local dist = Map.GetPlotDistance(cx, cy, {target_x}, {target_y})
 local enemy = nil
 local pu = Map.GetUnitsAt({target_x}, {target_y})
+-- A unit on a tile the player cannot see right now is not a target.
+if not PlayersVisibility[me]:IsVisible({target_x}, {target_y}) then pu = nil end
 if pu then for other in pu:Units() do if other:GetOwner() ~= me then enemy = other end end end
 if not enemy then {_bail("ERR:NO_ENEMY|No hostile unit at target tile")} end
 local eInfo = GameInfo.Units[enemy:GetType()]
@@ -533,18 +541,32 @@ print("{SENTINEL}")
 
 
 def build_verify_production(city_id: int, item_name: str) -> str:
-    """GameCore readback: verify production was set after RequestOperation.
+    """Readback: verify production was set after RequestOperation.
 
-    Uses CurrentlyBuilding() (GameCore) instead of GetCurrentProductionTypeHash()
-    which is InGame-only and returns nil in GameCore context.
+    In GameCore it uses CurrentlyBuilding(); GetCurrentProductionTypeHash()
+    is UI-only and returns nil there. A UI context (the hotseat bridge has
+    no other) is the other way round: CurrentlyBuilding() does not exist, so
+    the hash is compared with the expected item's.
     """
     lua_ident(item_name, "item_name")
-    return f"""
+    return f"""{_LUA_COMPAT}
 local me = Game.GetLocalPlayer()
 local pCity = Players[me]:GetCities():FindID({city_id} % 65536)
 if pCity == nil then print("NOT_FOUND"); print("{SENTINEL}"); return end
 local bq = pCity:GetBuildQueue()
-local cur = bq:CurrentlyBuilding()
+local cur = nil
+if civmcpHas(bq, "CurrentlyBuilding") then
+    cur = bq:CurrentlyBuilding()
+else
+    local hash = civmcpCall(nil, bq, "GetCurrentProductionTypeHash")
+    if hash ~= nil and hash ~= 0 then
+        cur = "hash:" .. tostring(hash)
+        for _, tbl in ipairs({{"Units", "Buildings", "Districts", "Projects"}}) do
+            local row = GameInfo[tbl] and GameInfo[tbl]["{item_name}"]
+            if row ~= nil and row.Hash == hash then cur = "{item_name}" end
+        end
+    end
+end
 if cur == "{item_name}" then
     print("CONFIRMED|" .. bq:GetTurnsLeft() .. " turns")
 else

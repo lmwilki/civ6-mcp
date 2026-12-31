@@ -73,6 +73,7 @@ Repository = "https://github.com/lmwilki/civ6-mcp"
 [project.scripts]
 civ-mcp = "civ_mcp.server:main"
 civ-mcp-broker = "civ_mcp.tuner_broker:main"
+civ-mcp-copilot = "civ_mcp.copilot.daemon:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/civ_mcp"]

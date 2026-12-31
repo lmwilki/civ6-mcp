@@ -34,6 +34,9 @@ from civ_mcp.diary import (
 from civ_mcp.game_state import GameState
 from civ_mcp.logger import GameLogger
 from civ_mcp.map_capture import MapCapture
+from civ_mcp import hotseat
+from civ_mcp.mod_bridge import SeatNotLocalError, create_connection
+from civ_mcp.pins import parse_pin_requests
 from civ_mcp.replay_capture import ReplayCapture
 from civ_mcp.spatial import SpatialTracker
 from civ_mcp.spectator import CameraController, PopupWatcher
@@ -45,12 +48,17 @@ from civ_mcp.telemetry import (
     LocalSink,
     TelemetryEmitter,
 )
+from civ_mcp.copilot import tools as copilot_tools
 from civ_mcp.settings import (
     AUTO_RECOVER_ENV,
+    COPILOT_ENV,
+    TRANSPORT_MODBRIDGE,
     auto_recover_enabled,
+    copilot_enabled,
     env_flag,
     replay_enabled,
     replay_events_enabled,
+    transport_name,
 )
 from civ_mcp.web_api import (
     DISABLE_WEB_ENV,
@@ -373,9 +381,30 @@ def _web_server(gs: GameState) -> uvicorn.Server | None:
     return uvicorn.Server(uvi_config)
 
 
+def _start_spectator_services(
+    camera: CameraController, popup_watcher: PopupWatcher
+) -> bool:
+    """Start the camera controller and popup watcher, unless a person is playing.
+
+    In co-pilot mode (CIV_MCP_COPILOT=1) closing the player's popups after a
+    second and moving their camera would fight them, so neither starts. Both
+    objects still exist, and a tool that queues a camera hop does so
+    harmlessly. Returns whether they were started.
+    """
+    if copilot_enabled():
+        log.info(
+            "%s is set: popup watcher and camera controller not started",
+            COPILOT_ENV,
+        )
+        return False
+    camera.start()
+    popup_watcher.start()
+    return True
+
+
 @asynccontextmanager
 async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
-    conn = GameConnection()
+    conn = create_connection()  # FireTuner unless CIV_MCP_TRANSPORT=modbridge
 
     # Telemetry emitter — routes events to local JSONL + optional cloud sink
     emitter = TelemetryEmitter()
@@ -420,8 +449,7 @@ async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
     camera = CameraController(conn)
     popup_watcher = PopupWatcher(conn)
     watchdog = GameOverWatchdog(gs, logger)
-    camera.start()
-    popup_watcher.start()
+    _start_spectator_services(camera, popup_watcher)
     watchdog.start()
 
     # Start the web dashboard API as a background task, only when
@@ -455,7 +483,8 @@ async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
 
 mcp = MCPServer(
     "Civilization VI",
-    instructions="Read game state and issue commands to a running Civ 6 game. Call get_game_overview first to orient yourself.",
+    # In co-pilot mode (CIV_MCP_COPILOT=1) these say a person is playing.
+    instructions=copilot_tools.server_instructions(),
     version=VERSION,
     lifespan=lifespan,
 )
@@ -605,6 +634,10 @@ async def _logged(
     start = time.monotonic()
     try:
         result = await fn()
+    except SeatNotLocalError as e:
+        # Hotseat: another player is at the keyboard. Not a failure and not a
+        # lost connection; the tool answers "waiting" and nothing was run.
+        result = str(e)
     except (LuaError, ValueError) as e:
         result = f"Error: {e}"
         ms = int((time.monotonic() - start) * 1000)
@@ -630,6 +663,13 @@ async def _logged(
             _result_summary(result),
         )
         await logger.log_error(tool_name, result)
+
+        if hotseat.bridge(_get_game(ctx).conn) is not None:
+            return (
+                f"{result}\nCheck that the local hotseat game and bridge mod are running, "
+                "then check the Mods and Lua.log paths and retry hotseat_status. "
+                "The shared game was left running."
+            )
 
         # Connection-loss recovery: after consecutive failures,
         # the game has likely crashed. With CIV_MCP_AUTO_RECOVER set,
@@ -1157,13 +1197,15 @@ async def get_pending_diplomacy(ctx: Context) -> str:
 async def get_diplomacy_signal(ctx: Context) -> str:
     """Check whether a leader screen is open and waiting for an answer.
 
-    Cheap, and does not touch the game's UI: it reads a flag that in-game
-    event handlers keep up to date, so it is safe to call often, also while
-    the other players take their turns. Says who wants to talk and what kind
+    In single-player the first call installs event handlers in the UI if
+    needed. Subsequent calls read their flag from GameCore, including while
+    other players take their turns. Says who wants to talk and what kind
     of screen it is (first meeting, declaration of war, deal, message). Use
     get_pending_diplomacy for the leader's text and the response options.
     """
     gs = _get_game(ctx)
+    if hotseat.bridge(gs.conn) is not None:
+        return "The diplomacy watcher requires FireTuner. Use get_pending_diplomacy in hotseat."
     return await _logged(ctx, "get_diplomacy_signal", {}, gs.get_diplomacy_signal)
 
 
@@ -2356,6 +2398,15 @@ async def _end_turn_with_diary(ctx: Context, reflections: dict[str, str]) -> str
                 log.debug("Map capture failed", exc_info=True)
         # Replay — entity change log for the turn that just started
         await _get_replay_capture(ctx).capture(gs.conn)
+    elif result.startswith(hotseat.HANDOFF_PREFIX):
+        # Hotseat: this seat's turn ended and another seat is at the
+        # keyboard. The diary row was written above, before the request. The
+        # game turn has usually not advanced, and anything read now would be
+        # the next seat's view (or refused by the seat pin), so the logger
+        # turn, map capture and replay capture wait until this seat's next
+        # turn (begin_hotseat_turn / get_game_overview).
+        _get_camera(ctx).clear()
+        gs._end_turn_blocked = False
     elif "Turn paused" in result or "World Congress fires" in result:
         gs._end_turn_blocked = True
         # Safety net: if WC blocker fires repeatedly on the same turn,
@@ -2624,6 +2675,109 @@ async def get_wonder_advisor(ctx: Context, city_id: int, wonder_name: str) -> st
         ctx,
         "get_wonder_advisor",
         {"city_id": city_id, "wonder_name": wonder_name},
+        _run,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Map pins
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_map_pins(ctx: Context) -> str:
+    """List the map pins on the player's map.
+
+    Shows each pin's id, tile, name and icon, and whether this server placed
+    it ("mine") or the player did. Pins placed by set_map_pins have names that
+    start with "~". Does not move the camera or open any screen.
+    """
+    gs = _get_game(ctx)
+
+    async def _run():
+        return nr.narrate_map_pins(await gs.list_map_pins())
+
+    return await _logged(ctx, "list_map_pins", {}, _run)
+
+
+@mcp.tool()
+async def set_map_pins(
+    ctx: Context, pins: list[dict[str, Any]] | str, prune_key_prefix: str = ""
+) -> str:
+    """Place or update map pins (the game's own map tacks) on the player's map.
+
+    Use it to mark planned city sites and district placements where the human
+    player can see them. Pins are notes only — they do not change the game.
+
+    Args:
+        pins: List of pins (or the same list as a JSON string), each
+            {"x": 12, "y": 8, "label": "Campus +4", "icon": "ICON_DISTRICT_CAMPUS", "key": "site-1/campus"}
+            x, y  = tile (one pin per tile)
+            label = text shown under the pin, at most 18 characters; shown
+                    in game as "~ label" (the "~" marks pins placed here)
+            icon  = optional, default circle. Stock: strength, ranged,
+                    bombard, district, charges, defense, movement, no, plus,
+                    circle, triangle, sun, square, diamond. Also goody_hut,
+                    barbarian_camp, city, wonder, or a game type:
+                    ICON_DISTRICT_CAMPUS, ICON_BUILDING_PYRAMIDS,
+                    ICON_IMPROVEMENT_MINE, ICON_UNIT_SETTLER
+            key   = optional stable name for the pin, e.g. "site-1" or
+                    "site-1/campus". Setting a key again on another tile
+                    moves that pin instead of adding a second one.
+        prune_key_prefix: Optional. Also remove this server's pins whose key
+            starts with this prefix and is not in this call — pass the plan's
+            prefix (e.g. "site-") when re-sending a whole plan.
+
+    A tile that already holds the player's own pin is skipped and reported;
+    their pins are never overwritten. Up to 60 pins per call. Does not move
+    the camera or open any screen.
+    """
+    gs = _get_game(ctx)
+
+    async def _run():
+        requests = parse_pin_requests(pins)
+        return nr.narrate_set_map_pins(
+            await gs.set_map_pins(requests, prune_key_prefix)
+        )
+
+    return await _logged(
+        ctx,
+        "set_map_pins",
+        {"pins": pins, "prune_key_prefix": prune_key_prefix},
+        _run,
+    )
+
+
+@mcp.tool()
+async def clear_map_pins(
+    ctx: Context,
+    scope: str = "mine",
+    ids: list[int] | None = None,
+    key_prefix: str = "",
+) -> str:
+    """Remove map pins.
+
+    Args:
+        scope: "mine" (default) removes only pins this server placed. "all"
+            also removes the player's own pins — use it only when asked to.
+        ids: Optional pin ids (from list_map_pins) to limit the removal to.
+            With scope="mine", ids of the player's pins are refused.
+        key_prefix: Optional. Limit to this server's pins whose key starts
+            with this prefix (e.g. "site-2").
+
+    Does not move the camera or open any screen.
+    """
+    gs = _get_game(ctx)
+
+    async def _run():
+        return nr.narrate_clear_map_pins(
+            await gs.clear_map_pins(scope, ids, key_prefix)
+        )
+
+    return await _logged(
+        ctx,
+        "clear_map_pins",
+        {"scope": scope, "ids": ids, "key_prefix": key_prefix},
         _run,
     )
 
@@ -3160,6 +3314,68 @@ async def _narrate(
     return narrate_fn(data)
 
 
+# ---------------------------------------------------------------------------
+# Hotseat tools — registered only with CIV_MCP_TRANSPORT=modbridge, so the
+# default (FireTuner, single player) tool list is unchanged.
+# ---------------------------------------------------------------------------
+
+
+async def hotseat_status(ctx: Context) -> str:
+    """Who is at the keyboard in this hotseat game, and is it your turn?
+
+    Reports the local seat, the game turn, whether a Start Turn (hand-off)
+    screen is showing and whether that seat has a hotseat password. Works
+    whoever's turn it is. Call it when another tool answers "Waiting: it is
+    seat N's turn", and before begin_hotseat_turn.
+    """
+    gs = _get_game(ctx)
+
+    async def _run():
+        conn = hotseat.bridge(gs.conn)
+        if conn is None:
+            return "Not a hotseat session: this server is connected through FireTuner."
+        return hotseat.describe(await hotseat.get_status(conn), conn.required_seat)
+
+    return await _logged(ctx, "hotseat_status", {}, _run)
+
+
+async def begin_hotseat_turn(ctx: Context) -> str:
+    """Press Start Turn on your seat's hand-off screen.
+
+    In hotseat every turn begins on a "<PLAYER> - Save Game / Start Turn"
+    screen with the game paused. This does what the Start Turn button does,
+    for this server's seat only. If the seat has a hotseat password it does
+    nothing: a person must type the password at the PC.
+    """
+    gs = _get_game(ctx)
+
+    async def _run():
+        text = await hotseat.begin_turn(gs)
+        if text.startswith("Turn "):
+            # A new turn for this seat: same bookkeeping as a turn advance.
+            _get_camera(ctx).clear()
+            gs._end_turn_blocked = False
+            conn = hotseat.bridge(gs.conn)
+            if conn is not None and conn.game_turn is not None:
+                _get_logger(ctx).set_turn(conn.game_turn)
+                _get_spatial(ctx).set_turn(conn.game_turn)
+                heartbeat.write("playing", turn=conn.game_turn)
+            # Replay: the state this seat's turn starts from (never raises)
+            await _get_replay_capture(ctx).capture(gs.conn)
+        return text
+
+    return await _logged(ctx, "begin_hotseat_turn", {}, _run)
+
+
+def _register_hotseat_tools() -> None:
+    mcp.tool(annotations=READ_ONLY)(hotseat_status)
+    mcp.tool()(begin_hotseat_turn)
+
+
+if transport_name() == TRANSPORT_MODBRIDGE:
+    _register_hotseat_tools()
+
+
 def main():
     """Entry point for the MCP server."""
     import signal
@@ -3179,5 +3395,11 @@ def main():
 
     if os.environ.get("CIV_MCP_DISABLE_LUA"):
         mcp._tool_manager.remove_tool("run_lua")
+
+    # Co-pilot mode (CIV_MCP_COPILOT=1): add the copilot_* tools and make the
+    # ones that would take the game out of a human player's hands refuse.
+    withheld = copilot_tools.configure(mcp)
+    if withheld:
+        log.info("Co-pilot mode: tools turned off %s", withheld)
 
     mcp.run(transport="stdio")

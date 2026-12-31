@@ -33,6 +33,7 @@ same file):
 The table (``ExposedMembers.CivMcpDiplo``), all scalars:
 
     ver, epoch       version of this script, and a token naming this install
+    seed             game seed, to reject a table left by another game
     seq              event counter, only ever increases
     answered         last opening for which recovery requested an end turn
     kind, other,     the last event: its kind, the other player (-1 if none)
@@ -68,7 +69,7 @@ from civ_mcp.lua._helpers import SENTINEL, lua_int, lua_str
 
 # Bump when the handlers or the table layout change; an install then replaces
 # an older one, and a read of an older table reports "not installed".
-WATCH_VERSION = 1
+WATCH_VERSION = 2
 
 # The kinds a waiting screen can have (``wkind``).
 SCREEN_KINDS = ("statement", "deal", "first-meet", "war")
@@ -82,7 +83,9 @@ if type(ExposedMembers) ~= "table" and type(ExposedMembers) ~= "userdata" then
 end
 local W = __civmcp_dw
 local S = ExposedMembers.CivMcpDiplo
-local fresh = not (W and W.ver == VER and type(S) == "table" and S.ver == VER and S.epoch == W.epoch)
+local seed = GameConfiguration and GameConfiguration.GetValue("GAME_SYNC_RANDOM_SEED")
+local fresh = not (W and W.ver == VER and type(S) == "table" and S.ver == VER
+    and S.epoch == W.epoch and S.seed == seed and S.turn <= Game.GetCurrentGameTurn())
 if fresh then
     -- A different version, or a table without handlers behind it (the game
     -- was reloaded): remove what can be removed and start again.
@@ -94,7 +97,7 @@ if fresh then
             pcall(function() LuaEvents[name].Remove(fn) end)
         end
     end
-    S = { ver = VER, epoch = "{EPOCH}", seq = 0, kind = "", other = -1, turn = -1,
+    S = { ver = VER, seed = seed, epoch = "{EPOCH}", seq = 0, kind = "", other = -1, turn = -1,
         waiting = false, wkind = "", wother = -1, wsid = -1, wseq = 0, wturn = -1, stype = "",
         lead = false, scene = false,
         oseq = 0, oturn = -1, opid = -1, cseq = 0, cturn = -1, cpid = -1, fix = 0 }
@@ -289,7 +292,10 @@ pcall(function() act = Players[me]:IsTurnActive() and "1" or "0" end)
 local line = nil
 pcall(function()
     local S = ExposedMembers.CivMcpDiplo
-    if type(S) ~= "table" or S.ver ~= {VER} then return end
+    -- ExposedMembers can survive a save load after the UI handlers are gone.
+    if type(S) ~= "table" or S.ver ~= {VER} or S.turn > turn then return end
+    local seed = GameConfiguration and GameConfiguration.GetValue("GAME_SYNC_RANDOM_SEED")
+    if S.seed ~= seed then return end
     local function b(v) return v and "1" or "0" end
     local function s(v) return (tostring(v):gsub("[|%c]", "_")) end
     line = table.concat({ "DW", "1", turn, me, act, s(S.epoch), S.seq, s(S.kind), S.other, S.turn,
@@ -416,6 +422,7 @@ local function recover()
     if turn ~= {lua_int(state.game_turn)} or me ~= {lua_int(state.local_player)} then return end
     if not Players[me] or not Players[me]:IsTurnActive() then return end
     if epoch ~= "" then
+        if not __civmcp_dw or __civmcp_dw.epoch ~= epoch then return end
         if not S or S.epoch ~= epoch or S.oseq ~= seq or S.cseq >= seq
             or S.waiting then return end
         if S.answered == seq then return "ALREADY_SENT" end

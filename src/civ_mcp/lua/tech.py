@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from civ_mcp.lua._helpers import _LUA_COMPAT, SENTINEL, _bail, lua_ident
+from civ_mcp.lua._helpers import (
+    _LUA_COMPAT,
+    SENTINEL,
+    UNSUPPORTED_PREFIX,
+    _bail,
+    lua_ident,
+)
 from civ_mcp.lua.models import (
     CivicOption,
     LockedCivic,
@@ -31,7 +37,10 @@ local civicName = "None"
 local civicTurns = -1
 if civicIdx >= 0 then
     civicName = Locale.Lookup(GameInfo.Civics[civicIdx].Name)
-    civicTurns = cu:GetTurnsLeftOnCurrentCivic()
+    -- GetTurnsLeftOnCurrentCivic exists only in GameCore; a UI context
+    -- (the hotseat bridge) has GetTurnsToProgressCivic instead.
+    civicTurns = civmcpCall(nil, cu, "GetTurnsLeftOnCurrentCivic")
+    if civicTurns == nil then civicTurns = civmcpCall(-1, cu, "GetTurnsToProgressCivic", civicIdx) end
 end
 print("CURRENT|" .. techName .. "|" .. techTurns .. "|" .. civicName .. "|" .. civicTurns)
 -- Build boost lookup
@@ -283,6 +292,11 @@ end"""
         verify = f'\nprint("{ok_prefix}|{name}")'
     has_method = "HasTech" if "Tech" in gi_table else "HasCivic"
     completed_method = "GetTechs" if "Tech" in gi_table else "GetCulture"
+    no_gamecore = _bail(
+        f"{UNSUPPORTED_PREFIX}The game did not accept {name}, and the GameCore "
+        "fallback setter does not exist in a UI Lua context (hotseat bridge). "
+        "Check the choice is legal this turn and try again."
+    )
     return f"""
 local id = Game.GetLocalPlayer()
 local idx = nil
@@ -293,6 +307,7 @@ if idx == nil then {_bail(f"ERR:{err_label}_NOT_FOUND|{name}")} end
 if Players[id]:{completed_method}():{has_method}(idx) then
     {_bail(f"ERR:ALREADY_COMPLETED|{name} is already researched")}
 end
+{_LUA_COMPAT} if not civmcpHas(Players[id]:{player_method}(), "{setter}") then {no_gamecore} end
 Players[id]:{player_method}():{setter}(idx){verify}
 print("{SENTINEL}")
 """

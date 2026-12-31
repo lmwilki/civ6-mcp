@@ -563,6 +563,10 @@ class SettleCandidate:
     loyalty_pressure: float = (
         0.0  # approx loyalty/turn from population pressure, negative = bad
     )
+    # Tiles within 3 of the site that the player has never seen. They add
+    # nothing to the score, so a site with unexplored tiles is underrated.
+    unexplored_tiles: int = 0
+    radius_tiles: int = 0  # tiles within 3 that exist on the map
 
 
 @dataclass
@@ -999,6 +1003,7 @@ class DistrictPlacement:
     adjacency: dict[str, int]  # yield_type -> bonus (e.g. {"science": 3})
     total_adjacency: int
     terrain_desc: str  # e.g. "Plains Hills"
+    unexplored_adjacent: int = 0  # neighbours never seen; they give no bonus
 
 
 @dataclass
@@ -1287,3 +1292,60 @@ class BuilderInfo:
     y: int
     charges: int
     moves: float
+
+
+@dataclass
+class MapPin:
+    """One of the local player's map pins (map tacks)."""
+
+    id: int
+    x: int
+    y: int
+    icon: str  # e.g. "ICON_MAP_PIN_CIRCLE", "ICON_DISTRICT_CAMPUS"
+    name: str  # full in-game name, "" when unnamed
+    visibility: int = -99  # raw GetVisibility(); a player id means "only them"
+    visible: bool = True  # shown to the local player
+
+
+@dataclass
+class MapPinList:
+    pins: list[MapPin] = field(default_factory=list)
+    player_id: int = -1
+    width: int = 0  # map size, for coordinate checks
+    height: int = 0
+
+
+@dataclass
+class PinSet:
+    """Outcome of one create-or-update in a pin batch."""
+
+    index: int  # 0-based position in the batch that was sent
+    ok: bool
+    id: int = -1
+    x: int = -1
+    y: int = -1
+    created: bool = False  # False = an existing pin was updated
+    icon: str = ""
+    name: str = ""
+    error: str = ""  # OFF_MAP, BAD_ICON, OCCUPIED, CREATE_FAILED, LUA
+    detail: str = ""
+
+
+@dataclass
+class PinRemoval:
+    """Outcome of one deletion in a pin batch."""
+
+    status: str  # OK, GONE, MOVED, NOT_MINE, SKIPPED, ERR
+    id: int
+    x: int
+    y: int
+    name: str = ""
+
+
+@dataclass
+class PinBatchResult:
+    sets: list[PinSet] = field(default_factory=list)
+    removals: list[PinRemoval] = field(default_factory=list)
+    changes: int = 0
+    broadcast: bool = False  # Network.BroadcastPlayerInfo() was called
+    complete: bool = False  # the chunk ran to its end
