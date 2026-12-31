@@ -72,6 +72,7 @@ class AppContext:
     map_capture: MapCapture
     replay_capture: ReplayCapture
     watchdog: GameOverWatchdog
+    end_turn_in_progress: bool = False
 
 
 def _load_failed(result: str) -> bool:
@@ -2007,8 +2008,6 @@ async def end_turn(
     If end_turn is blocked and you call it again after resolving the blocker,
     the diary entry from the first call is kept — do not repeat reflections.
     """
-    gs = _get_game(ctx)
-
     reflections = {
         "tactical": tactical,
         "strategic": strategic,
@@ -2024,6 +2023,20 @@ async def end_turn(
             "tactical, strategic, tooling, planning, hypothesis."
         )
 
+    # Include diary capture and hang recovery in the busy interval. Otherwise
+    # a second tool call could reach GameState after the first already advanced.
+    app = ctx.request_context.lifespan_context
+    if app.end_turn_in_progress:
+        return "Waiting for the current end_turn call to finish."
+    app.end_turn_in_progress = True
+    try:
+        return await _end_turn_with_diary(ctx, reflections)
+    finally:
+        app.end_turn_in_progress = False
+
+
+async def _end_turn_with_diary(ctx: Context, reflections: dict[str, str]) -> str:
+    gs = _get_game(ctx)
     # Model ID comes from CIV_MCP_AGENT_MODEL env var (set by eval runner)
     env_model = os.environ.get("CIV_MCP_AGENT_MODEL", "")
     if env_model:

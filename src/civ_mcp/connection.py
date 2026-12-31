@@ -178,10 +178,14 @@ class GameConnection:
         await self._ensure_game_states()
         return await self._execute_and_collect("gamecore_index", lua_code, timeout)
 
-    async def execute_write(self, lua_code: str, timeout: float = 5.0) -> list[str]:
-        """Execute Lua in InGame context (issue commands). Returns parsed output lines."""
+    async def execute_write(
+        self, lua_code: str, timeout: float = 5.0, *, replay_on_disconnect: bool = True
+    ) -> list[str]:
+        """Execute InGame Lua. Disable replay for actions that cannot run twice."""
         await self._ensure_game_states()
-        return await self._execute_and_collect("ingame_index", lua_code, timeout)
+        return await self._execute_and_collect(
+            "ingame_index", lua_code, timeout, replay_on_disconnect=replay_on_disconnect
+        )
 
     async def execute_in_state(
         self, state_index: int, lua_code: str, timeout: float = 5.0
@@ -190,7 +194,12 @@ class GameConnection:
         return await self._execute_and_collect(state_index, lua_code, timeout)
 
     async def _execute_and_collect(
-        self, state: int | str, lua_code: str, timeout: float
+        self,
+        state: int | str,
+        lua_code: str,
+        timeout: float,
+        *,
+        replay_on_disconnect: bool = True,
     ) -> list[str]:
         """Send Lua code and collect output lines until sentinel or timeout.
 
@@ -207,9 +216,11 @@ class GameConnection:
                     self._state_index(state), lua_code, timeout
                 )
             except (ConnectionError, OSError, asyncio.IncompleteReadError):
-                # Dead socket — reconnect once and retry (still holding lock)
+                # A lost reply does not tell us whether the game acted.
                 log.info("Connection lost, reconnecting...")
                 await self.reconnect()
+                if not replay_on_disconnect:
+                    raise
                 return await self._locked_execute(
                     self._state_index(state), lua_code, timeout
                 )

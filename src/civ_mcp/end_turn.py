@@ -19,7 +19,6 @@ log = logging.getLogger(__name__)
 
 async def _check_mid_turn_diplomacy(
     gs: GameState,
-    lua: str,
     turn_before: int | None,
 ) -> tuple[str | None, bool]:
     """Probe for AI diplomatic proposals during end_turn polling.
@@ -165,28 +164,6 @@ async def _read_diplomacy_watch(gs: GameState) -> lq.DiplomacyWatchState | None:
         return None
 
 
-async def _local_turn_reopened(
-    gs: GameState, turn: int | None
-) -> lq.DiplomacyWatchState | None:
-    """The watcher's state if it shows the local turn reopened in ``turn``.
-
-    Two reads ``_REOPEN_CONFIRM_SECONDS`` apart must agree, so a turn that is
-    in the middle of changing is never taken for a reopened one.
-    """
-    first = await _read_diplomacy_watch(gs)
-    if first is None or not first.reopened_in(turn):
-        return None
-    await asyncio.sleep(_REOPEN_CONFIRM_SECONDS)
-    second = await _read_diplomacy_watch(gs)
-    if (
-        second is None
-        or not second.reopened_in(turn)
-        or second.open_seq != first.open_seq
-    ):
-        return None
-    return second
-
-
 class _DiplomacyWatchPoll:
     """The checks made on every poll tick while waiting for the turn to advance.
 
@@ -202,7 +179,8 @@ class _DiplomacyWatchPoll:
       was used up, so send it again. The state must hold on consecutive ticks
       for ``_REOPEN_CONFIRM_SECONDS`` first.
 
-    Without a usable watcher every tick is the plain turn-number read.
+    With no watcher, only a previously pending request may be recovered
+    from consecutive GameCore reads of an active local turn (#54).
     """
 
     MAX_CHECKS_PER_SCREEN = 2
@@ -211,18 +189,71 @@ class _DiplomacyWatchPoll:
     def __init__(
         self,
         gs: GameState,
-        lua: str,
         turn_before: int | None,
-        handled_open_seq: int | None = None,
+        pending: bool = False,
     ) -> None:
         self.gs = gs
-        self.lua = lua
         self.turn_before = turn_before
         self._checks: dict[tuple[str, int], int] = {}
-        self._handled_open_seq = handled_open_seq
-        # Seconds the reopened state has been seen for; None when it is not
-        self._reopened_for: float | None = None
+        self._pending = pending
+        self._candidate: tuple[str, int] | None = None
+        self._reopened_for = 0.0
         self._resends = 0
+
+    def _opening(self, state: lq.DiplomacyWatchState | None) -> tuple[str, int] | None:
+        if (
+            state is None
+            or state.game_turn != self.turn_before
+            or state.local_player != self.gs._local_player_id
+            or state.turn_active is not True
+            or state.waiting
+        ):
+            return None
+        if state.installed:
+            if not state.epoch or not state.reopened_in(self.turn_before):
+                return None
+        elif not self._pending or self.gs._last_reopen is not None:
+            return None
+        key = (state.epoch, state.open_seq)
+        return key if key != self.gs._last_reopen else None
+
+    async def resume(self) -> None:
+        """On re-entry check immediately, then confirm after the usual delay."""
+        first = await _read_diplomacy_watch(self.gs)
+        await self._observe(first, 0)
+        if self._candidate is not None:
+            await asyncio.sleep(_REOPEN_CONFIRM_SECONDS)
+            await self._observe(
+                await _read_diplomacy_watch(self.gs), _REOPEN_CONFIRM_SECONDS
+            )
+
+    async def _observe(
+        self, state: lq.DiplomacyWatchState | None, waited: float
+    ) -> None:
+        key = self._opening(state)
+        if key is None or key != self._candidate:
+            self._candidate = key
+            self._reopened_for = 0.0
+            return
+        self._reopened_for += waited
+        if (
+            self._reopened_for < _REOPEN_CONFIRM_SECONDS
+            or self._resends >= self.MAX_RESENDS
+        ):
+            return
+        # Every failure needs fresh confirmation, even after a reconnect.
+        self._candidate = None
+        assert state is not None
+        try:
+            result = await self.gs.conn.execute_write(
+                lq.build_reopened_end_turn(state), replay_on_disconnect=False
+            )
+        except (OSError, asyncio.IncompleteReadError, LuaError):
+            log.debug("Re-sending ACTION_ENDTURN failed", exc_info=True)
+            return
+        if "OK:TURN_ENDED" in result or "ALREADY_SENT" in result:
+            self.gs._last_reopen = key
+            self._resends += 1
 
     async def tick(self, waited: float) -> tuple[int | None, str | None, bool]:
         """One poll, ``waited`` seconds after the previous one.
@@ -231,6 +262,7 @@ class _DiplomacyWatchPoll:
         """
         gs, before = self.gs, self.turn_before
         state = await _read_diplomacy_watch(gs)
+        await self._observe(state, waited)
         if state is None or state.game_turn < 0:
             return await _get_turn_number(gs), None, False
         turn = state.game_turn
@@ -238,7 +270,6 @@ class _DiplomacyWatchPoll:
             return turn, None, False
 
         if state.waiting:
-            self._reopened_for = None
             key = (state.epoch, state.wseq)
             if self._checks.get(key, 0) < self.MAX_CHECKS_PER_SCREEN:
                 self._checks[key] = self._checks.get(key, 0) + 1
@@ -249,32 +280,12 @@ class _DiplomacyWatchPoll:
                     state.wseq,
                 )
                 await asyncio.sleep(_WATCH_SETTLE)
-                msg, advanced = await _check_mid_turn_diplomacy(gs, self.lua, before)
+                msg, advanced = await _check_mid_turn_diplomacy(gs, before)
                 if advanced:
                     turn = await _get_turn_number(gs)
                 return turn, msg, advanced
             return turn, None, False
 
-        if state.reopened_in(before) and state.open_seq != self._handled_open_seq:
-            self._reopened_for = (
-                0.0 if self._reopened_for is None else self._reopened_for + waited
-            )
-            if (
-                self._reopened_for >= _REOPEN_CONFIRM_SECONDS
-                and self._resends < self.MAX_RESENDS
-            ):
-                self._reopened_for = None
-                self._resends += 1
-                self._handled_open_seq = state.open_seq
-                log.info(
-                    "Local turn %s was reopened; sending ACTION_ENDTURN again", before
-                )
-                try:
-                    await gs.conn.execute_write(self.lua)
-                except Exception:
-                    log.debug("Re-sending ACTION_ENDTURN failed", exc_info=True)
-        else:
-            self._reopened_for = None
         return turn, None, False
 
 
@@ -644,6 +655,14 @@ def _dismissal_needs_resend(dismissed: str) -> bool:
 
 
 async def execute_end_turn(gs: GameState) -> str:
+    """Reject overlaps. Queuing a second call could end the following turn."""
+    if gs._end_turn_lock.locked():
+        return "Waiting for the current end_turn call to finish."
+    async with gs._end_turn_lock:
+        return await _execute_end_turn(gs)
+
+
+async def _execute_end_turn(gs: GameState) -> str:
     """End the turn with snapshot-diff event detection."""
     # 0a. Run aborted due to save scumming — refuse to advance
     if gs._run_aborted:
@@ -1304,31 +1323,27 @@ async def execute_end_turn(gs: GameState) -> str:
     # local turn in the same game turn, which uses the request up; the
     # watcher records that, and the request is then sent again.
     lua = lq.build_end_turn()
-    handled_open_seq: int | None = None
-    send = True
+    if gs._pending_end_turn and gs._pending_end_turn_from is not None:
+        turn_before = gs._pending_end_turn_from
+    watch = _DiplomacyWatchPoll(gs, turn_before, pending=gs._pending_end_turn)
     if gs._pending_end_turn:
-        # Use the original turn number as baseline for advancement detection.
-        # The current turn_before may already be advanced if the game auto-continued.
-        if gs._pending_end_turn_from is not None:
-            turn_before = gs._pending_end_turn_from
-        watch_state = await _local_turn_reopened(gs, turn_before)
-        if watch_state is not None:
-            handled_open_seq = watch_state.open_seq
-            log.info(
-                "Local turn %s was reopened after the previous ACTION_ENDTURN; sending it again",
-                turn_before,
-            )
-        else:
-            send = False
-            log.info(
-                "Skipping ACTION_ENDTURN — previous request still in flight (from turn %s)",
-                gs._pending_end_turn_from,
-            )
-    if send:
-        await gs.conn.execute_write(lua)
+        await watch.resume()
+    else:
+        gs._last_reopen = None
         gs._pending_end_turn = True
         gs._pending_end_turn_from = turn_before
-    watch = _DiplomacyWatchPoll(gs, lua, turn_before, handled_open_seq)
+        try:
+            await gs.conn.execute_write(lua, replay_on_disconnect=False)
+        except (OSError, asyncio.IncompleteReadError) as exc:
+            # The action might have reached the game. Leave it pending for
+            # re-entry. A dead tuner must still reach normal connection recovery.
+            raise ConnectionError(
+                "Lost the end-turn reply. Call end_turn again to check for advancement."
+            ) from exc
+        except LuaError:
+            gs._pending_end_turn = False
+            gs._pending_end_turn_from = None
+            raise
 
     # Poll for turn advancement using GameCore-only queries.
     # CRITICAL: Do NOT send InGame queries while AI civs are processing
@@ -1451,7 +1466,7 @@ async def execute_end_turn(gs: GameState) -> str:
             if not diplomacy_probed and cumulative_wait >= 45:
                 diplomacy_probed = True
                 diplo_msg, diplo_advanced = await _check_mid_turn_diplomacy(
-                    gs, lua, turn_before
+                    gs, turn_before
                 )
                 if diplo_msg is not None:
                     return diplo_msg
@@ -1466,9 +1481,7 @@ async def execute_end_turn(gs: GameState) -> str:
         # Check for AI diplomatic proposals (reuses the same helper
         # as the early Phase 2 probe — Phase 3 is the fallback if the
         # probe didn't fire or missed the diplomacy window).
-        diplo_msg, diplo_advanced = await _check_mid_turn_diplomacy(
-            gs, lua, turn_before
-        )
+        diplo_msg, diplo_advanced = await _check_mid_turn_diplomacy(gs, turn_before)
         if diplo_msg is not None:
             return diplo_msg
         if diplo_advanced:
@@ -1493,7 +1506,7 @@ async def execute_end_turn(gs: GameState) -> str:
             if "Dismissed" in dismissed:
                 log.info("Post-timeout popup dismissed: %s", dismissed)
                 if _dismissal_needs_resend(dismissed):
-                    await gs.conn.execute_write(lua)
+                    await gs.conn.execute_write(lua, replay_on_disconnect=False)
                 for _ in range(5):
                     await asyncio.sleep(2.0)
                     turn_after = await _get_turn_number(gs)

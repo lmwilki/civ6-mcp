@@ -16,10 +16,12 @@ import importlib.util
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from civ_mcp import end_turn as et
+from civ_mcp.connection import GameConnection
 from civ_mcp import lua as lq
 from civ_mcp import narrate as nr
 from civ_mcp.lua import diplomacy_watch as dw
@@ -781,8 +783,11 @@ class FakeConn:
             return [str(self.game.turn)]
         return []
 
-    async def execute_write(self, lua, timeout=5.0):
+    async def execute_write(self, lua, timeout=5.0, *, replay_on_disconnect=True):
         self.writes.append(lua)
+        if "UI.RequestAction(ActionTypes.ACTION_ENDTURN)" in lua:
+            assert not replay_on_disconnect
+            return ["OK:TURN_ENDED"]
         return ["NONE"] if "EndTurnBlocking" in lua else []
 
 
@@ -805,6 +810,9 @@ class FakeGame:
         self.advance_after_sleep = advance_after_sleep
         self.slept = 0.0
         self._run_aborted = False
+        self._end_turn_lock = asyncio.Lock()
+        self._local_player_id = 0
+        self._last_reopen = None
         self._pending_end_turn = False
         self._pending_end_turn_from = None
         self._last_snapshot = None
@@ -864,7 +872,10 @@ class FakeGame:
 
     @property
     def end_turn_requests(self) -> int:
-        return self.conn.writes.count(END_TURN_LUA)
+        return sum(
+            "UI.RequestAction(ActionTypes.ACTION_ENDTURN)" in cmd
+            for cmd in self.conn.writes
+        )
 
 
 @pytest.fixture
@@ -1077,3 +1088,146 @@ class TestEndTurnReentry:
         game.advance_after_sleep = game.slept + 2
         assert run(game) == f"REPORT {T}->{T + 1}"
         assert game.end_turn_requests == 1 and game.installs == 2
+
+
+@pytest.mark.parametrize("replay", [False, True])
+def test_disconnect_reconnects_but_only_replays_when_allowed(replay):
+    async def attempt():
+        conn = GameConnection()
+        conn.gamecore_index, conn.ingame_index = 1, 2
+        conn.ensure_connected = AsyncMock()
+
+        async def reconnect():
+            conn.ingame_index = 7
+
+        conn.reconnect = AsyncMock(side_effect=reconnect)
+        conn._locked_execute = AsyncMock(side_effect=[ConnectionResetError(), ["ok"]])
+        if replay:
+            assert await conn.execute_write("ordinary") == ["ok"]
+            assert conn._locked_execute.await_args.args[0] == 7
+        else:
+            with pytest.raises(ConnectionResetError):
+                await conn.execute_write(END_TURN_LUA, replay_on_disconnect=False)
+            conn._locked_execute.assert_awaited_once()
+        conn.reconnect.assert_awaited_once()
+
+    asyncio.run(attempt())
+
+
+def test_recovery_is_guarded_even_when_the_reply_was_lost(world):
+    world.install()
+    world.do('fire("LocalPlayerTurnEnd"); fire("LocalPlayerTurnBegin")')
+    world.do(
+        "sent=0; ActionTypes={ACTION_ENDTURN=5}; UI={RequestAction=function() sent=sent+1 end}"
+    )
+    cmd = lq.build_reopened_end_turn(world.read())
+    world.do("TURN=11")
+    assert world.run(cmd) == ["STALE"]
+    world.do("TURN=10")
+    assert world.run(cmd) == ["OK:TURN_ENDED"]
+    assert world.run(cmd) == ["ALREADY_SENT"]
+    assert world.lua.globals().sent == 1
+
+
+def test_gamecore_fallback_needs_a_pending_request_and_active_local_seat(run):
+    active = lq.DiplomacyWatchState(
+        installed=False, game_turn=T, local_player=0, turn_active=True
+    )
+    game = FakeGame(watch=[active], advance_after_sleep=7)
+    game._pending_end_turn = True
+    game._pending_end_turn_from = T
+    run(game)
+    assert game.end_turn_requests == 1
+    fresh = FakeGame(watch=[active], advance_after_sleep=7)
+    run(fresh)
+    assert fresh.end_turn_requests == 1
+
+
+def test_failed_recovery_requires_fresh_matching_observations():
+    async def check():
+        game = FakeGame(
+            watch=[
+                reopened(),
+                reopened(),
+                reopened(),
+                None,
+                reopened(),
+                reopened(10),
+                reopened(10),
+            ]
+        )
+        send = game.conn.execute_write = AsyncMock(
+            side_effect=[ConnectionResetError(), ["OK:TURN_ENDED"]]
+        )
+        poll = et._DiplomacyWatchPoll(game, T, pending=True)
+        for count in (0, 1, 1, 1, 1, 1, 2):
+            await poll.tick(2)
+            assert send.await_count == count
+        assert all(
+            c.kwargs["replay_on_disconnect"] is False for c in send.await_args_list
+        )
+        second = et._DiplomacyWatchPoll(game, T, pending=True)
+        await second.tick(2)
+        await second.tick(2)
+        assert send.await_count == 2
+
+    asyncio.run(check())
+
+
+def test_overlapping_end_turn_does_not_queue_another_turn(monkeypatch):
+    async def check():
+        game = FakeGame(watch=[reopened()])
+        game._pending_end_turn = True
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def hold(gs):
+            entered.set()
+            await release.wait()
+            return "done"
+
+        monkeypatch.setattr(et, "_execute_end_turn", hold)
+        first = asyncio.create_task(et.execute_end_turn(game))
+        await entered.wait()
+        assert "Waiting" in await et.execute_end_turn(game)
+        release.set()
+        assert await first == "done"
+        assert not game._end_turn_lock.locked()
+
+    asyncio.run(check())
+
+
+def test_missing_watcher_rechecks_active_player_and_sends_only_once(world):
+    world.do(
+        "sent=0; ActionTypes={ACTION_ENDTURN=5}; UI={RequestAction=function() sent=sent+1 end}"
+    )
+    cmd = lq.build_reopened_end_turn(world.read())
+    for change in ("ACTIVE=false", "ACTIVE=true; ME=1", "ME=0; TURN=11"):
+        world.do(change)
+        assert world.run(cmd) == ["STALE"]
+    world.do("TURN=10")
+    assert world.run(cmd) == ["OK:TURN_ENDED"]
+    assert world.run(cmd) == ["ALREADY_SENT"]
+    assert world.lua.globals().sent == 1
+
+
+def test_malformed_watcher_flag_cannot_trigger_fallback():
+    for line in ("DW|x|10|0|1", "DW|0|10|0|1|junk"):
+        assert lq.parse_diplomacy_watch([line]) is None
+
+
+def test_initial_disconnect_preserves_pending_request(run):
+    game = FakeGame(watch=[quiet()], advance_after_sleep=5)
+    write = game.conn.execute_write
+
+    async def lose_reply(lua, **kwargs):
+        result = await write(lua, **kwargs)
+        if lua == END_TURN_LUA:
+            raise ConnectionResetError()
+        return result
+
+    game.conn.execute_write = lose_reply
+    with pytest.raises(ConnectionError, match="Lost the end-turn reply"):
+        run(game)
+    assert game._pending_end_turn and game._pending_end_turn_from == T
+    assert run(game) == f"REPORT {T}->{T + 1}"
+    assert game.end_turn_requests == 1

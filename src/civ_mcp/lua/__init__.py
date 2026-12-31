@@ -74,6 +74,7 @@ from civ_mcp.lua.diplomacy_watch import (  # noqa: F401
     build_diplomacy_probe_tail,
     build_diplomacy_watch_install,
     build_diplomacy_watch_read,
+    build_reopened_end_turn,
     build_player_name_query,
     parse_diplomacy_probe_install,
     parse_diplomacy_probe_tail,

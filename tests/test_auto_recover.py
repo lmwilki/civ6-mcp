@@ -89,6 +89,7 @@ def harness(monkeypatch, tmp_path):
     spatial = MagicMock()
     spatial.record = AsyncMock()
     app = SimpleNamespace(
+        end_turn_in_progress=False,
         game=game,
         logger=logger,
         spatial=spatial,
@@ -311,3 +312,23 @@ class TestReplayAfterLoad:
         harness.replay.due = True
         assert overview() == "overview"
         harness.replay.capture.assert_awaited_once_with(harness.conn)
+
+
+def test_end_turn_tool_rejects_overlap_before_diary_capture(harness, monkeypatch):
+    async def exercise():
+        started = asyncio.Event()
+
+        async def capture(ctx, reflections):
+            started.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(server, "_end_turn_with_diary", capture)
+        first = asyncio.create_task(server.end_turn(harness.ctx, **REFLECTIONS))
+        await started.wait()
+        assert "Waiting" in await server.end_turn(harness.ctx, **REFLECTIONS)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert not harness.ctx.request_context.lifespan_context.end_turn_in_progress
+
+    asyncio.run(exercise())

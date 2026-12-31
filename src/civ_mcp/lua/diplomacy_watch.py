@@ -34,6 +34,7 @@ The table (``ExposedMembers.CivMcpDiplo``), all scalars:
 
     ver, epoch       version of this script, and a token naming this install
     seq              event counter, only ever increases
+    answered         last opening for which recovery requested an end turn
     kind, other,     the last event: its kind, the other player (-1 if none)
     turn             and the game turn it happened in
     waiting          true while a session another player opened with the local
@@ -63,7 +64,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-from civ_mcp.lua._helpers import SENTINEL
+from civ_mcp.lua._helpers import SENTINEL, lua_int, lua_str
 
 # Bump when the handlers or the table layout change; an install then replaces
 # an older one, and a read of an older table reports "not installed".
@@ -399,6 +400,41 @@ class DiplomacyWatchState:
         )
 
 
+def build_reopened_end_turn(state: DiplomacyWatchState) -> str:
+    """Check the same opening in the UI immediately before requesting an action.
+
+    A disconnect can lose the reply after RequestAction ran. Remember the
+    opening in the game too, so stale reads cannot repeat an accepted action.
+    """
+    return f"""
+local me = Game.GetLocalPlayer()
+local turn = Game.GetCurrentGameTurn()
+local S = ExposedMembers and ExposedMembers.CivMcpDiplo
+local epoch = {lua_str(state.epoch)}
+local seq = {lua_int(state.open_seq)}
+local function recover()
+    if turn ~= {lua_int(state.game_turn)} or me ~= {lua_int(state.local_player)} then return end
+    if not Players[me] or not Players[me]:IsTurnActive() then return end
+    if epoch ~= "" then
+        if not S or S.epoch ~= epoch or S.oseq ~= seq or S.cseq >= seq
+            or S.waiting then return end
+        if S.answered == seq then return "ALREADY_SENT" end
+        UI.RequestAction(ActionTypes.ACTION_ENDTURN)
+        S.answered = seq
+    else
+        -- No watcher. Permit one recovery per turn in this InGame state.
+        if S then return end
+        if CivMcpRecoveredTurn == turn then return "ALREADY_SENT" end
+        UI.RequestAction(ActionTypes.ACTION_ENDTURN)
+        CivMcpRecoveredTurn = turn
+    end
+    return "OK:TURN_ENDED"
+end
+print(recover() or "STALE")
+print("{SENTINEL}")
+"""
+
+
 def parse_diplomacy_watch(lines: list[str]) -> DiplomacyWatchState | None:
     """Parse ``build_diplomacy_watch_read`` output; None when it is unusable."""
     for line in lines:
@@ -412,8 +448,10 @@ def parse_diplomacy_watch(lines: list[str]) -> DiplomacyWatchState | None:
                 local_player=int(p[3]),
                 turn_active={"1": True, "0": False}.get(p[4]),
             )
+            if p[1] == "0":
+                return base if len(p) == 5 else None
             if p[1] != "1":
-                return base
+                return None
             return DiplomacyWatchState(
                 installed=True,
                 game_turn=base.game_turn,

@@ -43,6 +43,8 @@ class GameState:
             None  # guard against double-write per turn
         )
         self._end_turn_blocked: bool = False  # last end_turn hit a blocker (diplo/WC)
+        self._end_turn_lock = asyncio.Lock()
+        self._last_reopen: tuple[str, int] | None = None
         self._pending_end_turn: bool = False  # ACTION_ENDTURN already in flight
         self._pending_end_turn_from: int | None = (
             None  # turn number when ACTION_ENDTURN was sent
@@ -89,6 +91,9 @@ class GameState:
                 if self._game_identity is not None and new_id != self._game_identity:
                     log.info("Game changed: %s → %s", self._game_identity, new_id)
                     self._last_snapshot = None
+                    self._pending_end_turn = False
+                    self._pending_end_turn_from = None
+                    self._last_reopen = None
                     self._diary_written_turn = None
                     self._last_game_over = None
                     self._save_load_history = []
