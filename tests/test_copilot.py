@@ -18,16 +18,18 @@ from mcp import Client
 from mcp.server.mcpserver import MCPServer
 
 from civ_mcp import lua as lq
-from civ_mcp import server, settings
+from civ_mcp import server, settings, turn_checks
 from civ_mcp.connection import LuaError
 from civ_mcp.copilot import brief as brief_mod
 from civ_mcp.copilot import orders as orders_mod
+from civ_mcp.copilot import app as app_mod
 from civ_mcp.copilot import queries, tools
 from civ_mcp.copilot.app import STATIC_DIR, close_streams, create_app
 from civ_mcp.copilot.brief import BriefBuilder
 from civ_mcp.copilot.daemon import CopilotDaemon, game_id
 from civ_mcp.copilot.state import CONNECTED, NO_GAME, WAITING, DisplayState
 from civ_mcp.game_state import GameState
+from civ_mcp.turn_checks import Finding
 
 BASE = "http://127.0.0.1:43181"
 BRIEF_SOURCE = Path(brief_mod.__file__).read_text(encoding="utf-8")
@@ -50,6 +52,7 @@ EMPIRE = [
     "CITY|3|Utrecht|56|32|12|Spaceport|8|100.0|27.0",
     "CITY|4|Ratumacos|66|15|9|Walls|1|24.0|-6.0",
     "WAR|3,63",
+    "EMPIRE_END|1793322117|84",
 ]
 OVERVIEW = [
     "206|0|Netherlands|Wilhelmina|50.0|-10.0|300.0|200.0|10.0|None|Cold War"
@@ -62,6 +65,7 @@ MAP = [
     "MAPO|0|00......",
     "MAPREV|6",
     "MAPC|1,0,0,26,Amsterdam",
+    "MAP_END",
 ]
 # Order matters: the first marker found in the Lua wins.
 MARKERS = (
@@ -85,6 +89,8 @@ class FakeConn:
     def __init__(self) -> None:
         self.turn, self.events, self.hooks, self.active = 206, 0, -1, True
         self.down: Exception | None = None
+        self.has_game_states = True  # False: the game is at the main menu
+        self.handshakes = 0
         self.calls: list[tuple[str, str]] = []  # (query name, context)
         self.sent: list[str] = []
         self.replies: dict[str, list[str] | Exception] = {
@@ -120,7 +126,7 @@ class FakeConn:
         assert name is not None, f"unexpected Lua: {lua[:120]}"
         self.calls.append((name, context))
         self.sent.append(lua)
-        if name == "tick":
+        if name == "tick" and "tick" not in self.replies:
             return [
                 f"TICK|{self.turn}|0|1793322117|{int(self.active)}"
                 f"|{self.hooks}|{self.events}"
@@ -132,6 +138,12 @@ class FakeConn:
             raise reply
         return list(reply)
 
+    async def refresh_states(self) -> None:
+        """One handshake: the only thing sent to a game with none loaded."""
+        self.handshakes += 1
+        if self.down is not None:
+            raise self.down
+
     async def execute_read(self, lua: str, timeout: float = 5.0) -> list[str]:
         return await self._reply(lua, "gamecore")
 
@@ -142,8 +154,14 @@ class FakeConn:
 def make_daemon(tmp_path, **kw) -> tuple[CopilotDaemon, FakeConn, DisplayState]:
     conn = FakeConn()
     state = DisplayState()
+    kw.setdefault("loaded_settle", 0.0)
     daemon = CopilotDaemon(state, GameState(conn), orders_dir=tmp_path, **kw)
     return daemon, conn, state
+
+
+def again(daemon: CopilotDaemon) -> None:
+    """Let the daemon contact the game on its next step, as if time passed."""
+    daemon._next_contact = 0.0
 
 
 def card(brief: dict, card_id: str) -> dict:
@@ -343,9 +361,11 @@ class TestBrief:
 
     def test_many_idle_cities_fold_into_one_row(self):
         conn = FakeConn()
-        conn.replies["empire"] = EMPIRE[:3] + [
-            f"CITY|{i}|City{i}|{i}|1|5||-1|100.0|1.0" for i in range(5)
-        ]
+        conn.replies["empire"] = (
+            EMPIRE[:3]
+            + [f"CITY|{i}|City{i}|{i}|1|5||-1|100.0|1.0" for i in range(5)]
+            + EMPIRE[-2:]
+        )
         b, _ = self.gather(conn)
         (item,) = b.card("cities").items
         assert item.text == "5 cities are building nothing"
@@ -376,19 +396,86 @@ class TestBrief:
         b, _ = self.gather()
         trade = b.card("trade")
         assert trade.summary == "6 of 7 routes running"
-        assert trade.items[0].text == "1 trade route slot unused"
-        empire = [i.text for i in b.card("empire").items]
-        assert any(t.startswith("Loyalty crisis: Ratumacos") for t in empire)
-        assert any(t.startswith("Deficit: Gold -10/t") for t in empire)
-        assert not any("TRADE" in t.upper() for t in empire)
-        assert {i.icon for i in b.card("empire").items} == {"loyalty", "trade"}
-        assert trade.items[0].icon == "trade"
+        (slot,) = trade.items
+        assert (slot.text, slot.detail, slot.icon) == (
+            "1 trade route slot unused",
+            "Send an idle Trader, or build one.",
+            "trade",
+        )
+        empire = {i.icon: i for i in b.card("empire").items}
+        assert set(empire) == {"loyalty", "trade"}
+        assert empire["loyalty"].text == (
+            "Ratumacos is losing 6 loyalty a turn and is down to 24. "
+            "It revolts in about 4 turns."
+        )
+        assert (
+            empire["loyalty"].detail
+            == "A governor or a garrison there would steady it."
+        )
+        assert empire["loyalty"].tone == "bad"
+        assert empire["trade"].text == (
+            "You are losing 10 gold a turn with 50 in the treasury. "
+            "It runs out in about 5 turns."
+        )
 
     def test_victory_watch(self):
         b, _ = self.gather()
         c = b.card("victory")
         assert c.status == "attention"
-        assert c.items[0].text.startswith("Diplomatic victory threat: Egypt has 18/20")
+        (item,) = c.items
+        assert item.text == (
+            "Egypt has 18 of 20 diplomatic victory points and wins the moment "
+            "it reaches 20."
+        )
+        assert item.detail == "Vote to take points off it at the next World Congress."
+        assert item.icon == "victory"
+
+    def test_glance_totals_come_from_the_warnings_read(self):
+        b, conn = self.gather()
+        assert b.glance == {
+            "science": 300.0,
+            "culture": 200.0,
+            "gold": 50,
+            "gold_per_turn": -10.0,
+            "faith": 10,
+            "favor": 100,
+            "favor_per_turn": 5,
+            "cities": 4,
+            "population": 64,
+            "score": 900,
+        }
+        assert conn.names().count("overview") == 1  # no extra call for it
+
+    def test_glance_is_missing_not_wrong_when_the_overview_fails(self):
+        conn = FakeConn()
+        conn.replies["overview"] = ["garbage"]
+        b, _ = self.gather(conn)
+        assert b.glance is None
+        assert b.card("trade").status == "attention"  # the rest still reads
+
+    def test_cities_are_listed_capital_first_then_by_size(self):
+        conn = FakeConn()
+        conn.replies["empire"] = (
+            EMPIRE[:3]
+            + [
+                "CITY|1|Small|1|1|3|Walls|9|100.0|1.0|0",
+                "CITY|2|Big|2|1|20||-1|100.0|1.0|0",
+                "CITY|3|Seat|3|1|11|Mint|4|100.0|1.0|1",
+            ]
+            + EMPIRE[-2:]
+        )
+        b, _ = self.gather(conn)
+        assert [c["name"] for c in b.cities] == ["Seat", "Big", "Small"]
+        assert b.cities[0] == {
+            "name": "Seat",
+            "x": 3,
+            "y": 1,
+            "population": 11,
+            "capital": True,
+            "producing": "Mint",
+            "turns_left": 4,
+        }
+        assert (b.cities[1]["producing"], b.cities[1]["turns_left"]) == ("", -1)
 
     def test_a_failed_query_costs_one_card_not_the_brief(self):
         conn = FakeConn()
@@ -438,13 +525,177 @@ class TestBrief:
         assert d(0, 0, 83, 0) == 83
         assert d(0, 0, 83, 0, width=84) == 1  # the map wraps east-west
 
-    def test_warning_text_is_toned_down(self):
-        assert brief_mod._plain("!!! RELIGIOUS VICTORY IMMINENT: Spain") == (
-            "Religious victory imminent: Spain"
+
+# Every kind of finding the turn checks can produce, with plausible facts.
+FINDINGS = [
+    Finding(
+        "loyalty_crisis",
+        1,
+        "city",
+        {"city": "Ratumacos", "loyalty": 24.0, "per_turn": -6.0, "turns_left": 4},
+    ),
+    Finding(
+        "loyalty_crisis",
+        1,
+        "city",
+        {"city": "Opango", "loyalty": 7.0, "per_turn": -6.5, "turns_left": 1},
+    ),
+    Finding(
+        "loyalty_warning",
+        2,
+        "city",
+        {"city": "Opango", "loyalty": 25.0, "per_turn": -2.0},
+    ),
+    Finding(
+        "resource_cap",
+        3,
+        "economy",
+        {"resource": "OIL", "amount": 50, "cap": 50, "net": 5},
+    ),
+    Finding(
+        "deficit", 2, "economy", {"gold": 1250.0, "per_turn": -62.5, "turns_left": 20}
+    ),
+    Finding("idle_trade", 2, "economy", {"idle": 2, "active": 5, "capacity": 7}),
+    Finding(
+        "science_rank",
+        2,
+        "scoreboard",
+        {
+            "science": 300.0,
+            "rank": 2,
+            "of": 3,
+            "leader": "Korea",
+            "leader_science": 450.5,
+        },
+    ),
+    Finding(
+        "military_gap", 2, "military", {"civ": "Korea", "theirs": 1900, "ours": 400}
+    ),
+    Finding(
+        "religious_imminent",
+        1,
+        "victory",
+        {"civ": "Spain", "religion": "Catholicism", "total": 8},
+    ),
+    Finding(
+        "religious_threat",
+        1,
+        "victory",
+        {"civ": "Arabia", "religion": "Islam", "count": 7, "total": 8},
+    ),
+    Finding("diplomatic_imminent", 1, "victory", {"civ": "Canada", "points": 20}),
+    Finding("diplomatic_close", 1, "victory", {"civ": "Sweden", "points": 18}),
+    Finding("diplomatic_threat", 1, "victory", {"civ": "Egypt", "points": 15}),
+    Finding("diplomatic_race", 2, "victory", {"civ": "Mali", "points": 12}),
+    Finding("science_imminent", 1, "victory", {"civ": "Korea", "done": 3, "needed": 4}),
+    Finding("science_race", 2, "victory", {"civ": "Japan", "done": 1, "needed": 4}),
+]
+
+
+class TestPlayerWording:
+    def test_every_kind_the_checks_can_emit_is_covered(self):
+        documented = set(
+            re.findall(r"^ {8}(\w+) +\w", turn_checks.Finding.__doc__, re.M)
         )
-        assert brief_mod._plain("Science race: Korea has 1/4") == (
-            "Science race: Korea has 1/4"
+        assert documented == {f.kind for f in FINDINGS}
+        for f in FINDINGS:
+            turn_checks.agent_message(f)  # the agent wording knows it too
+            brief_mod.player_message(f)
+
+    @pytest.mark.parametrize("finding", FINDINGS, ids=lambda f: f.kind)
+    def test_calm_sentence_case_no_shouting(self, finding):
+        text, advice = brief_mod.player_message(finding)
+        for sentence in (text, advice):
+            assert "!" not in sentence
+            assert not re.search(r"\b[A-Z]{2,}\b", sentence), sentence
+            assert "~" not in sentence and "/t" not in sentence
+            assert not re.search(r"\b(DVP|WC|end_turn|get_\w+)\b", sentence)
+        assert text[0].isupper() or text[0].isdigit()
+        assert text.endswith((".", " unused"))  # the trade line is a label
+        assert advice == "" or (advice[0].isupper() and advice.endswith("."))
+
+    def test_the_rewritten_strings(self):
+        say = {f.kind: brief_mod.player_message(f) for f in FINDINGS[2:]}
+        assert brief_mod.player_message(FINDINGS[1])[0] == (
+            "Opango is losing 6.5 loyalty a turn and is down to 7. "
+            "It revolts in about 1 turn."
         )
+        assert say["loyalty_warning"] == (
+            "Opango is down to 25 loyalty and still falling, 2 a turn.",
+            "",
+        )
+        assert say["resource_cap"] == (
+            "Oil is full at 50, so the 5 a turn you gain is going to waste.",
+            "Spend some or trade it away.",
+        )
+        assert say["deficit"][0] == (
+            "You are losing 62.5 gold a turn with 1,250 in the treasury. "
+            "It runs out in about 20 turns."
+        )
+        assert say["idle_trade"] == (
+            "2 trade route slots unused",
+            "Send an idle Trader, or build one.",
+        )
+        assert say["science_rank"][0] == (
+            "Your science, 300 a turn, ranks 2 of 3. Korea leads with 450.5."
+        )
+        assert say["military_gap"][0] == (
+            "Korea's army is 4.8 times the strength of yours (1,900 to 400)."
+        )
+        assert say["religious_imminent"][0] == (
+            "Spain's Catholicism is now the majority religion in all 8 "
+            "civilizations, which wins a religious victory."
+        )
+        assert say["religious_threat"][0] == (
+            "Arabia's Islam is the majority religion in 7 of 8 civilizations, "
+            "one short of a religious victory."
+        )
+        assert say["diplomatic_imminent"][0] == (
+            "Canada has 20 of 20 diplomatic victory points, enough to win."
+        )
+        assert say["diplomatic_close"] == (
+            "Sweden has 18 of 20 diplomatic victory points and wins the moment "
+            "it reaches 20.",
+            "Vote to take points off it at the next World Congress.",
+        )
+        assert say["diplomatic_threat"][0] == (
+            "Egypt has 15 of 20 diplomatic victory points."
+        )
+        assert (
+            say["diplomatic_race"][0] == "Mali has 12 of 20 diplomatic victory points."
+        )
+        assert say["science_imminent"][0] == (
+            "Korea has finished 3 of 4 space race projects, one short of a "
+            "science victory."
+        )
+        assert (
+            say["science_race"][0] == "Japan has finished 1 of 4 space race projects."
+        )
+
+    def test_no_card_text_shouts_whatever_the_game_reports(self):
+        conn = FakeConn()
+        conn.turn = 210
+        conn.replies["empire"] = [x.replace("TURN|206", "TURN|210") for x in EMPIRE]
+        conn.replies["rivals"] = [
+            "RIVAL|1|Korea|1200|9|80|450.5|200.0|60.0|900|60|40|10.0|1|3|IRON:5",
+            "RIVAL|2|Egypt|800|6|50|120.0|150.0|30.0|150|40|30|5.0|0|0|",
+        ]
+        conn.replies["victory"] = [
+            "REL_THREAT|Spain|Catholicism|8|8",
+            "DIPLO_THREAT|Canada|20",
+            "DIPLO_THREAT|Sweden|18",
+            "SCI_THREAT|Korea|3|4",
+        ]
+        b = run(BriefBuilder(GameState(conn)).gather())
+        assert len(b.card("empire").items) == 4 and len(b.card("victory").items) == 4
+        for name in ("trade", "empire", "victory"):
+            c = b.card(name)
+            for text in [
+                c.summary,
+                *(i.text for i in c.items),
+                *(i.detail for i in c.items),
+            ]:
+                assert "!" not in text and not re.search(r"\b[A-Z]{2,}\b", text), text
 
 
 # ---------------------------------------------------------------------------
@@ -485,6 +736,8 @@ class TestDaemon:
         assert snap["map_rev"] == 1
         assert snap["orders"]["autonomy"] == orders_mod.DEFAULT_AUTONOMY
         assert snap["orders"]["automation_active"] is False
+        assert snap["brief"]["glance"]["population"] == 64
+        assert snap["brief"]["cities"][0]["name"] == "Amsterdam"  # the largest
         assert conn.names()[:2] == ["tick", "hooks"] and conn.names()[-1] == "map"
 
     def test_an_unchanged_game_costs_one_tiny_read_per_tick(self, tmp_path):
@@ -588,24 +841,36 @@ class TestDaemon:
             "Connection to the tuner broker at 127.0.0.1:43180 closed during "
             "the handshake. Is the game running with EnableTuner=1?"
         )
+        again(d)
         run(d.step())
         assert "not answering" in state.connection["detail"]
 
-        conn.down = ConnectionError("GameCore_Tuner/InGame states not found.")
+        conn.down = None
+        conn.has_game_states = False  # back, at the main menu
+        again(d)
         run(d.step())
         assert state.connection["state"] == NO_GAME
 
-        conn.down = None
+        conn.has_game_states = True
         conn.hooks = -1  # the restarted game lost them
         conn.calls.clear()
+        again(d)
         run(d.step())
         assert state.connection["state"] == CONNECTED
         assert "empire" in conn.names() and "map" in conn.names()
         assert state.panels  # same game: the agent's panel is still there
 
+    def test_one_handshake_then_commands_and_no_reconnecting(self, tmp_path):
+        """FakeConn has no connect/reconnect/disconnect: the daemon keeps the
+        one connection and only ever refreshes the state list on it."""
+        d, conn, _ = make_daemon(tmp_path)
+        for _ in range(5):
+            run(d.step())
+        assert conn.handshakes == 1 and d.game_contacts == 1
+
     def test_a_lua_error_on_the_tick_means_no_game_yet(self, tmp_path):
         d, conn, state = make_daemon(tmp_path)
-        conn.down = LuaError("ERR:Runtime Error: Game is nil")
+        conn.replies["tick"] = LuaError("ERR:Runtime Error: Game is nil")
         run(d.step())
         assert state.connection["state"] == NO_GAME
 
@@ -639,6 +904,182 @@ class TestDaemon:
     def test_game_id_matches_the_telemetry_scheme(self):
         assert game_id("CIVILIZATION_NETHERLANDS", "17") == ("netherlands", 17)
         assert game_id("CIVILIZATION_../X", "nil") == ("..-x".lstrip("."), 0)
+
+
+class TestLeavingAStartingGameAlone:
+    """The daemon crashed Civ VI at start-up by handshaking with it every few
+    seconds from the moment the tuner port opened. These hold it back."""
+
+    def daemon(self, tmp_path, status, **kw):
+        self.status = status
+        return make_daemon(tmp_path, broker_status=lambda: self.status, **kw)
+
+    def steps(self, d, n=6):
+        return [run(d.step()) for _ in range(n)]
+
+    def test_no_broker_nothing_is_sent(self, tmp_path):
+        d, conn, state = self.daemon(tmp_path, None)
+        waits = self.steps(d)
+        assert conn.handshakes == 0 and conn.calls == []
+        assert state.connection["state"] == WAITING
+        assert "civ-mcp-broker" in state.connection["detail"]
+        assert set(waits) == {3.0}
+
+    def test_broker_without_a_game_nothing_is_sent(self, tmp_path):
+        d, conn, state = self.daemon(tmp_path, {"game": False, "game_for": None})
+        self.steps(d)
+        assert conn.handshakes == 0 and conn.calls == []
+        assert "Waiting for Civilization VI to start" in state.connection["detail"]
+        assert state.connection["via_broker"] is True
+
+    @pytest.mark.parametrize("held", [0.0, 2.0, 14.9, 29.0])
+    def test_nothing_is_sent_while_the_game_is_starting(self, tmp_path, held):
+        d, conn, state = self.daemon(
+            tmp_path, {"game": True, "game_for": held, "settle": 30.0}
+        )
+        waits = self.steps(d, 10)
+        assert conn.handshakes == 0 and conn.calls == []
+        assert state.connection["state"] == WAITING
+        assert "is starting" in state.connection["detail"]
+        assert all(0 < w <= 3.0 for w in waits)
+
+    def test_the_longer_settle_wins(self, tmp_path):
+        # The daemon's own settle is longer than the broker's ...
+        d, conn, _ = self.daemon(
+            tmp_path, {"game": True, "game_for": 20.0, "settle": 5.0}, settle=45.0
+        )
+        self.steps(d)
+        assert conn.handshakes == 0
+        # ... and the broker's longer than the daemon's.
+        d, conn, _ = self.daemon(
+            tmp_path, {"game": True, "game_for": 20.0, "settle": 30.0}, settle=0.0
+        )
+        self.steps(d)
+        assert conn.handshakes == 0
+        # A broker too old to say how long it has held the game: wait.
+        d, conn, _ = self.daemon(tmp_path, {"game": True})
+        self.steps(d)
+        assert conn.handshakes == 0
+
+    def test_at_the_menu_one_handshake_per_interval_and_no_commands(self, tmp_path):
+        d, conn, state = self.daemon(
+            tmp_path, {"game": True, "game_for": 31.0, "settle": 30.0}
+        )
+        conn.has_game_states = False
+        self.steps(d, 12)  # about half a minute of polling at this cadence
+        assert conn.handshakes == 1 and conn.calls == []
+        assert state.connection["state"] == NO_GAME
+        again(d)  # fifteen seconds on
+        self.steps(d, 12)
+        assert conn.handshakes == 2 and conn.calls == []
+        assert "hooks" not in conn.names()  # the hook install cannot fire here
+
+    def test_the_handshake_interval_is_fifteen_seconds(self, tmp_path, monkeypatch):
+        from civ_mcp.copilot import daemon as daemon_mod
+
+        assert daemon_mod.MENU_HANDSHAKE_SECONDS == 15.0
+        clock = [1000.0]
+        monkeypatch.setattr(daemon_mod.time, "monotonic", lambda: clock[0])
+        d, conn, _ = self.daemon(
+            tmp_path, {"game": True, "game_for": 31.0, "settle": 30.0}
+        )
+        conn.has_game_states = False
+        for _ in range(60):  # two minutes, a step every two seconds
+            run(d.step())
+            clock[0] += 2.0
+        assert conn.handshakes == 8  # at 0, 16, 32, ... seconds
+
+    def test_a_loaded_game_is_read_after_one_handshake(self, tmp_path):
+        d, conn, state = self.daemon(
+            tmp_path, {"game": True, "game_for": 300.0, "settle": 30.0}
+        )
+        run(d.step())
+        assert conn.handshakes == 1
+        assert conn.names()[:2] == ["tick", "hooks"]
+        assert state.connection["state"] == CONNECTED and state.brief["turn"] == 206
+        # Once reading, the broker is not asked again and no more handshakes.
+        self.status = None
+        self.steps(d)
+        assert conn.handshakes == 1 and state.connection["state"] == CONNECTED
+
+    def test_a_game_that_has_just_loaded_gets_a_moment(self, tmp_path, monkeypatch):
+        from civ_mcp.copilot import daemon as daemon_mod
+
+        slept = []
+
+        async def fake_sleep(seconds):
+            slept.append(seconds)
+
+        monkeypatch.setattr(daemon_mod.asyncio, "sleep", fake_sleep)
+        d, conn, _ = self.daemon(
+            tmp_path,
+            {"game": True, "game_for": 300.0, "settle": 30.0},
+            loaded_settle=5.0,
+        )
+        run(d.step())
+        assert slept == [5.0] and conn.names()[0] == "tick"
+
+    def test_failures_back_off_exponentially(self, tmp_path, monkeypatch):
+        from civ_mcp.copilot import daemon as daemon_mod
+
+        clock = [1000.0]
+        monkeypatch.setattr(daemon_mod.time, "monotonic", lambda: clock[0])
+        d, conn, _ = make_daemon(tmp_path)  # talking to the game directly
+        conn.down = ConnectionError("gone")
+        waits = []
+        for _ in range(7):
+            waits.append(run(d.step()))
+            clock[0] += waits[-1]
+        assert waits == [5.0, 10.0, 20.0, 40.0, 60.0, 60.0, 60.0]
+        assert conn.handshakes == 7  # one attempt per wait, never more
+        conn.down = None
+        clock[0] += 60
+        run(d.step())
+        conn.down = ConnectionError("gone again")
+        assert run(d.step()) == 5.0  # success reset the backoff
+
+    def test_backoff_holds_the_handshake_but_not_the_status_poll(
+        self, tmp_path, monkeypatch
+    ):
+        from civ_mcp.copilot import daemon as daemon_mod
+
+        clock = [1000.0]
+        monkeypatch.setattr(daemon_mod.time, "monotonic", lambda: clock[0])
+        d, conn, _ = self.daemon(
+            tmp_path, {"game": True, "game_for": 300.0, "settle": 30.0}
+        )
+        conn.down = ConnectionError("handshake closed")
+        for _ in range(40):  # two minutes
+            clock[0] += run(d.step())
+        # Attempts at 0 s, then after 5, 10, 20, 40 and 60 s waits.
+        assert conn.handshakes == 5
+        assert conn.calls == []
+
+    def test_when_the_game_dies_the_daemon_goes_back_to_asking_the_broker(
+        self, tmp_path
+    ):
+        d, conn, state = self.daemon(
+            tmp_path, {"game": True, "game_for": 300.0, "settle": 30.0}
+        )
+        run(d.step())
+        conn.down = ConnectionError("Connection lost")
+        self.status = {"game": False, "game_for": None}
+        run(d.step())  # the failing tick
+        before = conn.handshakes
+        conn.calls.clear()
+        self.steps(d, 8)
+        assert conn.handshakes == before and conn.calls == []
+        assert state.connection["state"] == WAITING
+        # The game is relaunched: left alone, then approached once.
+        conn.down = None
+        self.status = {"game": True, "game_for": 4.0, "settle": 30.0}
+        self.steps(d, 8)
+        assert conn.handshakes == before and conn.calls == []
+        self.status = {"game": True, "game_for": 31.0, "settle": 30.0}
+        again(d)
+        run(d.step())
+        assert conn.handshakes == before + 1
+        assert state.connection["state"] == CONNECTED
 
 
 # ---------------------------------------------------------------------------
@@ -737,18 +1178,13 @@ class TestHttpApi:
         css = (STATIC_DIR / "copilot.css").read_text(encoding="utf-8")
         js = (STATIC_DIR / "copilot.js").read_text(encoding="utf-8")
         refs = set(re.findall(r'(?:href|src)="(/static/[^"]+)"', html))
-        refs |= {f"/static/{u}" for u in re.findall(r'url\("([^")]+)"\)', css)}
-        refs |= set(re.findall(r'"(/static/[\w./-]+\.\w+)"', js))
-        registry = json.loads((STATIC_DIR / "civs.json").read_text(encoding="utf-8"))
-        symbols = {c["symbol"] for c in registry["civs"].values() if c["symbol"]}
-        portraits = {
-            leader["portrait"]
-            for leader in registry["leaders"].values()
-            if leader["portrait"]
+        refs |= {
+            f"/static/{u}"
+            for u in re.findall(r'url\("([^")]+)"\)', css)
+            if not u.startswith("data:")
         }
-        refs |= {f"/static/images/civs/{name}" for name in symbols}
-        refs |= {f"/static/images/leaders/{name}" for name in portraits}
-        assert len(refs) > 120 and "/static/fonts/lora-500-latin.woff2" in refs
+        refs |= set(re.findall(r'"(/static/[\w./-]+\.\w+)"', js))
+        assert len(refs) >= 10 and "/static/fonts/lora-500-latin.woff2" in refs
         for ref in sorted(refs):
             assert (STATIC_DIR / ref.removeprefix("/static/")).is_file(), ref
             assert api.get(ref).status_code == 200, ref
@@ -762,21 +1198,31 @@ class TestHttpApi:
         assert all(e.startswith("/static/fonts/OFL-") for e in extra), extra
         assert len(extra) == 4  # one licence text per typeface
 
+    def test_no_artwork_is_in_the_package(self):
+        packaged = [f.name for f in STATIC_DIR.rglob("*") if f.is_file()]
+        assert not [n for n in packaged if n.endswith((".webp", ".png", ".jpg"))]
+        assert not (STATIC_DIR / "images").exists()
+
     def test_every_icon_the_page_draws_is_in_the_sprite(self, api):
         js = (STATIC_DIR / "copilot.js").read_text(encoding="utf-8")
         sprite = (STATIC_DIR / "icons.js").read_text(encoding="utf-8")
         icons = json.loads(sprite[sprite.index("const ICONS = ") + 14 :].rstrip(";\n"))
-        used = set(re.findall(r'icon\(\s*"([a-z0-9-]+)"', js))
-        used |= set(re.findall(r'\["([a-z0-9-]+)", (?:"\w+"|null)\]', js))
-        assert len(used) >= 20 and used <= set(icons), used - set(icons)
-        assert set(icons) <= used, set(icons) - used  # no unused icons shipped
+        called = set(re.findall(r'icon\(\s*"([a-z0-9-]+)"', js))
+        assert len(called) >= 10 and called <= set(icons), called - set(icons)
+        unused = {name for name in icons if f'"{name}"' not in js}
+        assert not unused  # no icon is shipped that the page never names
         assert "ISC License" in sprite
         # Every domain the brief can name has a glyph on the page.
         named = set(re.findall(r'icon="(\w+)"', BRIEF_SOURCE))
         named |= {v for _, v in brief_mod._BLOCKER_ICONS}
-        named |= set(brief_mod._WARNING_ICONS.values())
+        named |= set(brief_mod._FINDING_ICONS.values()) | {"victory"}
         row_glyphs = js[js.index("const ROW_GLYPH") : js.index("const TASK_GLYPH")]
         assert named and all(f"{name}:" in row_glyphs for name in named), named
+        # Every total in the glance block is a key the brief provides.
+        glance = js[js.index("const GLANCE") : js.index("function icon(")]
+        keys = set(re.findall(r'\["(\w+)", "', glance))
+        provided = brief_mod.glance_from_overview(lq.parse_overview_response(OVERVIEW))
+        assert keys and keys <= set(provided)
 
     def test_leader_and_civ_lookup_matches_the_site(self):
         registry = json.loads((STATIC_DIR / "civs.json").read_text(encoding="utf-8"))
@@ -788,7 +1234,7 @@ class TestHttpApi:
         assert "eleanor of aquitaine|france" in registry["leaders"]
         assert "eleanor of aquitaine|england" in registry["leaders"]
 
-    def test_the_wheel_ships_the_page(self, tmp_path):
+    def test_the_wheel_ships_the_page_and_no_artwork(self, tmp_path):
         uv = shutil.which("uv")
         if uv is None:
             pytest.skip("uv is not on PATH")
@@ -798,8 +1244,7 @@ class TestHttpApi:
             capture_output=True,
             text=True,
         )
-        if built.returncode != 0:
-            pytest.skip(f"could not build a wheel here: {built.stderr[-300:]}")
+        assert built.returncode == 0, built.stderr
         (wheel,) = tmp_path.glob("*.whl")
         with zipfile.ZipFile(wheel) as z:
             packed = set(z.namelist())
@@ -807,10 +1252,89 @@ class TestHttpApi:
             if f.is_file():
                 name = "civ_mcp/copilot/static/" + f.relative_to(STATIC_DIR).as_posix()
                 assert name in packed, name
-        assert wheel.stat().st_size < 3_000_000  # the page adds about 1.6 MB
+        assert not [n for n in packed if n.endswith((".webp", ".png", ".jpg"))]
+        assert not [n for n in packed if "/static/images/" in n]
+        assert wheel.stat().st_size < 800_000  # fonts and icons add about 0.2 MB
 
     def test_health(self, api):
         assert api.get("/api/health").json()["service"] == "civ-mcp-copilot"
+
+
+def artwork(tmp_path) -> Path:
+    """A folder laid out like web/public/images, with two real names."""
+    for kind, name in (("leaders", "wilhelmina.webp"), ("civs", "netherlands.webp")):
+        (tmp_path / kind).mkdir(exist_ok=True)
+        (tmp_path / kind / name).write_bytes(b"RIFF" + kind.encode())
+    (tmp_path / "secret.txt").write_text("not for serving")
+    (tmp_path / "leaders" / "notes.txt").write_text("nor this")
+    return tmp_path
+
+
+class TestArtwork:
+    def client(self) -> TestClient:
+        return TestClient(create_app(DisplayState()), base_url=BASE)
+
+    def test_served_from_the_override_folder(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CIV_MCP_COPILOT_IMAGES", str(artwork(tmp_path)))
+        c = self.client()
+        assert c.get("/api/health").json()["artwork"] is True
+        r = c.get("/static/images/leaders/wilhelmina.webp")
+        assert r.status_code == 200 and r.content == b"RIFFleaders"
+        assert c.get("/static/images/civs/netherlands.webp").content == b"RIFFcivs"
+        # A name the registry knows, but the folder does not hold.
+        assert c.get("/static/images/civs/egypt.webp").status_code == 404
+
+    def test_served_from_a_source_checkout_by_default(self, monkeypatch):
+        monkeypatch.delenv("CIV_MCP_COPILOT_IMAGES", raising=False)
+        checkout = STATIC_DIR.parents[3] / "web" / "public" / "images"
+        if not (checkout / "leaders").is_dir():
+            pytest.skip("not running from a checkout with web/public/images")
+        assert app_mod.images_dir() == checkout
+        c = self.client()
+        r = c.get("/static/images/leaders/wilhelmina.webp")
+        assert r.status_code == 200 and r.content[:4] == b"RIFF"
+        assert r.content == (checkout / "leaders" / "wilhelmina.webp").read_bytes()
+
+    def test_missing_folder_is_a_clean_404(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CIV_MCP_COPILOT_IMAGES", str(tmp_path / "nowhere"))
+        assert app_mod.images_dir() is None
+        c = self.client()
+        assert c.get("/api/health").json()["artwork"] is False
+        r = c.get("/static/images/leaders/wilhelmina.webp")
+        assert r.status_code == 404 and r.json() == {"error": "No such image."}
+        # A folder without both subfolders does not count either.
+        (tmp_path / "half" / "civs").mkdir(parents=True)
+        monkeypatch.setenv("CIV_MCP_COPILOT_IMAGES", str(tmp_path / "half"))
+        assert app_mod.images_dir() is None
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/static/images/leaders/notes.txt",  # in the folder, not in the registry
+            "/static/images/leaders/..%2Fsecret.txt",
+            "/static/images/leaders/%2e%2e%2fsecret.txt",
+            "/static/images/leaders/..%5Csecret.txt",
+            "/static/images/../secret.txt",
+            "/static/images/%2e%2e/secret.txt",
+            "/static/images/secret.txt",
+            "/static/images/other/wilhelmina.webp",  # not a kind we serve
+            "/static/images/civs/wilhelmina.webp",  # right name, wrong kind
+            "/static/images/leaders/wilhelmina.webp%00.txt",
+            "/static/images/leaders/C:%5CWindows%5Cwin.ini",
+        ],
+    )
+    def test_only_registered_names_are_served(self, tmp_path, monkeypatch, path):
+        monkeypatch.setenv("CIV_MCP_COPILOT_IMAGES", str(artwork(tmp_path)))
+        r = self.client().get(path)
+        assert r.status_code == 404, path
+        assert b"not for serving" not in r.content and b"nor this" not in r.content
+
+    def test_every_served_name_comes_from_the_lookup(self):
+        names = app_mod.known_images()
+        assert "wilhelmina.webp" in names["leaders"]
+        assert "netherlands.webp" in names["civs"]
+        for kind in names.values():
+            assert all(re.fullmatch(r"[a-z0-9-]+\.webp", n) for n in kind)
 
     def test_state_before_any_game(self, api):
         s = api.get("/api/state").json()
@@ -1357,3 +1881,126 @@ def test_lifted_turn_checks_are_the_ones_end_turn_uses():
 
     blockers = run(turn_checks.read_end_turn_blockers(GameState(Conn())))
     assert blockers == [("ENDTURN_BLOCKING_UNITS", "Command Units")]
+
+
+def test_recovery_respects_lifecycle_permission():
+    env = {"CIV_MCP_COPILOT": "1", "CIV_MCP_AUTO_RECOVER": "1"}
+    assert not settings.auto_recover_enabled(env)
+    env["CIV_MCP_COPILOT_ALLOW"] = "lifecycle"
+    assert settings.auto_recover_enabled(env)
+    env["CIV_MCP_AUTO_RECOVER"] = "0"
+    assert not settings.auto_recover_enabled(env)
+
+
+@pytest.mark.parametrize("bind,host", [("0.0.0.0", "127.0.0.1"), ("::", "::1")])
+def test_client_uses_loopback_for_wildcards(bind, host, monkeypatch):
+    from civ_mcp.copilot import client
+
+    monkeypatch.setenv(settings.COPILOT_HOST_ENV, bind)
+    assert client._client_endpoint()[0] == host
+    assert host in client.base_url()
+
+
+def test_failed_save_does_not_change_orders(tmp_path, monkeypatch):
+    d, _, state = make_daemon(tmp_path)
+    run(d.step())
+    before = d.orders.autonomy.copy()
+
+    def fail(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(orders_mod, "save_orders", fail)
+    with pytest.raises(OSError):
+        d.set_autonomy("scouts", "off")
+    assert d.orders.autonomy == before == state.orders["autonomy"]
+
+
+def test_first_gather_at_clock_zero_and_wrapped_threat(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "civ_mcp.copilot.daemon.time", SimpleNamespace(monotonic=lambda: 0)
+    )
+    d, conn, _ = make_daemon(tmp_path)
+    conn.replies["empire"] = [x.replace("Amsterdam|61", "Amsterdam|0") for x in EMPIRE]
+    conn.replies["threats"] = [conn.replies["threats"][0].replace("63,34", "83,34")]
+    run(d.step())
+    assert conn.names()[:2] == ["tick", "hooks"]
+    assert d.brief.threats[0].distance == 1
+
+
+@pytest.mark.parametrize("reply", [EMPIRE[:-1], EMPIRE, LuaError("loading")])
+def test_bad_read_after_game_change_keeps_previous_identity(tmp_path, reply):
+    d, conn, state = make_daemon(tmp_path)
+    run(d.step())
+    old = state.game.copy()
+    state.show_panel("advice", "Plan", "Keep this")
+    conn.replies["tick"] = ["TICK|206|0|222|1|1|0"]
+    conn.replies["empire"] = reply
+    run(d.step())
+    assert state.game == old and state.panels and d._turn is None
+    conn.calls.clear()
+    run(d.step())
+    assert conn.names() == ["tick"]
+    conn.replies["empire"] = EMPIRE[:-1] + ["EMPIRE_END|222|84"]
+    d._failed_at = float("-inf")
+    run(d.step())
+    assert state.game["seed"] == 222 and not state.panels
+
+
+def test_truncated_map_retried_in_same_turn(tmp_path):
+    d, conn, state = make_daemon(tmp_path)
+    conn.replies["map"] = MAP[:-1]
+    run(d.step())
+    assert state.map is None
+    conn.replies["map"] = MAP
+    run(d.step())
+    assert conn.names().count("map") == 1
+    d._failed_at = float("-inf")
+    run(d.step())
+    assert state.map and conn.names().count("map") == 2
+
+
+def test_refresh_during_gather_is_preserved(tmp_path, monkeypatch):
+    d, conn, _ = make_daemon(tmp_path)
+    original = d.builder.gather
+
+    async def request_during_read(*args, **kwargs):
+        d.request_refresh()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(d.builder, "gather", request_during_read)
+    run(d.step())
+    run(d.step())
+    assert conn.names().count("map") == 2
+
+
+@pytest.mark.parametrize(
+    "query,card_id",
+    [
+        ("overview", "empire"),
+        ("trade", "trade"),
+        ("rivals", "empire"),
+        ("blockers", "blockers"),
+    ],
+)
+def test_failed_checks_are_not_quiet(query, card_id):
+    conn = FakeConn()
+    conn.replies["empire"] = [
+        x.replace("TURN|206", "TURN|210") for x in EMPIRE[:3] + EMPIRE[-2:]
+    ]
+    conn.replies["overview"] = [OVERVIEW[0].replace("-10.0", "10.0")]
+    conn.replies[query] = [] if query in ("blockers", "trade") else LuaError("oops")
+    b = run(BriefBuilder(GameState(conn)).gather())
+    assert b.card(card_id).status == "unavailable"
+    assert any(not t.ok for t in b.timings)
+    if query == "blockers":
+        assert run(turn_checks.read_end_turn_blockers(GameState(conn))) == []
+
+
+def test_no_military_claim_between_comparisons():
+    conn = FakeConn()
+    conn.replies["empire"] = EMPIRE[:3] + EMPIRE[-2:]
+    conn.replies["overview"] = [OVERVIEW[0].replace("-10.0", "10.0")]
+    b = run(BriefBuilder(GameState(conn)).gather())
+    assert "military" not in b.card("empire").summary

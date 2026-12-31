@@ -50,6 +50,7 @@ const HUE = {
   goldMetal: "#CBB173",
   marine: "#4D9B93",
   tourism: "#B57466",
+  faith: "#6480A0",
 };
 
 // What a card is about: [icon, hue]. The site's own choice where it has one.
@@ -83,6 +84,19 @@ const TASK_GLYPH = {
   popups: ["square-x", "favor"],
   end_turn: ["skip-forward", "goldMetal"],
 };
+
+// The empire totals, with the site's labels, order, number format and
+// glyph per yield (web/src/components/agent-overview.tsx).
+const GLANCE = [
+  ["science", "Science", "flask-conical", "science", "/t"],
+  ["culture", "Culture", "palette", "culture", "/t"],
+  ["gold", "Gold", "coins", "gold", ""],
+  ["gold_per_turn", "Gold/t", "coins", "gold", "/t"],
+  ["faith", "Faith", "flame", "faith", ""],
+  ["favor", "Favor", "globe", "favor", ""],
+  ["cities", "Cities", "building-2", "growth", ""],
+  ["population", "Pop", "users", "growth", ""],
+];
 
 function icon(name, hue, small) {
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -119,22 +133,33 @@ const findCiv = (name) => registry.civs[norm(name)] || null;
 const findLeader = (leader, civ) =>
   registry.leaders[`${norm(leader)}|${norm(civ)}`] || registry.leaders[norm(leader)] || null;
 
+// The artwork is not in the package: the daemon serves it from a checkout of
+// the website when it has one. When it has none the first image fails, and
+// from then on the page draws the site's coloured disc in its place.
+let artwork = true;
+
+function withFallback(img, fallback) {
+  img.addEventListener("error", () => {
+    artwork = false;
+    img.replaceWith(fallback());
+  });
+  return img;
+}
+
 function civSymbol(name, colors) {
   const civ = findCiv(name);
-  if (civ && civ.symbol) {
-    return h("img", { class: "symbol", src: `/static/images/civs/${civ.symbol}`, alt: "" });
-  }
   const c = colors || (civ && civ.colors) || UNKNOWN_COLORS;
-  return h("span", { class: "symbol swatch", style: `background:${c[0]};border-color:${c[1]}` });
+  const disc = () => h("span", { class: "symbol swatch", style: `background:${c[0]};border-color:${c[1]}` });
+  if (!artwork || !civ || !civ.symbol) return disc();
+  return withFallback(h("img", { class: "symbol", src: `/static/images/civs/${civ.symbol}`, alt: "" }), disc);
 }
 
 function leaderPortrait(leader, civ) {
   const found = findLeader(leader, civ);
-  if (found && found.portrait) {
-    return h("img", { class: "portrait", src: `/static/images/leaders/${found.portrait}`, alt: "" });
-  }
-  const c = findCiv(civ);
-  return h("span", { class: "portrait", style: `background:${c ? c.colors[0] : "#7A7269"}` });
+  const c = (found && found.colors) || (findCiv(civ) || {}).colors || UNKNOWN_COLORS;
+  const disc = () => h("span", { class: "portrait disc", style: `background:${c[0]};border-color:${c[1]}` });
+  if (!artwork || !found || !found.portrait) return disc();
+  return withFallback(h("img", { class: "portrait", src: `/static/images/leaders/${found.portrait}`, alt: "" }), disc);
 }
 
 // ── A small, safe subset of Markdown: paragraphs, "- " lists, **bold**, and
@@ -286,6 +311,79 @@ function drawWaiting(box, c) {
 }
 
 const cardSigs = {};
+const fmt = (n) => Number(n).toLocaleString("en-US", { maximumFractionDigits: 1 });
+const signed = (n) => (n > 0 ? "+" : n < 0 ? "\u2212" : "") + fmt(Math.abs(n));
+
+// "Empire at a glance": the totals, then your cities. It sits under the
+// brief and takes only the room the brief leaves (see fitGlance).
+function glanceCard(brief) {
+  const g = brief.glance;
+  const cities = brief.cities || [];
+  if (!g && !cities.length) return null;
+  const body = h("div", { class: "body" });
+  if (g) {
+    const cells = h("dl", { class: "cells" });
+    for (const [key, label, glyph, hue, suffix] of GLANCE) {
+      const value = [(key === "gold_per_turn" ? signed(g[key]) : fmt(g[key])) + suffix];
+      if (key === "favor" && g.favor_per_turn) {
+        value.push(h("span", { class: g.favor_per_turn > 0 ? "delta gain" : "delta loss" }, `${signed(g.favor_per_turn)}/t`));
+      }
+      cells.append(h("div", null, icon(glyph, hue), h("dt", { class: "meta" }, label), h("dd", { class: "num" }, value)));
+    }
+    body.append(cells);
+  }
+  if (cities.length) {
+    const table = h("table", { class: "cities" },
+      h("thead", null, h("tr", null,
+        h("th", { scope: "col" }, "City"),
+        h("th", { scope: "col", class: "r" }, "Pop"),
+        h("th", { scope: "col" }, "Building"),
+        h("th", { scope: "col", class: "r" }, "Turns"))));
+    const tbody = h("tbody");
+    for (const c of cities) {
+      tbody.append(h("tr", null,
+        h("td", null, c.name, c.capital ? h("span", { class: "meta" }, " capital") : null),
+        h("td", { class: "r num" }, c.population),
+        h("td", { class: c.producing ? null : "idle" }, c.producing || "Nothing"),
+        h("td", { class: "r num" }, c.turns_left >= 0 ? c.turns_left : "")));
+    }
+    table.append(tbody, h("tfoot", { hidden: true }, h("tr", null, h("td", { colspan: 4, class: "meta" }))));
+    body.append(table);
+  }
+  return h("article", { class: "card glance", id: "glance" },
+    h("header", null,
+      icon("globe", "marine", true),
+      h("h3", null, "Empire at a glance"),
+      g ? h("span", { class: "chip" }, `Score ${fmt(g.score)}`) : null),
+    body);
+}
+
+// Give the glance block exactly the room the brief leaves: drop city rows
+// from the bottom, then the table, then the whole block. The brief itself
+// is never squeezed for it.
+function fitGlance() {
+  const stack = $("brief");
+  const card = $("glance");
+  if (!card) return;
+  card.hidden = false; // measure with it in place
+  const over = () => stack.scrollHeight > stack.clientHeight + 1;
+  const table = card.querySelector("table.cities");
+  if (table) {
+    const rows = [...table.tBodies[0].rows];
+    const foot = table.tFoot;
+    rows.forEach((r) => { r.hidden = false; });
+    foot.hidden = true;
+    table.hidden = false;
+    let shown = rows.length;
+    while (over() && shown > 0) {
+      rows[--shown].hidden = true;
+      foot.hidden = false;
+      foot.rows[0].cells[0].textContent = `and ${plural(rows.length - shown, "more city", "more cities")}`;
+    }
+    if (shown < 3 && shown < rows.length) table.hidden = true; // a stub of a list says nothing
+  }
+  if (over()) card.hidden = true;
+}
 
 function drawBrief(s) {
   const box = $("brief");
@@ -308,7 +406,7 @@ function drawBrief(s) {
     const glyph = CARD_GLYPH[card.id] || ["circle-dashed", null];
     const el = h("article", { class: "card" },
       h("header", null,
-        icon(glyph[0], glyph[1]),
+        icon(glyph[0], glyph[1], true),
         h("h3", null, card.title),
         h("span", { class: card.id === "blockers" ? "chip active" : "chip" }, card.summary.replace(/\.$/, ""))),
       h("div", { class: "body" }, rows(card.items)));
@@ -321,6 +419,7 @@ function drawBrief(s) {
   for (const card of rest) cardSigs[card.id] = "quiet";
 
   if (rest.length) {
+    const incomplete = rest.some((card) => card.status !== "quiet");
     const list = h("ul", { class: "quiet" });
     for (const card of rest) {
       const bad = card.status === "unavailable";
@@ -335,12 +434,16 @@ function drawBrief(s) {
     box.append(
       h("article", { class: "card" },
         h("header", null,
-          icon("check", "#8FB09E"),
-          h("h3", null, loud.length ? "Nothing needed" : "Nothing needs you right now"),
+          incomplete ? icon("triangle-alert", "gold", true) : icon("check", "#8FB09E", true),
+          h("h3", null, incomplete ? "Some checks are unavailable" : loud.length ? "Nothing needed" : "Nothing needs you right now"),
           h("span", { class: "chip" }, plural(rest.length, "check"))),
         h("div", { class: "body" }, list)),
     );
   }
+
+  const glance = glanceCard(brief);
+  if (glance) box.append(glance);
+  fitGlance();
 }
 
 // ── Advice from the agent: pinned recommendations, then panels ──
@@ -352,7 +455,7 @@ function drawAdvice(s) {
     const left = r.turns_left <= 1 ? "last turn" : `${r.turns_left} turns left`;
     box.append(
       h("article", { class: "card" },
-        h("header", null, icon("pin", "goldMetal"), h("h3", null, r.title), h("span", { class: "chip active" }, left)),
+        h("header", null, icon("pin", "goldMetal", true), h("h3", null, r.title), h("span", { class: "chip active" }, left)),
         r.body ? h("div", { class: "body" }, prose(r.body)) : null),
     );
   }
@@ -363,7 +466,7 @@ function drawAdvice(s) {
     box.append(
       h("article", { class: "card" },
         h("header", null,
-          icon("message-square-text", "marine"),
+          icon("message-square-text", "marine", true),
           h("h3", null, p.title),
           p.turn != null ? h("span", { class: "chip" }, `turn ${p.turn}`) : null),
         body),
@@ -419,7 +522,7 @@ function drawOrders(s) {
 // ── Map ──
 // Conventions from the site's strategic map (web/src/lib/hex-geometry.ts,
 // terrain-colors.ts, strategic-map.tsx): pointy-top hexes on an odd-row
-// offset grid with y = 0 at the bottom, terrain fill, territory tinted with
+// offset grid with y increasing south from the top, terrain fill, territory tinted with
 // the civ's primary colour at 30%, borders in its secondary colour, cities
 // as a secondary-colour disc ringed in the primary.
 
@@ -436,7 +539,7 @@ const TERRITORY_ALPHA = 0.3;
 const FOG_ALPHA = 0.5;
 const NEIGHBORS_EVEN = [[1, 0], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1]];
 const NEIGHBORS_ODD = [[1, 0], [1, 1], [0, 1], [-1, 0], [0, -1], [1, -1]];
-const EDGE_VERTICES = [[1, 2], [0, 1], [5, 0], [4, 5], [3, 4], [2, 3]];
+const EDGE_VERTICES = [[1, 2], [2, 3], [3, 4], [4, 5], [5, 0], [0, 1]];
 const FALLBACK_COLORS = [
   ["#4A90A4", "#F9F9F9"], ["#9B59B6", "#F9F9F9"], ["#C4785C", "#181818"],
   ["#7A9B8A", "#181818"], ["#CEC255", "#181818"], ["#B57466", "#F9F9F9"],
@@ -450,6 +553,47 @@ const MAP_FONT = '"Albert Sans", "Albert Sans Fallback", system-ui, sans-serif';
 let mapData = null;
 let mapRev = -1;
 let lastState = null;
+let mapGeom = null; // how the last draw laid the map out, for the tooltip
+
+// A city's name on hover or tap, as the site's map shows it: the name, then
+// whose it is and its size. The tip stays inside the map frame.
+function watchMapPointer() {
+  const frame = $("map-frame");
+  const tip = $("map-tip");
+  const hide = () => { tip.hidden = true; };
+  const show = (e) => {
+    if (!mapData || !mapGeom) return hide();
+    const r = frame.getBoundingClientRect();
+    const px = e.clientX - r.left;
+    const py = e.clientY - r.top;
+    let best = null;
+    let bestD = Infinity;
+    for (const c of mapData.cities) {
+      if (!mapGeom.inView(c.x, c.y)) continue;
+      const [cx, cy] = mapGeom.center(c.x, c.y);
+      const d = Math.hypot(px - cx, py - cy);
+      if (d < bestD && d <= Math.max(mapGeom.size, mapGeom.cityRadius(c) + 4)) {
+        best = c;
+        bestD = d;
+      }
+    }
+    if (!best) return hide();
+    const owner = mapData.players.find((p) => p.slot === best.slot);
+    const whose = !owner ? "" : owner.kind === "me" ? "Your city" : owner.kind === "minor" ? "City-state" : owner.name;
+    tip.replaceChildren(
+      h("strong", null, best.name),
+      h("span", null, [whose, `Pop ${best.population}`].filter(Boolean).join(" \u00b7 ")),
+    );
+    tip.hidden = false;
+    const [cx, cy] = mapGeom.center(best.x, best.y);
+    const x = Math.min(Math.max(cx + 12, 4), frame.clientWidth - tip.offsetWidth - 4);
+    const y = Math.min(Math.max(cy - tip.offsetHeight - 10, 4), frame.clientHeight - tip.offsetHeight - 4);
+    tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  };
+  frame.addEventListener("pointermove", show);
+  frame.addEventListener("pointerdown", show);
+  frame.addEventListener("pointerleave", hide);
+}
 
 function playerColors(map) {
   const out = { "*": UNKNOWN_COLORS };
@@ -532,7 +676,7 @@ function drawMap() {
   const offY = (H - size * (1.5 * rowsN + 0.5)) / 2;
   const center = (x, y) => [
     offX + SQRT3 * size * (x - x0 + 0.5 * (y & 1)) + (SQRT3 * size) / 2,
-    offY + 1.5 * size * (y1 - y) + size,
+    offY + 1.5 * size * (y - y0) + size,
   ];
   const verts = (cx, cy, r) => {
     const hw = (SQRT3 / 2) * r;
@@ -594,13 +738,14 @@ function drawMap() {
   }
 
   const inView = (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
+  const me = map.players.find((p) => p.kind === "me");
+  const cityRadius = (c) => Math.min(size * 0.8, size * 0.35 + Math.sqrt(c.population) * size * 0.08);
   for (const c of map.cities) {
     if (!inView(c.x, c.y)) continue;
     const [cx, cy] = center(c.x, c.y);
     const col = colors[c.slot] || UNKNOWN_COLORS;
-    const r = Math.min(size * 0.8, size * 0.35 + Math.sqrt(c.population) * size * 0.08);
     g.beginPath();
-    g.arc(cx, cy, r, 0, Math.PI * 2);
+    g.arc(cx, cy, cityRadius(c), 0, Math.PI * 2);
     g.fillStyle = col[1];
     g.fill();
     g.lineWidth = Math.max(1, size * 0.18);
@@ -624,18 +769,57 @@ function drawMap() {
     g.stroke();
   }
 
-  // Tiles the co-pilot marked: its highlights, then tiles of pinned advice.
-  // Labels are set in the meta role's size so they match the page.
+  // Labels, in the meta role's size. The co-pilot's marks are placed first
+  // and always drawn; your own cities follow, capital first and then by
+  // size, and a name that would overlap one already placed is left out.
+  // Foreign cities are not labelled: hover one for its name.
   const marks = [];
   if (s) {
     for (const r of s.recommendations) for (const t of r.tiles) marks.push({ ...t, label: t.label || r.title });
     for (const t of s.highlights) marks.push(t);
   }
-  g.font = `600 ${0.8125 * rem}px ${MAP_FONT}`;
+  const labelPx = 0.8125 * rem;
+  g.font = `600 ${labelPx}px ${MAP_FONT}`;
   g.textAlign = "center";
-  g.textBaseline = "bottom";
-  for (const m of marks) {
-    if (m.x >= map.width || m.y >= map.height || !inView(m.x, m.y)) continue;
+  g.lineJoin = "round";
+  const placed = [];
+  const box = (text, cx, top) => {
+    const w = g.measureText(text).width + 6;
+    return [cx - w / 2, top - 1, cx + w / 2, top + labelPx + 2];
+  };
+  const clear = (b) => b[0] >= 0 && b[2] <= W && b[1] >= 0 && b[3] <= H &&
+    !placed.some((p) => b[0] < p[2] && b[2] > p[0] && b[1] < p[3] && b[3] > p[1]);
+  const write = (text, cx, top, fill) => {
+    g.textBaseline = "top";
+    g.lineWidth = 3.5;
+    g.strokeStyle = "rgba(0,0,0,0.85)";
+    g.strokeText(text, cx, top);
+    g.fillStyle = fill;
+    g.fillText(text, cx, top);
+  };
+
+  const shownMarks = marks.filter((m) => m.x < map.width && m.y < map.height && inView(m.x, m.y));
+  for (const m of shownMarks) {
+    if (!m.label) continue;
+    const [cx, cy] = center(m.x, m.y);
+    m.top = cy - size * 1.7 - labelPx;
+    placed.push(box(m.label, cx, m.top));
+  }
+
+  const mine = me ? map.cities.filter((c) => c.slot === me.slot && inView(c.x, c.y)) : [];
+  const rank = new Map(((s && s.brief && s.brief.cities) || []).map((c, i) => [`${c.x},${c.y}`, i]));
+  const order = (c) => (rank.has(`${c.x},${c.y}`) ? rank.get(`${c.x},${c.y}`) : 1000 - c.population);
+  mine.sort((a, b) => order(a) - order(b));
+  for (const c of mine) {
+    if (shownMarks.some((m) => m.x === c.x && m.y === c.y && m.label === c.name)) continue; // already named by its mark
+    const [cx, cy] = center(c.x, c.y);
+    const b = box(c.name, cx, cy + cityRadius(c) + 3);
+    if (!clear(b)) continue;
+    placed.push(b);
+    write(c.name, cx, b[1] + 1, "#F5F3EF");
+  }
+
+  for (const m of shownMarks) {
     const [cx, cy] = center(m.x, m.y);
     const col = MARK_COLORS[m.kind] || MARK_COLORS.info;
     hex(cx, cy, size * 1.5);
@@ -645,17 +829,10 @@ function drawMap() {
     g.lineWidth = Math.max(1.5, size * 0.18);
     g.strokeStyle = col;
     g.stroke();
-    if (m.label) {
-      const ty = cy - size * 1.7;
-      g.lineWidth = 3.5;
-      g.lineJoin = "round";
-      g.strokeStyle = "rgba(0,0,0,0.85)";
-      g.strokeText(m.label, cx, ty);
-      g.fillStyle = col;
-      g.fillText(m.label, cx, ty);
-    }
+    if (m.label) write(m.label, cx, m.top, col);
   }
 
+  mapGeom = { center, size, inView, cityRadius };
   drawLegend(map, colors, threats, marks);
   $("map-meta").replaceChildren(
     icon("eye-off", null, true),
@@ -663,16 +840,41 @@ function drawMap() {
   );
 }
 
-async function loadMap() {
+let pendingMap = null;
+let retryTimer;
+
+function redrawMarks() {
+  const s = lastState;
+  once("marks", [mapRev, s.highlights, s.recommendations, s.brief?.threats, s.brief?.cities], drawMap);
+}
+
+async function loadMap(request) {
   try {
-    const res = await fetch("/api/map");
+    const res = await fetch("/api/map", { cache: "no-store" });
+    if (!res.ok) throw new Error("Map unavailable");
     const data = await res.json();
+    if (request !== pendingMap) return;
+    if (data.map_rev !== lastState.map_rev) throw new Error("Map changed");
     mapData = data.map;
     mapRev = data.map_rev;
   } catch {
-    mapRev = -1; // try again on the next state event
+    if (request !== pendingMap) return;
+    retryTimer = setTimeout(() => loadMap(request), request.delay);
+    request.delay = Math.min(request.delay * 2, 30000);
     return;
   }
+  pendingMap = null;
+  redrawMarks();
+}
+
+function invalidateMap() {
+  clearTimeout(retryTimer);
+  pendingMap = null;
+  mapRev = -1;
+  mapData = null;
+  mapGeom = null;
+  drawn.marks = null;
+  $("map-tip").hidden = true;
   drawMap();
 }
 
@@ -682,11 +884,15 @@ function render(s) {
   lastState = s;
   once("conn", s.connection, () => drawConn(s));
   once("head", [s.connection.state, s.game, s.brief && [s.brief.turn, s.brief.era, s.brief.turn_active, s.brief.gathered_at]], () => drawGameHead(s));
-  once("brief", [s.connection, s.brief && s.brief.cards], () => drawBrief(s));
+  once("brief", [s.connection, s.brief && [s.brief.cards, s.brief.glance, s.brief.cities]], () => drawBrief(s));
   once("advice", [s.recommendations, s.panels], () => drawAdvice(s));
   once("orders", s.orders, () => drawOrders(s));
-  if (s.map_rev !== mapRev) loadMap();
-  else once("marks", [s.highlights, s.recommendations, s.brief && s.brief.threats], drawMap);
+  if (s.map_rev === mapRev) redrawMarks();
+  else if (pendingMap?.rev !== s.map_rev) {
+    invalidateMap();
+    pendingMap = { rev: s.map_rev, delay: 1000 };
+    loadMap(pendingMap);
+  }
 }
 
 function daemonLost() {
@@ -696,7 +902,10 @@ function daemonLost() {
 
 function start() {
   new ResizeObserver(() => drawMap()).observe($("map-frame"));
-  document.fonts.ready.then(drawMap); // canvas labels need the real face
+  new ResizeObserver(() => fitGlance()).observe($("brief"));
+  // Canvas labels and the glance block's fit both depend on the real faces.
+  document.fonts.ready.then(() => { drawMap(); fitGlance(); });
+  watchMapPointer();
   // "/?once" draws the current state and stops: for screenshots and for
   // checking the page without holding a stream open.
   if (new URLSearchParams(location.search).has("once")) {
@@ -705,6 +914,7 @@ function start() {
   }
   const es = new EventSource("/api/events");
   es.addEventListener("state", (e) => render(JSON.parse(e.data)));
+  es.onopen = invalidateMap; // revisions can repeat after a daemon restart
   es.onerror = daemonLost; // EventSource reconnects by itself
 }
 

@@ -14,7 +14,6 @@ Card status:
 from __future__ import annotations
 
 import logging
-import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
@@ -142,7 +141,13 @@ class Brief:
     turn_active: bool = True
     cards: list[BriefCard] = field(default_factory=list)
     threats: list[Threat] = field(default_factory=list)  # also drawn on the map
-    cities: list[dict[str, Any]] = field(default_factory=list)  # name, x, y
+    # Your cities, capital first then largest: name, x, y, population,
+    # capital, producing ("" when idle), turns_left (-1 when idle).
+    cities: list[dict[str, Any]] = field(default_factory=list)
+    # The empire's totals this turn, for the "at a glance" block; None when
+    # the overview could not be read. Keys: science, culture, gold,
+    # gold_per_turn, faith, favor, favor_per_turn, cities, population, score.
+    glance: dict[str, Any] | None = None
     timings: list[QueryTiming] = field(default_factory=list)
     gathered_at: float = 0.0
 
@@ -372,25 +377,117 @@ def threats_card(threats: list[Threat]) -> BriefCard:
     return card
 
 
-_SHOUT = re.compile(r"^[!\s]+")
-_HEAD = re.compile(r"^([A-Z][A-Z ]+?)(?: (?:IMMINENT|THREAT|WARNING|CRISIS))?: ")
+def _number(value: float) -> str:
+    """12, 12.5, 1,250: no trailing .0 and no sign."""
+    value = abs(value)
+    return f"{value:,.0f}" if value >= 1000 or value == int(value) else f"{value:,.1f}"
 
 
-def _plain(message: str) -> str:
-    """Take the agent-facing shouting out of an end_turn warning."""
-    text = _SHOUT.sub("", message).strip()
-    m = _HEAD.match(text)
-    if m:
-        text = text[: m.end()].capitalize() + text[m.end() :]
-    return text
+def player_message(f: turn_checks.Finding) -> tuple[str, str]:
+    """A finding in a player's words: (what is happening, what to do or "").
+
+    The same facts ``turn_checks.agent_message`` words for an agent, said
+    calmly: sentence case, no capitals for emphasis, no exclamation marks,
+    no instructions to call tools.
+    """
+    d = f.facts
+    k = f.kind
+    if k == "loyalty_crisis":
+        return (
+            f"{d['city']} is losing {_number(d['per_turn'])} loyalty a turn and is "
+            f"down to {d['loyalty']:.0f}. It revolts in about "
+            f"{plural(d['turns_left'], 'turn')}.",
+            "A governor or a garrison there would steady it.",
+        )
+    if k == "loyalty_warning":
+        return (
+            f"{d['city']} is down to {d['loyalty']:.0f} loyalty and still falling, "
+            f"{_number(d['per_turn'])} a turn.",
+            "",
+        )
+    if k == "resource_cap":
+        return (
+            f"{d['resource'].capitalize()} is full at {d['cap']}, so the "
+            f"{d['net']} a turn you gain is going to waste.",
+            "Spend some or trade it away.",
+        )
+    if k == "deficit":
+        return (
+            f"You are losing {_number(d['per_turn'])} gold a turn with "
+            f"{_number(d['gold'])} in the treasury. It runs out in about "
+            f"{plural(d['turns_left'], 'turn')}.",
+            "",
+        )
+    if k == "idle_trade":
+        return (
+            f"{plural(d['idle'], 'trade route slot')} unused",
+            "Send an idle Trader, or build one.",
+        )
+    if k == "science_rank":
+        return (
+            f"Your science, {_number(d['science'])} a turn, ranks {d['rank']} of "
+            f"{d['of']}. {d['leader']} leads with {_number(d['leader_science'])}.",
+            "",
+        )
+    if k == "military_gap":
+        return (
+            f"{d['civ']}'s army is {d['theirs'] / d['ours']:.1f} times the strength "
+            f"of yours ({d['theirs']:,} to {d['ours']:,}).",
+            "",
+        )
+    if k == "religious_imminent":
+        return (
+            f"{d['civ']}'s {d['religion']} is now the majority religion in all "
+            f"{d['total']} civilizations, which wins a religious victory.",
+            "",
+        )
+    if k == "religious_threat":
+        return (
+            f"{d['civ']}'s {d['religion']} is the majority religion in {d['count']} "
+            f"of {d['total']} civilizations, one short of a religious victory.",
+            "",
+        )
+    if k == "diplomatic_imminent":
+        return (
+            f"{d['civ']} has {d['points']} of 20 diplomatic victory points, "
+            "enough to win.",
+            "",
+        )
+    if k == "diplomatic_close":
+        return (
+            f"{d['civ']} has {d['points']} of 20 diplomatic victory points and "
+            "wins the moment it reaches 20.",
+            "Vote to take points off it at the next World Congress.",
+        )
+    if k in ("diplomatic_threat", "diplomatic_race"):
+        return (
+            f"{d['civ']} has {d['points']} of 20 diplomatic victory points.",
+            "",
+        )
+    if k == "science_imminent":
+        return (
+            f"{d['civ']} has finished {d['done']} of {d['needed']} space race "
+            "projects, one short of a science victory.",
+            "",
+        )
+    if k == "science_race":
+        return (
+            f"{d['civ']} has finished {d['done']} of {d['needed']} space race "
+            "projects.",
+            "",
+        )
+    raise ValueError(f"unknown finding kind {k!r}")
 
 
-# check_empire_warnings' event categories -> the glyph for the row.
-_WARNING_ICONS = {
-    "city": "loyalty",
-    "economy": "trade",
-    "scoreboard": "science",
-    "military": "military",
+# Which glyph a finding's row gets.
+_FINDING_ICONS = {
+    "loyalty_crisis": "loyalty",
+    "loyalty_warning": "loyalty",
+    "resource_cap": "production",
+    "deficit": "trade",
+    "idle_trade": "trade",
+    "science_rank": "science",
+    "military_gap": "military",
 }
 
 
@@ -398,77 +495,115 @@ def _tone(priority: int) -> str:
     return {1: "bad", 2: "warn"}.get(priority, "info")
 
 
-def trade_card(events: list[lq.TurnEvent]) -> BriefCard:
+def _finding_item(f: turn_checks.Finding, icon: str = "") -> BriefItem:
+    text, advice = player_message(f)
+    return BriefItem(
+        text,
+        advice,
+        tone=_tone(f.priority),
+        icon=icon or _FINDING_ICONS.get(f.kind, ""),
+    )
+
+
+def trade_card(findings: list[turn_checks.Finding]) -> BriefCard:
     card = BriefCard(
         "trade",
         CARD_TITLES["trade"],
         QUIET,
         note="Routes about to finish are not tracked yet, only unused capacity.",
     )
-    idle = [e for e in events if e.message.startswith("IDLE TRADE ROUTE")]
+    idle = [f for f in findings if f.kind == "idle_trade"]
     if not idle:
         card.summary = "Every trade route slot is in use."
         return card
     card.status = ATTENTION
-    for e in idle:
-        m = re.search(r"(\d+) unused.*\((\d+)/(\d+) active\)", e.message)
-        if m:
-            n, active, cap = int(m[1]), m[2], m[3]
-            card.summary = f"{active} of {cap} routes running"
-            card.items.append(
-                BriefItem(
-                    f"{plural(n, 'trade route slot')} unused",
-                    "Send an idle Trader, or build one.",
-                    tone="warn",
-                    icon="trade",
-                )
-            )
-        else:
-            card.items.append(BriefItem(_plain(e.message), tone="warn", icon="trade"))
+    for f in idle:
+        card.summary = f"{f.facts['active']} of {f.facts['capacity']} routes running"
+        card.items.append(_finding_item(f))
     return card
 
 
-def empire_card(events: list[lq.TurnEvent]) -> BriefCard:
+def empire_card(report: turn_checks.WarningReport) -> BriefCard:
     card = BriefCard(
         "empire",
         CARD_TITLES["empire"],
         QUIET,
         note="Strategic resources at their cap are not checked yet.",
     )
-    rest = [e for e in events if not e.message.startswith("IDLE TRADE ROUTE")]
+    rest = [f for f in report.findings if f.kind != "idle_trade"]
+    missing = []
+    if report.overview is None:
+        missing.append("treasury")
+    if report.rivals_ok is False or (report.rivals_ok and report.overview is None):
+        missing.append("rivals")
+    if missing:
+        message = "Could not check " + " or ".join(missing) + "."
+        if not rest:
+            return unavailable_card("empire", message)
+        # Keep actionable warnings even when another check failed.
+        card.items.append(BriefItem(text=message, tone="warn"))
     if not rest:
-        card.summary = "No loyalty, treasury or military warnings."
+        card.summary = (
+            "No loyalty, treasury or military warnings."
+            if report.rivals_ok
+            else "No loyalty or treasury warnings."
+        )
         return card
     card.status = ATTENTION
     card.summary = plural(len(rest), "warning")
-    for e in sorted(rest, key=lambda e: e.priority):
-        card.items.append(
-            BriefItem(
-                _plain(e.message),
-                tone=_tone(e.priority),
-                icon=_WARNING_ICONS.get(e.category, ""),
-            )
-        )
+    for f in sorted(rest, key=lambda f: f.priority):
+        card.items.append(_finding_item(f))
     return card
 
 
-def victory_card(events: list[lq.TurnEvent]) -> BriefCard:
+def victory_card(findings: list[turn_checks.Finding]) -> BriefCard:
     card = BriefCard("victory", CARD_TITLES["victory"], QUIET)
-    if not events:
+    if not findings:
         card.summary = "No rival you have met is close to winning."
         return card
-    urgent = [e for e in events if e.priority <= 1]
+    urgent = [f for f in findings if f.priority <= 1]
     card.status = ATTENTION if urgent else QUIET
     card.summary = (
         plural(len(urgent), "rival") + " close to winning"
         if urgent
         else "Rivals are making progress, none close yet."
     )
-    for e in sorted(events, key=lambda e: e.priority):
-        card.items.append(
-            BriefItem(_plain(e.message), tone=_tone(e.priority), icon="victory")
-        )
+    for f in sorted(findings, key=lambda f: f.priority):
+        card.items.append(_finding_item(f, "victory"))
     return card
+
+
+def glance_from_overview(ov: lq.GameOverview) -> dict[str, Any]:
+    """The empire's totals for the "at a glance" block."""
+    return {
+        "science": round(ov.science_yield, 1),
+        "culture": round(ov.culture_yield, 1),
+        "gold": round(ov.gold),
+        "gold_per_turn": round(ov.gold_per_turn, 1),
+        "faith": round(ov.faith),
+        "favor": ov.diplomatic_favor,
+        "favor_per_turn": ov.favor_per_turn,
+        "cities": ov.num_cities,
+        "population": ov.total_population,
+        "score": ov.score,
+    }
+
+
+def city_rows(empire: queries.EmpireBrief) -> list[dict[str, Any]]:
+    """Your cities for the page: the capital, then the largest first."""
+    ordered = sorted(empire.cities, key=lambda c: (not c.capital, -c.population))
+    return [
+        {
+            "name": c.name,
+            "x": c.x,
+            "y": c.y,
+            "population": c.population,
+            "capital": c.capital,
+            "producing": c.producing,
+            "turns_left": c.turns_left,
+        }
+        for c in ordered
+    ]
 
 
 def unavailable_card(card_id: str, error: str) -> BriefCard:
@@ -531,9 +666,16 @@ class BriefBuilder:
         timings.append(QueryTiming(name, int((time.monotonic() - start) * 1000), True))
         return result, ""
 
-    async def empire(self) -> queries.EmpireBrief:
+    async def empire(self, tick: queries.Tick | None = None) -> queries.EmpireBrief:
         lines = await self.gs.conn.execute_write(queries.build_empire_query())
-        return queries.parse_empire(lines)
+        empire = queries.parse_empire(lines)
+        if tick and (empire.player_id, empire.turn, empire.seed) != (
+            tick.player_id,
+            tick.turn,
+            tick.seed,
+        ):
+            raise ValueError("Game changed while reading the empire")
+        return empire
 
     async def tick(self) -> queries.Tick | None:
         lines = await self.gs.conn.execute_read(queries.build_tick_query(), timeout=3.0)
@@ -552,7 +694,11 @@ class BriefBuilder:
         return queries.parse_map(lines)
 
     async def gather(
-        self, previous: Brief | None = None, *, full: bool = True, map_width: int = 0
+        self,
+        previous: Brief | None = None,
+        *,
+        full: bool = True,
+        tick: queries.Tick | None = None,
     ) -> Brief:
         """Build a brief.
 
@@ -567,25 +713,27 @@ class BriefBuilder:
         if previous is not None and not full:
             cards = {c.id: c for c in previous.cards}
             brief.threats = previous.threats
+            brief.glance = previous.glance
 
-        empire, err = await self._timed(timings, "empire", self.empire)
+        empire, err = await self._timed(timings, "empire", lambda: self.empire(tick))
         if empire is None:
-            cards["cities"] = unavailable_card("cities", err)
-            cards["research"] = unavailable_card("research", err)
-            if previous is not None:
-                brief.turn, brief.era = previous.turn, previous.era
-                brief.civ, brief.leader = previous.civ, previous.leader
-                brief.civ_type, brief.cities = previous.civ_type, previous.cities
+            # Never combine a previous game's identity with a new tick.
+            brief.cards = [unavailable_card(i, err) for i in CARD_ORDER]
+            brief.threats = []
+            brief.glance = None
+            return brief
         else:
             brief.turn, brief.era = empire.turn, empire.era
             brief.civ, brief.leader = empire.civ, empire.leader
             brief.civ_type, brief.turn_active = empire.civ_type, empire.turn_active
-            brief.cities = [{"name": c.name, "x": c.x, "y": c.y} for c in empire.cities]
+            brief.cities = city_rows(empire)
             cards["cities"] = cities_card(empire)
             cards["research"] = research_card(empire)
 
         blockers, err = await self._timed(
-            timings, "blockers", lambda: turn_checks.read_end_turn_blockers(self.gs)
+            timings,
+            "blockers",
+            lambda: turn_checks.read_end_turn_blockers(self.gs, strict=True),
         )
         cards["blockers"] = (
             unavailable_card("blockers", err)
@@ -598,26 +746,39 @@ class BriefBuilder:
             if scan is None or empire is None:
                 cards["threats"] = unavailable_card("threats", err)
             else:
-                brief.threats = threats_from_scan(scan, empire, map_width)
+                brief.threats = threats_from_scan(scan, empire, empire.width)
                 cards["threats"] = threats_card(brief.threats)
 
             snap = _snapshot_for_warnings(empire) if empire is not None else None
             warned, err = await self._timed(
                 timings,
                 "empire_warnings",
-                lambda: turn_checks.check_empire_warnings(self.gs, snap),
+                lambda: turn_checks.empire_warning_findings(self.gs, snap),
             )
             if warned is None:
                 cards["trade"] = unavailable_card("trade", err)
                 cards["empire"] = unavailable_card("empire", err)
             else:
-                cards["trade"] = trade_card(warned[0])
-                cards["empire"] = empire_card(warned[0])
+                cards["trade"] = (
+                    trade_card(warned.findings)
+                    if warned.trade_ok
+                    else unavailable_card("trade", "Trade capacity unavailable.")
+                )
+                cards["empire"] = empire_card(warned)
+                if warned.overview:
+                    brief.glance = glance_from_overview(warned.overview)
+                if (
+                    not warned.trade_ok
+                    or not warned.overview
+                    or warned.rivals_ok is False
+                ):
+                    timings[-1].ok = False
+                    timings[-1].error = "Some empire checks were unavailable."
 
             victory, err = await self._timed(
                 timings,
                 "victory_proximity",
-                lambda: turn_checks.check_victory_proximity(self.gs),
+                lambda: turn_checks.victory_proximity_findings(self.gs),
             )
             cards["victory"] = (
                 unavailable_card("victory", err)

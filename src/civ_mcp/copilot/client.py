@@ -19,15 +19,20 @@ class DaemonUnavailable(Exception):
     """The daemon did not answer."""
 
 
-def base_url() -> str:
+def _client_endpoint() -> tuple[str, int]:
     host, port = settings.copilot_endpoint()
+    return {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host), port
+
+
+def base_url() -> str:
+    host, port = _client_endpoint()
     if ":" in host:  # an IPv6 literal
         host = f"[{host}]"
     return f"http://{host}:{port}"
 
 
 def not_running_message() -> str:
-    host, port = settings.copilot_endpoint()
+    host, port = _client_endpoint()
     return (
         f"The co-pilot daemon is not answering on {host}:{port}. Start "
         "civ-mcp-broker, then civ-mcp-copilot, each in its own terminal, and "
@@ -39,7 +44,7 @@ def _request(method: str, path: str, payload: dict[str, Any] | None, timeout: fl
     # Windows takes about two seconds to report a refused loopback connection.
     # A local daemon that is up accepts at once, so look first and give up fast.
     try:
-        socket.create_connection(settings.copilot_endpoint(), timeout=0.5).close()
+        socket.create_connection(_client_endpoint(), timeout=0.5).close()
     except OSError as e:
         raise DaemonUnavailable(str(e)) from e
     data = None

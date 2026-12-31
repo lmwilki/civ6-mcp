@@ -148,11 +148,14 @@ class CityBrief:
     turns_left: int  # -1 when nothing is being built
     loyalty: float = 100.0
     loyalty_per_turn: float = 0.0
+    capital: bool = False
 
 
 @dataclass
 class EmpireBrief:
     player_id: int = 0
+    seed: str = ""
+    width: int = 0
     civ: str = ""
     leader: str = ""
     civ_type: str = ""  # CIVILIZATION_NETHERLANDS
@@ -214,6 +217,8 @@ for row in GameInfo.Units() do itemName[row.Hash] = row.Name end
 for row in GameInfo.Buildings() do itemName[row.Hash] = row.Name end
 for row in GameInfo.Districts() do itemName[row.Hash] = row.Name end
 for row in GameInfo.Projects() do itemName[row.Hash] = row.Name end
+local capID = -1
+pcall(function() capID = p:GetCities():GetCapitalCity():GetID() end)
 for _, c in p:GetCities():Members() do
     local bq = c:GetBuildQueue()
     local item, turns = "", -1
@@ -233,7 +238,8 @@ for _, c in p:GetCities():Members() do
     end
     print("CITY|" .. c:GetID() .. "|" .. clean(Locale.Lookup(c:GetName())) .. "|" .. c:GetX() .. "|" .. c:GetY()
         .. "|" .. c:GetPopulation() .. "|" .. clean(item) .. "|" .. turns
-        .. "|" .. string.format("%.1f", loy) .. "|" .. string.format("%.1f", loyPT))
+        .. "|" .. string.format("%.1f", loy) .. "|" .. string.format("%.1f", loyPT)
+        .. "|" .. (c:GetID() == capID and 1 or 0))
 end
 local pDiplo = p:GetDiplomacy()
 local wars = {}
@@ -243,6 +249,8 @@ for i = 0, 63 do
     end
 end
 print("WAR|" .. table.concat(wars, ","))
+local width = Map.GetGridSize()
+print("EMPIRE_END|" .. GameConfiguration.GetValue("GAME_SYNC_RANDOM_SEED") .. "|" .. width)
 print("{SENTINEL}")
 """.replace("{SENTINEL}", SENTINEL)
     )
@@ -272,12 +280,25 @@ def parse_empire(lines: list[str]) -> EmpireBrief:
                         turns_left=int(float(p[7])),
                         loyalty=float(p[8]),
                         loyalty_per_turn=float(p[9]),
+                        capital=len(p) > 10 and p[10] == "1",
                     )
                 )
             elif p[0] == "WAR" and len(p) >= 2:
                 e.at_war_with = [int(v) for v in p[1].split(",") if v]
-        except ValueError:
-            continue
+            elif p[0] == "EMPIRE_END":
+                e.seed, e.width = p[1], int(p[2])
+        except (ValueError, IndexError) as exc:
+            raise ValueError("Malformed empire reply") from exc
+    if (
+        not e.civ_type
+        or not e.seed
+        or e.width <= 0
+        or not all(
+            any(line.startswith(prefix) for line in lines)
+            for prefix in ("TURN|", "RES|", "WAR|")
+        )
+    ):
+        raise ValueError("Incomplete empire reply")
     return e
 
 
@@ -308,7 +329,7 @@ class MapData:
     """Terrain and borders of what the player has revealed.
 
     ``terrain`` and ``owners`` hold one string per map row, row 0 first (the
-    game's y = 0, drawn at the bottom of the screen). A terrain character is
+    game's y = 0, drawn at the top of the screen). A terrain character is
     "?" for a tile never revealed; otherwise a letter, "a" + the terrain's
     GameInfo index, in upper case when the tile is in view right now.
     """
@@ -423,6 +444,7 @@ for pid = 0, 62 do
     end
 end
 flush()
+print("MAP_END")
 print("{SENTINEL}")
 """
     )
@@ -455,7 +477,7 @@ def parse_map(lines: list[str]) -> MapData | None:
                         )
         except (IndexError, ValueError):
             return None
-    if m.width <= 0 or m.height <= 0:
+    if "MAP_END" not in lines or m.width <= 0 or m.height <= 0:
         return None
     for packed, rows in ((terrain, m.terrain), (owners, m.owners)):
         joined = "".join(packed[k] for k in sorted(packed))

@@ -17,9 +17,29 @@ Civ VI :4318  <-- one connection -->  civ-mcp-broker :43180
 - **The game** accepts one tuner connection. **The broker** (`civ-mcp-broker`) holds it and shares it.
 - **The daemon** (`civ-mcp-copilot`, `src/civ_mcp/copilot/daemon.py`) is one long-lived process. It reads the game through the broker, owns the display state, and serves the page and a small HTTP API on loopback.
 - **Each agent session** starts its own MCP server process. With `CIV_MCP_COPILOT=1` that server has `copilot_*` tools, which are thin HTTP calls to the daemon. Because sessions come and go, nothing about the display lives in an MCP server; a new session calls `copilot_status` to see what is already on screen.
-- **The page** is plain HTML, CSS and JavaScript shipped in the package (`src/civ_mcp/copilot/static/`). No build step and no requests to anywhere but the daemon: the typefaces, icons, civ symbols and leader portraits are in the package too (see "The page's design" below).
+- **The page** is plain HTML, CSS and JavaScript shipped in the package (`src/civ_mcp/copilot/static/`). No build step and no requests to anywhere but the daemon: the package includes typefaces and icons. Portraits and symbols are optional local files (see "The page's design" below).
 
 The daemon connects to the broker's port only. Without `--direct` it never opens the game's own port, so it cannot take the single connection away from everything else.
+
+## Starting up, and a game that is starting
+
+The broker, the daemon and the game can be started in any order.
+
+Civ VI can crash if the tuner is spoken to while the game is still initialising. An earlier version of the daemon did exactly that: from the moment the tuner port opened it handshook with the game every five seconds (two requests, `APP:` and `LSQ:`, each time, and twice per attempt while no game was loaded), and the game died during "Setting up modding". It never sent a command before a game was loaded, and the hook install could not fire at the menu; the handshakes alone were enough.
+
+Now nothing reaches a starting game:
+
+1. **The daemon asks the broker, not the game.** While it has no game to read it sends the broker a status request every 3 seconds. The broker answers that itself. The status says whether the game is connected and for how long.
+2. **A settle period.** Until the broker has held the game's connection for 30 seconds (`--settle`, `CIV_MCP_COPILOT_SETTLE`; the broker's own `--settle` applies too, and the longer wins) the daemon sends the game nothing. The page says "Civilization VI is starting".
+3. **One handshake, then patience.** After that the daemon does one handshake to learn which Lua states exist. With no game loaded (the main menu, a loading screen) it repeats that at most every 15 seconds, on the same connection, and sends no commands.
+4. **Commands only in a game.** When `GameCore_Tuner` and `InGame` appear it waits 5 more seconds, then starts reading. Hooks are installed only at this point.
+5. **Backoff.** A failed attempt doubles the wait before the next: 5, 10, 20, 40, then 60 seconds.
+
+The broker enforces the same thing for every client, so an MCP server or a script cannot do it either: for its settle period after taking the game's connection it hangs up on any request without passing it on, and while the game has no game loaded it passes a handshake on at most once every 15 seconds and answers the others from memory. Taking the connection itself, with nothing sent, is harmless and happens as soon as the port opens.
+
+With `--direct` there is no broker to ask, so the daemon cannot tell a starting game from a running one. It still handshakes at most every 15 seconds and backs off, but start it only once the game is at the menu or in a game.
+
+Automatic recovery also requires the lifecycle permission in co-pilot mode, even with `CIV_MCP_AUTO_RECOVER=1`.
 
 ## What happens each turn
 
@@ -36,13 +56,13 @@ The event counter comes from handlers the daemon registers in the game's UI Lua 
 | empire | InGame | `copilot/queries.py` | header, city production, research |
 | blockers | InGame | `turn_checks.read_end_turn_blockers` | "Before you can end the turn" |
 | threats | GameCore | `lua/units.py` `build_threat_scan_query` | hostile units near your cities |
-| empire warnings | InGame | `turn_checks.check_empire_warnings` | trade routes, empire warnings |
-| victory proximity | InGame | `turn_checks.check_victory_proximity` | victory watch |
+| empire warnings | InGame | `turn_checks.empire_warning_findings` | trade routes, empire warnings, empire at a glance |
+| victory proximity | InGame | `turn_checks.victory_proximity_findings` | victory watch |
 | map | GameCore | `copilot/queries.py` | the mini-map |
 
 Each read is timed and the timings are in the brief (`brief.timings`) and the daemon's log. Against a late-game standard-size map each took about a third of a second, most of which is the round trip.
 
-`turn_checks.py` holds the three checks that used to be reachable only by calling `end_turn`. `end_turn` imports them and behaves as before.
+`turn_checks.py` holds the three checks that used to be reachable only by calling `end_turn`. Each returns structured findings (`Finding`: a kind, a priority and the facts). `agent_message` words a finding the way `end_turn` has always reported it to agents, unchanged; the co-pilot words the same facts for a player in `brief.player_message`: sentence case, no capitals for emphasis, no exclamation marks, and the obvious next step where there is one.
 
 ## The display state
 
@@ -54,7 +74,12 @@ connection        {state: connected | waiting | no_game, detail, via_broker}
 game              {civ, leader, civ_type, seed, game_id}
 turn
 brief             {turn, era, civ, leader, turn_active, cards[], threats[], cities[],
-                   timings[], gathered_at}
+                   glance, timings[], gathered_at}
+  cities[]        {name, x, y, population, capital, producing, turns_left},
+                  capital first, then largest first
+  glance          {science, culture, gold, gold_per_turn, faith, favor,
+                   favor_per_turn, cities, population, score} | null
+                  read from the same overview call as the empire warnings
   cards[]         {id, title, status, summary, items[{text, detail, tone, icon, x, y}], note}
                   icon names what a row is about (production, science, culture,
                   military, trade, loyalty, diplomacy, victory) so the page can
@@ -72,6 +97,8 @@ fog               "player_view"
 
 Written by the daemon: connection, game, turn, brief, map, orders. Written by the agent through the API: panels, highlights, recommendations. `copilot_clear` only removes the agent's content. A recommendation is dropped when its turns run out. Loading a different game clears the agent's content; the same game restarted keeps it. Agent content is in memory only and is lost when the daemon restarts.
 
+Map coordinates increase east and south, with row zero at the top. The military comparison runs every five turns.
+
 The page shows cards that need attention in rank order, blockers first, and folds the quiet ones into one table. The agent's panel body is a small subset of Markdown (paragraphs, `- ` lists, `**bold**`, `` `code` ``) built as DOM nodes, never as HTML.
 
 ## The page's design
@@ -79,18 +106,20 @@ The page shows cards that need attention in rank order, blockers first, and fold
 The page uses the website's design system (`web/src/app/globals.css`, dark theme) and is denser because it is read at a glance from about a metre.
 
 - **Type.** The site's four faces, self-hosted as WOFF2 with metric-matched system fallbacks: Lora for headings, Albert Sans for text, Geist Mono for aligned numbers only, Cinzel for the wordmark. Five size roles a step of about 1.2 apart (`--t-meta`, `--t-body`, `--t-title`, `--t-section`, `--t-display`) and nothing outside them. The root size is fixed per screen class (16px, 21px from 2200px wide, 15px below 1500px), not fluid.
-- **Imagery.** The player's leader portrait and civ symbol in the header, civ symbols in the map legend, and lucide line icons in Civ VI yield hues on every card, row and standing order, drawn as the site's `CivIcon` draws them.
-- **Layout.** At 1920×1080 a brief with all seven cards needing attention fits without scrolling. The map takes whatever height the agent's advice leaves.
+- **Imagery.** The player's leader portrait and civ symbol in the header, civ symbols in the map legend, and lucide line icons in Civ VI yield hues on every card, row and standing order, drawn as the site's `CivIcon` draws them. The portraits and symbols are the game's artwork and are not in the package: the daemon serves them at `/static/images/{leaders,civs}/<name>` from `web/public/images` of the checkout it runs from, or from `CIV_MCP_COPILOT_IMAGES`, and only for file names listed in `civs.json`. Without them the page draws the site's coloured discs.
+- **Layout.** At 1920×1080 a brief with all seven cards needing attention fits without scrolling. Under the brief, "Empire at a glance" shows the turn's totals and your cities in whatever room is left: it drops city rows, then the table, then itself before the brief is squeezed. The map takes whatever height the agent's advice leaves; advice stays under the map because its marked tiles are on it.
+- **Map.** Your own cities are named, capital first and then by size, skipping a name that would overlap one already placed; the co-pilot's marks always keep their labels. Hover or tap any city for its name, owner and size.
 - **Motion.** The live dot pulses and a card whose content changed is tinted briefly. Both stop under `prefers-reduced-motion`.
 
-`scripts/build_copilot_assets.py` regenerates `civs.json`, `icons.js` and `images/` from the website's registry, images and its installed `lucide-react`. Licences are listed in `src/civ_mcp/copilot/static/NOTICE.md`. The assets add about 1.6 MB to the wheel.
+`scripts/build_copilot_assets.py` regenerates `civs.json` and `icons.js` from the website's registry and its installed `lucide-react`. Licences are listed in `src/civ_mcp/copilot/static/NOTICE.md`. The fonts and icons add about 0.2 MB to the wheel.
 
 ## HTTP API
 
 | | |
 |---|---|
 | `GET /` | the page (`/?once` draws the current state once and holds no stream open) |
-| `GET /api/health` | `{ok, service, version}` |
+| `GET /api/health` | `{ok, service, version, artwork}` |
+| `GET /static/images/{kind}/{name}` | a leader portrait or civ symbol, if the artwork is available |
 | `GET /api/state` | the display state |
 | `GET /api/map` | `{map_rev, map}` |
 | `GET /api/events` | Server-Sent Events: a `state` event now and after every change |
@@ -191,4 +220,5 @@ Nothing reads these to act. The page says so.
 - **`never_touch` and `plans`**: in the file schema, with no tool or page for editing them.
 - **Persistence**: panels, highlights and pins do not survive a daemon restart.
 - **Map detail**: terrain, borders and cities. No features, resources, districts or own units.
+- **Strategic stockpiles** in the glance block: the overview read does not include them.
 - **Hotkeys, an in-game mod, multiplayer**: out of scope for this slice.

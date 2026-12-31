@@ -88,7 +88,11 @@ local function player(pid, major, cities)
         IsAlive = function() return true end,
         IsMajor = function() return major end,
         IsTurnActive = function() return true end,
-        GetCities = function() return members(cities) end,
+        GetCities = function()
+            local list = members(cities)
+            list.GetCapitalCity = function() return cities[2] end
+            return list
+        end,
         GetDiplomacy = function() return {
             HasMet = function(_, other) return MET[other] == true end,
             IsAtWarWith = function(_, other) return WAR[other] == true end,
@@ -201,6 +205,7 @@ def test_empire_query(game):
     assert (busy.name, busy.producing, busy.turns_left) == ("Nij/megen", "Spaceport", 2)
     assert (busy.x, busy.y, busy.population) == (0, 1, 17)
     assert (busy.loyalty, busy.loyalty_per_turn) == (59.1, -6.5)
+    assert (idle.capital, busy.capital) == (False, True)
     assert e.at_war_with == [63]
 
 

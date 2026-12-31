@@ -4,10 +4,13 @@ The co-pilot page (src/civ_mcp/copilot/static/) shares the site's imagery:
 civ symbols, leader portraits, civ colours and lucide line icons. This script
 copies them out of web/ so the page needs no build step and no network:
 
-    static/civs.json          civ and leader lookup, from web/src/lib/civ-registry.ts
-    static/images/civs/       civ symbols, from web/public/images/civs/
-    static/images/leaders/    leader portraits, from web/public/images/leaders/
+    static/civs.json          civ and leader lookup (names, colours, image file
+                              names), from web/src/lib/civ-registry.ts
     static/icons.js           the lucide icons the page uses, as path data
+
+The artwork itself (leader portraits, civ symbols) is not copied: it is not
+ours to package. The daemon serves it from web/public/images of a checkout,
+or from CIV_MCP_COPILOT_IMAGES; civs.json only names the files.
 
 Run it from the repository root after the registry, the images or the icon
 list change:
@@ -23,7 +26,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import shutil
 import unicodedata
 from pathlib import Path
 
@@ -55,7 +57,9 @@ ICONS = (
     "triangle-alert",  # could not be read
     "circle-dashed",  # not built yet
     "eye-off",  # fog note
-    "users",  # other players are moving
+    "users",  # other players are moving; population
+    "flame",  # faith
+    "globe",  # diplomatic favour; empire at a glance
 )
 
 
@@ -129,16 +133,6 @@ def build_civs() -> tuple[dict, set[str], set[str]]:
     return {"civs": civs, "leaders": leaders}, symbols, portraits
 
 
-def copy_images(kind: str, wanted: set[str]) -> int:
-    src, dst = WEB / "public" / "images" / kind, STATIC / "images" / kind
-    if dst.exists():
-        shutil.rmtree(dst)
-    dst.mkdir(parents=True)
-    for name in sorted(wanted):
-        shutil.copyfile(src / name, dst / name)
-    return sum((dst / name).stat().st_size for name in wanted)
-
-
 _NODE = re.compile(r'\[\s*"(\w+)",\s*\{(.*?)\}\s*\]', re.S)
 _ATTR = re.compile(r'(\w+):\s*"([^"]*)"')
 
@@ -149,10 +143,18 @@ def build_icons(lucide: Path) -> str:
     ]
     icons: dict[str, list] = {}
     for name in ICONS:
-        text = (lucide / "dist" / "esm" / "icons" / f"{name}.js").read_text(
-            encoding="utf-8"
-        )
-        body = text[text.index("__iconNode = [") : text.index("];") + 1]
+        directory = lucide / "dist" / "esm" / "icons"
+        path = directory / f"{name}.mjs"
+        if not path.exists():
+            path = path.with_suffix(".js")
+        text = path.read_text(encoding="utf-8")
+        alias = re.match(r"export \{ default \} from '\./([\w-]+\.mjs)'", text)
+        if alias:
+            text = (directory / alias[1]).read_text(encoding="utf-8")
+        # Lucide 1.x stores the paths in __iconData.node, older versions
+        # assign the same array directly to __iconNode.
+        marker = "node: [" if "__iconData =" in text else "__iconNode = ["
+        body = text[text.index(marker) :]
         nodes = []
         for tag, attrs in _NODE.findall(body):
             found = {k: v for k, v in _ATTR.findall(attrs) if k != "key"}
@@ -182,6 +184,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    icons = build_icons(args.lucide)
     data, symbols, portraits = build_civs()
     (STATIC / "civs.json").write_text(
         json.dumps(data, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
@@ -189,14 +192,14 @@ def main() -> None:
         encoding="utf-8",
         newline="\n",
     )
-    civ_bytes = copy_images("civs", symbols)
-    leader_bytes = copy_images("leaders", portraits)
-    (STATIC / "icons.js").write_text(
-        build_icons(args.lucide), encoding="utf-8", newline="\n"
-    )
+    images = WEB / "public" / "images"
+    missing = [n for n in symbols if not (images / "civs" / n).is_file()]
+    missing += [n for n in portraits if not (images / "leaders" / n).is_file()]
+    if missing:
+        raise SystemExit(f"the registry names images that are not in web/: {missing}")
+    (STATIC / "icons.js").write_text(icons, encoding="utf-8", newline="\n")
     print(
-        f"{len(symbols)} civ symbols ({civ_bytes // 1024} KiB), "
-        f"{len(portraits)} leader portraits ({leader_bytes // 1024} KiB), "
+        f"{len(symbols)} civ symbols and {len(portraits)} leader portraits named, "
         f"{len(ICONS)} icons"
     )
 

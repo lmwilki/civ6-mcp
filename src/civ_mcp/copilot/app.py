@@ -1,7 +1,10 @@
 """The co-pilot daemon's HTTP side: the page, the state, and the agent's API.
 
     GET  /                      the page
-    GET  /static/...            its stylesheet, script and colour table
+    GET  /static/...            its stylesheet, scripts, fonts and civ lookup
+    GET  /static/images/{kind}/{name}
+                                a leader portrait or civ symbol, when the
+                                artwork is available (see ``images_dir``)
     GET  /api/health            {"ok": true, "service": "civ-mcp-copilot"}
     GET  /api/state             the display state (see copilot.state)
     GET  /api/map               {"map_rev": n, "map": {...} | null}
@@ -35,13 +38,46 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from civ_mcp.copilot.state import DisplayState
-from civ_mcp.settings import is_loopback_host
+from civ_mcp.settings import copilot_images_dir, is_loopback_host
 from civ_mcp.version import VERSION
 
 if TYPE_CHECKING:
     from civ_mcp.copilot.daemon import CopilotDaemon
 
 STATIC_DIR = Path(__file__).parent / "static"
+IMAGE_KINDS = ("leaders", "civs")
+
+
+def images_dir() -> Path | None:
+    """Where the leader portraits and civ symbols are, if anywhere.
+
+    The artwork belongs to the game's publisher and is not in the package.
+    It is read from ``CIV_MCP_COPILOT_IMAGES`` when that is set, otherwise
+    from ``web/public/images`` of the source checkout this package is
+    running from. An installed wheel has neither, and the page then draws
+    coloured discs.
+    """
+    override = copilot_images_dir()
+    root = (
+        Path(override)
+        if override
+        else Path(__file__).resolve().parents[3] / "web" / "public" / "images"
+    )
+    return root if all((root / kind).is_dir() for kind in IMAGE_KINDS) else None
+
+
+def known_images() -> dict[str, frozenset[str]]:
+    """The file names the page can ask for, from the generated civ lookup.
+
+    A request for anything else is refused, so the image route cannot be
+    used to read other files.
+    """
+    data = json.loads((STATIC_DIR / "civs.json").read_text(encoding="utf-8"))
+    civs = {c["symbol"] for c in data["civs"].values() if c.get("symbol")}
+    leaders = {x["portrait"] for x in data["leaders"].values() if x.get("portrait")}
+    return {"civs": frozenset(civs), "leaders": frozenset(leaders)}
+
+
 SERVICE_NAME = "civ-mcp-copilot"
 KEEPALIVE_SECONDS = 15.0
 
@@ -113,7 +149,24 @@ def create_app(
 
     @app.get("/api/health")
     async def health():
-        return {"ok": True, "service": SERVICE_NAME, "version": VERSION}
+        return {
+            "ok": True,
+            "service": SERVICE_NAME,
+            "version": VERSION,
+            "artwork": images_dir() is not None,
+        }
+
+    allowed_images = known_images()
+
+    @app.get("/static/images/{kind}/{name}")
+    async def image(kind: str, name: str):
+        root = images_dir()
+        if root is None or name not in allowed_images.get(kind, ()):
+            return JSONResponse({"error": "No such image."}, status_code=404)
+        path = root / kind / name
+        if not path.is_file():
+            return JSONResponse({"error": "No such image."}, status_code=404)
+        return FileResponse(path, headers={"Cache-Control": "max-age=3600"})
 
     @app.get("/api/state")
     async def get_state():

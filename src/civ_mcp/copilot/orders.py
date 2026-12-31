@@ -167,5 +167,10 @@ def set_autonomy(
         raise ValueError(f"Unknown task {task!r}. Tasks: {', '.join(TASKS)}.")
     if level not in LEVELS:
         raise ValueError(f"Unknown level {level!r}. Levels: {', '.join(LEVELS)}.")
+    previous = orders.autonomy[task]
     orders.autonomy[task] = level
-    save_orders(orders, directory)
+    try:
+        save_orders(orders, directory)
+    except OSError:
+        orders.autonomy[task] = previous
+        raise

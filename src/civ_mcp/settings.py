@@ -83,7 +83,9 @@ def auto_recover_enabled(environ: Mapping[str, str] | None = None) -> bool:
     kill the game process and load a save over whatever was on screen. The
     explicit kill_game / restart_and_load tools are not affected.
     """
-    return env_flag(AUTO_RECOVER_ENV, environ)
+    return env_flag(AUTO_RECOVER_ENV, environ) and (
+        not copilot_enabled(environ) or "lifecycle" in copilot_allowed_groups(environ)
+    )
 
 
 PRUNE_OLD_SAVES_ENV = "CIV_MCP_PRUNE_OLD_SAVES"

@@ -16,6 +16,17 @@ commands a unit or city, never dismisses a popup, never ends the turn and
 never moves the camera, and it starts neither the popup watcher nor the
 camera controller.
 
+It is careful with a game that is starting. Talking to the tuner while Civ
+VI is still initialising can crash it, so the daemon first asks only the
+broker (which answers by itself) whether the game is connected and for how
+long. Until the broker has held the game's connection for a settle period
+(30 seconds) the daemon sends the game nothing. After that it does one
+handshake to see whether a game is loaded, repeats that at most every 15
+seconds while the game sits at the main menu, and sends its first command
+only once a game is in progress. Any failure doubles the wait before the
+next attempt. It keeps one connection open the whole time. So the daemon,
+the broker and the game can be started in any order.
+
 Run it with ``civ-mcp-copilot`` and leave it running. Start
 ``civ-mcp-broker`` first: the daemon talks to the game through the broker
 so that agent sessions can share the link. ``--direct`` lets it take the
@@ -36,7 +47,9 @@ from typing import Any
 
 import uvicorn
 
-from civ_mcp import settings
+from collections.abc import Callable
+
+from civ_mcp import settings, tuner_broker
 from civ_mcp.connection import GameConnection, LuaError
 from civ_mcp.copilot import orders as standing_orders
 from civ_mcp.copilot import queries
@@ -49,7 +62,16 @@ from civ_mcp.run_id import safe_filename_part
 log = logging.getLogger(__name__)
 
 TICK_SECONDS = 2.0  # how often the turn number and event counter are read
-RETRY_SECONDS = 5.0  # how often to look again while the game is away
+RETRY_SECONDS = 5.0  # the first wait after a failure; doubles up to MAX_BACKOFF
+MAX_BACKOFF = 60.0
+# While there is no game to read, how often the broker is asked for its
+# status. That request never reaches the game.
+STATUS_POLL_SECONDS = 3.0
+# With no game loaded (main menu, loading screen), how often the game is
+# asked which Lua states it has. This is the only thing sent to it then.
+MENU_HANDSHAKE_SECONDS = 15.0
+# After a game's Lua states first appear, how long before the first command.
+LOADED_SETTLE_SECONDS = 5.0
 LIVE_MIN_GAP = 1.5  # at most one mid-turn re-read in this many seconds
 LIVE_POLL_SECONDS = 10.0  # mid-turn re-read interval when hooks are not in use
 # With hooks, still re-read this often: a reloaded save can leave the counter
@@ -82,6 +104,9 @@ class CopilotDaemon:
         *,
         use_hooks: bool = True,
         orders_dir: Path | None = None,
+        broker_status: Callable[[], dict[str, Any] | None] | None = None,
+        settle: float = 30.0,
+        loaded_settle: float = LOADED_SETTLE_SECONDS,
     ) -> None:
         self.state = state
         self.gs = gs
@@ -95,11 +120,21 @@ class CopilotDaemon:
         self._events = -1
         self._turn_active = True
         self._last_gather = 0.0
-        self._failed_at = 0.0
+        self._failed_at = float("-inf")
         self._lost_reason = ""
-        self._last_hook_try = 0.0
+        self._last_hook_try = float("-inf")
         self._force = False
         self._wake = asyncio.Event()
+        # Asks the broker for its status without touching the game; None
+        # when the daemon talks to the game directly and has nobody to ask.
+        self._broker_status = broker_status
+        self.settle = settle
+        self.loaded_settle = loaded_settle
+        self._talking = False  # a game is loaded and answering commands
+        self._next_contact = 0.0  # monotonic time before which the game is not asked
+        self._failures = 0
+        self._states_since: float | None = None
+        self.game_contacts = 0  # handshakes this daemon has started
 
     # -- called by the HTTP side ----------------------------------------------
 
@@ -120,17 +155,25 @@ class CopilotDaemon:
 
     async def run(self) -> None:
         while True:
-            delay = await self.step()
             self._wake.clear()
+            delay = await self.step()
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), delay)
 
     async def step(self) -> float:
         """One look at the game. Returns how long to wait before the next."""
         try:
+            if not self._talking:
+                wait = await self._approach()
+                if wait is not None:
+                    return wait
             tick = await self.builder.tick()
             if tick is None:
                 raise LuaError("the game did not answer the turn check")
+            if not self._talking:
+                log.info("A game is in progress; reading it")
+            self._talking = True
+            self._failures = 0
             await self._on_tick(tick)
             return TICK_SECONDS
         except (ConnectionError, OSError, asyncio.IncompleteReadError) as e:
@@ -141,11 +184,101 @@ class CopilotDaemon:
         except Exception:
             log.exception("Co-pilot step failed")
             self._lost("unexpected error; see the daemon's log")
-        return RETRY_SECONDS
+        # Back off: 5, 10, 20, 40, then 60 seconds between attempts.
+        self._failures += 1
+        delay = min(MAX_BACKOFF, RETRY_SECONDS * 2 ** (self._failures - 1))
+        self._next_contact = time.monotonic() + delay
+        return min(delay, STATUS_POLL_SECONDS) if self._broker_status else delay
+
+    def _say(self, state: str, detail: str, via_broker: bool, log_line: str) -> None:
+        self.state.set_connection(state, detail, via_broker)
+        if log_line != self._lost_reason:  # say it once, not on every poll
+            log.info(log_line)
+            self._lost_reason = log_line
+
+    async def _approach(self) -> float | None:
+        """Get to a loaded game without disturbing one that is starting.
+
+        Returns None when a game is in progress and may be read, otherwise
+        how long to wait before looking again. Only the handshake in the
+        middle reaches the game, and only after the settle period.
+        """
+        now = time.monotonic()
+        if self._broker_status is not None:
+            status = await asyncio.to_thread(self._broker_status)
+            if status is None:
+                self._states_since = None
+                self._say(
+                    WAITING,
+                    "The tuner broker is not running. Start civ-mcp-broker; "
+                    "Civilization VI can be started before or after.",
+                    False,
+                    "Waiting: no tuner broker is answering",
+                )
+                return STATUS_POLL_SECONDS
+            if not status.get("game"):
+                self._states_since = None
+                self._say(
+                    WAITING,
+                    "The tuner broker is running. Waiting for Civilization VI "
+                    "to start (with EnableTuner=1).",
+                    True,
+                    "Waiting: the broker is up, Civilization VI is not",
+                )
+                return STATUS_POLL_SECONDS
+            held = float(status.get("game_for") or 0.0)
+            settle = max(self.settle, float(status.get("settle") or 0.0))
+            if held < settle:
+                left = settle - held
+                self._states_since = None
+                self._say(
+                    WAITING,
+                    "Civilization VI is starting. Leaving it alone for about "
+                    f"{left:.0f} more seconds.",
+                    True,
+                    f"Civilization VI appeared; sending it nothing for {settle:.0f} s",
+                )
+                return min(left + 0.5, STATUS_POLL_SECONDS)
+
+        if now < self._next_contact:
+            return min(self._next_contact - now, STATUS_POLL_SECONDS)
+
+        # The one thing sent to a game that has none loaded: which Lua
+        # states exist. On the connection already open, if there is one.
+        conn = self.gs.conn
+        self._next_contact = now + MENU_HANDSHAKE_SECONDS
+        self.game_contacts += 1
+        await conn.refresh_states()
+        self._failures = 0
+        if not conn.has_game_states:
+            self._states_since = None
+            self._say(
+                NO_GAME,
+                "Civilization VI is running, but no game is loaded yet.",
+                conn.via_broker,
+                "Civilization VI is at the menu; asking again every "
+                f"{MENU_HANDSHAKE_SECONDS:.0f} s",
+            )
+            return STATUS_POLL_SECONDS
+        if self._states_since is None:
+            self._states_since = now
+        left = self.loaded_settle - (now - self._states_since)
+        if left > 0:
+            self._next_contact = now  # states are there; no need to ask again
+            self._say(
+                NO_GAME,
+                "A game is loading.",
+                conn.via_broker,
+                "A game is loading; first read shortly",
+            )
+            await asyncio.sleep(left)
+        return None
 
     def _lost(self, reason: str) -> None:
         self._turn = None  # gather afresh when the game is back
         self._events = -1
+        self._talking = False
+        self._states_since = None
         if "states not found" in reason:
             self.state.set_connection(
                 NO_GAME,
@@ -166,9 +299,10 @@ class CopilotDaemon:
                 "Start civ-mcp-broker, then Civilization VI.",
                 False,
             )
-        if reason != self._lost_reason:  # say it once, not every retry
-            log.info("Waiting for the game: %s", reason)
-            self._lost_reason = reason
+        line = f"Waiting for the game: {reason}"
+        if line != self._lost_reason:  # say it once, not every retry
+            log.info(line)
+            self._lost_reason = line
 
     async def _on_tick(self, tick: queries.Tick) -> None:
         conn = self.gs.conn
@@ -223,15 +357,16 @@ class CopilotDaemon:
             self.state.set_brief(self.brief.to_dict())
 
     async def _gather(self, tick: queries.Tick, *, full: bool) -> None:
-        width = (self.state.map or {}).get("width", 0)
-        brief = await self.builder.gather(self.brief, full=full, map_width=width)
+        # A refresh arriving during the read must get its own full gather.
         self._force = False
+        brief = await self.builder.gather(self.brief, full=full, tick=tick)
         self._last_gather = time.monotonic()
         self._events = tick.events
         if not brief.civ_type:
             # The empire read failed, so we do not know whose game this is.
             # Leave turn and seed unset: a later tick tries the lot again.
             self._failed_at = time.monotonic()
+            self._turn = None
             if _content(brief.to_dict()) != _content(self.state.brief):
                 self.state.set_brief(brief.to_dict())
             return
@@ -267,6 +402,10 @@ class CopilotDaemon:
             log.info("Map query: %d ms, ok=%s", ms, ok)
             if map_data is not None:
                 self.state.set_map({**asdict(map_data), "turn": brief.turn})
+            else:
+                self._turn = None
+                self._failed_at = time.monotonic()
+                self.state.set_map(None)
             for t in brief.timings:
                 log.info("Query %s: %d ms, ok=%s %s", t.query, t.ms, t.ok, t.error)
 
@@ -302,6 +441,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "takes one tuner connection, so nothing else can connect meanwhile.",
     )
     parser.add_argument(
+        "--settle",
+        type=float,
+        default=settings.copilot_settle(),
+        help="seconds the game's tuner connection must have been up before "
+        f"the daemon sends it anything (default 30; ${settings.COPILOT_SETTLE_ENV}). "
+        "A game that is still starting can crash if it is spoken to.",
+    )
+    parser.add_argument(
         "--no-hooks",
         action="store_true",
         help="do not register event counters in the game; re-read on a timer",
@@ -311,11 +458,29 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 async def serve(args: argparse.Namespace) -> None:
     # Pinned to the broker's port, a connection never touches the game's own.
-    conn = (
-        GameConnection() if args.direct else GameConnection(port=settings.broker_port())
-    )
+    if args.direct:
+        conn = GameConnection()
+        broker_status = None
+        log.warning(
+            "--direct: with no broker to ask, the daemon cannot tell a "
+            "starting game from a running one. Start it only once the game "
+            "is at the main menu or in a game."
+        )
+    else:
+        port = settings.broker_port()
+        conn = GameConnection(port=port)
+
+        def broker_status() -> dict[str, Any] | None:
+            return tuner_broker.query_status(conn.host, port, timeout=0.5)
+
     state = DisplayState()
-    daemon = CopilotDaemon(state, GameState(conn), use_hooks=not args.no_hooks)
+    daemon = CopilotDaemon(
+        state,
+        GameState(conn),
+        use_hooks=not args.no_hooks,
+        broker_status=broker_status,
+        settle=args.settle,
+    )
     app = create_app(
         state, daemon, allow_remote=not settings.is_loopback_host(args.host)
     )
