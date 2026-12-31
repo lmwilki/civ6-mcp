@@ -108,10 +108,11 @@ class FakeConn:
                 "THREAT|3|Persia|UNIT_TANK|10,5|100/100|CS:80|RS:0|dist:40|cs:0|uid:8",
                 # Next to Amsterdam, but we are at peace with player 4.
                 "THREAT|4|Egypt|UNIT_KNIGHT|61,35|100/100|CS:50|RS:0|dist:1|cs:0|uid:9",
+                "THREATS_END",
             ],
             "overview": list(OVERVIEW),
             "trade": ["TRCAP|7|6"],
-            "victory": ["DIPLO_THREAT|Egypt|18"],
+            "victory": ["DIPLO_THREAT|Egypt|18", "VICTORY_END"],
             "rivals": [],
             "military": ["100"],
         }
@@ -685,6 +686,7 @@ class TestPlayerWording:
             "DIPLO_THREAT|Canada|20",
             "DIPLO_THREAT|Sweden|18",
             "SCI_THREAT|Korea|3|4",
+            "VICTORY_END",
         ]
         b = run(BriefBuilder(GameState(conn)).gather())
         assert len(b.card("empire").items) == 4 and len(b.card("victory").items) == 4
@@ -1923,7 +1925,10 @@ def test_first_gather_at_clock_zero_and_wrapped_threat(tmp_path, monkeypatch):
     )
     d, conn, _ = make_daemon(tmp_path)
     conn.replies["empire"] = [x.replace("Amsterdam|61", "Amsterdam|0") for x in EMPIRE]
-    conn.replies["threats"] = [conn.replies["threats"][0].replace("63,34", "83,34")]
+    conn.replies["threats"] = [
+        conn.replies["threats"][0].replace("63,34", "83,34"),
+        "THREATS_END",
+    ]
     run(d.step())
     assert conn.names()[:2] == ["tick", "hooks"]
     assert d.brief.threats[0].distance == 1
@@ -2004,3 +2009,53 @@ def test_no_military_claim_between_comparisons():
     conn.replies["overview"] = [OVERVIEW[0].replace("-10.0", "10.0")]
     b = run(BriefBuilder(GameState(conn)).gather())
     assert "military" not in b.card("empire").summary
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_nonfinite_settle_uses_default(value):
+    assert settings.broker_settle({settings.BROKER_SETTLE_ENV: value}) == 30
+    assert settings.copilot_settle({settings.COPILOT_SETTLE_ENV: value}) == 30
+
+
+def test_failed_tick_after_handshake_still_backs_off(tmp_path):
+    d, conn, _ = make_daemon(tmp_path)
+    conn.replies["tick"] = LuaError("not ready")
+    for expected in (5, 10, 20, 40, 60, 60):
+        again(d)
+        assert run(d.step()) == expected
+    assert conn.handshakes == 6
+    d._failures = 1024
+    again(d)
+    assert run(d.step()) == 60
+
+
+def test_refresh_on_inactive_turn_still_gathers_when_it_opens(tmp_path):
+    d, conn, _ = make_daemon(tmp_path)
+    conn.active = False
+    d.request_refresh()
+    run(d.step())
+    conn.calls.clear()
+    conn.active = True
+    run(d.step())
+    assert {"map", "victory", "threats"} <= set(conn.names())
+
+
+@pytest.mark.parametrize(
+    ("query", "complete"), [("threats", "NO_THREATS"), ("victory", "VICTORY_END")]
+)
+def test_all_clear_requires_complete_scan(query, complete):
+    conn = FakeConn()
+    builder = BriefBuilder(GameState(conn))
+    for reply in (conn.replies[query][:-1], []):
+        conn.replies[query] = reply
+        assert run(builder.gather()).card(query).status == "unavailable"
+    conn.replies[query] = [complete]
+    assert run(builder.gather()).card(query).status == "quiet"
+
+
+def test_science_target_reached():
+    conn = FakeConn()
+    conn.replies["victory"] = ["SCI_THREAT|Korea|4|4", "VICTORY_END"]
+    result = run(BriefBuilder(GameState(conn)).gather()).card("victory")
+    assert "finished all 4" in str(result.items)
+    assert "one short" not in str(result.items)

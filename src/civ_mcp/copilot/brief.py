@@ -464,6 +464,8 @@ def player_message(f: turn_checks.Finding) -> tuple[str, str]:
             f"{d['civ']} has {d['points']} of 20 diplomatic victory points.",
             "",
         )
+    if k == "science_imminent" and d["done"] >= d["needed"]:
+        return f"{d['civ']} has finished all {d['needed']} space race projects.", ""
     if k == "science_imminent":
         return (
             f"{d['civ']} has finished {d['done']} of {d['needed']} space race "
@@ -677,6 +679,13 @@ class BriefBuilder:
             raise ValueError("Game changed while reading the empire")
         return empire
 
+    async def threats(self) -> list[lq.ThreatInfo]:
+        lines = await self.gs.conn.execute_read(lq.build_threat_scan_query())
+        scan = lq.parse_threat_scan_response(lines)
+        if ("THREATS_END" if scan else "NO_THREATS") not in lines:
+            raise ValueError("Incomplete threat scan")
+        return scan
+
     async def tick(self) -> queries.Tick | None:
         lines = await self.gs.conn.execute_read(queries.build_tick_query(), timeout=3.0)
         return queries.parse_tick(lines)
@@ -742,7 +751,7 @@ class BriefBuilder:
         )
 
         if full:
-            scan, err = await self._timed(timings, "threats", self.gs.get_threat_scan)
+            scan, err = await self._timed(timings, "threats", self.threats)
             if scan is None or empire is None:
                 cards["threats"] = unavailable_card("threats", err)
             else:
@@ -778,7 +787,7 @@ class BriefBuilder:
             victory, err = await self._timed(
                 timings,
                 "victory_proximity",
-                lambda: turn_checks.victory_proximity_findings(self.gs),
+                lambda: turn_checks.victory_proximity_findings(self.gs, strict=True),
             )
             cards["victory"] = (
                 unavailable_card("victory", err)

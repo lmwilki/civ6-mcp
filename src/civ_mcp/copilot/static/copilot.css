@@ -467,6 +467,7 @@ main {
 
 .section-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 1rem;
@@ -845,6 +846,11 @@ ul.items {
   border-radius: var(--radius);
   background: var(--map-bg);
   overflow: hidden;
+}
+
+.map-frame:focus-visible {
+  outline: 2px solid #e8c97a;
+  outline-offset: 2px;
 }
 
 .map-frame canvas {

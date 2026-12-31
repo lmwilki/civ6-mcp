@@ -522,7 +522,7 @@ function drawOrders(s) {
 // ── Map ──
 // Conventions from the site's strategic map (web/src/lib/hex-geometry.ts,
 // terrain-colors.ts, strategic-map.tsx): pointy-top hexes on an odd-row
-// offset grid with y increasing south from the top, terrain fill, territory tinted with
+// offset grid with switchable row order, terrain fill, territory tinted with
 // the civ's primary colour at 30%, borders in its secondary colour, cities
 // as a secondary-colour disc ringed in the primary.
 
@@ -550,14 +550,23 @@ const MARK_COLORS = { suggest: "#E8C97A", warn: "#D4A853", danger: "#E0957A", in
 const THREAT_COLOR = "#E0957A";
 const MAP_FONT = '"Albert Sans", "Albert Sans Fallback", system-ui, sans-serif';
 
+// Project coordinates count down the page. The game renders high rows at
+// the top, so matching it also reverses the order of the diagonal edges.
+function mapProjection(y0, y1, gameOrientation) {
+  return {
+    row: y => gameOrientation ? y1 - y : y - y0,
+    edge: d => EDGE_VERTICES[gameOrientation ? (6 - d) % 6 : d],
+  };
+}
+
 let mapData = null;
 let mapRev = -1;
 let lastState = null;
 let mapGeom = null; // how the last draw laid the map out, for the tooltip
 
-// A city's name on hover or tap, as the site's map shows it: the name, then
+// A city's name on hover, tap or keyboard focus, as the site's map shows it: the name, then
 // whose it is and its size. The tip stays inside the map frame.
-function watchMapPointer() {
+function watchMapCities() {
   const frame = $("map-frame");
   const tip = $("map-tip");
   const hide = () => { tip.hidden = true; };
@@ -577,6 +586,9 @@ function watchMapPointer() {
         bestD = d;
       }
     }
+    showCity(best);
+  };
+  const showCity = (best) => {
     if (!best) return hide();
     const owner = mapData.players.find((p) => p.slot === best.slot);
     const whose = !owner ? "" : owner.kind === "me" ? "Your city" : owner.kind === "minor" ? "City-state" : owner.name;
@@ -590,6 +602,26 @@ function watchMapPointer() {
     const y = Math.min(Math.max(cy - tip.offsetHeight - 10, 4), frame.clientHeight - tip.offsetHeight - 4);
     tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
   };
+  let selected = -1;
+  const step = (delta) => {
+    const cities = mapData && mapGeom && mapData.cities.filter(c => mapGeom.inView(c.x, c.y));
+    if (!cities?.length) return hide();
+    selected = (selected + delta + cities.length) % cities.length;
+    showCity(cities[selected]);
+  };
+  frame.addEventListener("focus", () => {
+    selected = -1;
+    if (frame.matches(":focus-visible")) step(1);
+  });
+  frame.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") return hide();
+    const delta = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
+    if (!delta || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    if (selected < 0 && delta < 0) selected = 0;
+    step(delta);
+  });
+  frame.addEventListener("blur", hide);
   frame.addEventListener("pointermove", show);
   frame.addEventListener("pointerdown", show);
   frame.addEventListener("pointerleave", hide);
@@ -633,6 +665,8 @@ function drawMap() {
   const canvas = $("map");
   const frame = $("map-frame");
   const map = mapData;
+  mapGeom = null;
+  $("map-tip").hidden = true;
   const empty = $("map-empty");
   empty.hidden = !!map;
   if (!map) {
@@ -674,9 +708,10 @@ function drawMap() {
   const size = Math.min(1.6 * rem, (W - 2 * pad) / (SQRT3 * (cols + 0.5)), (H - 2 * pad) / (1.5 * rowsN + 0.5));
   const offX = (W - SQRT3 * size * (cols + 0.5)) / 2;
   const offY = (H - size * (1.5 * rowsN + 0.5)) / 2;
+  const projection = mapProjection(y0, y1, $("game-orientation").checked);
   const center = (x, y) => [
     offX + SQRT3 * size * (x - x0 + 0.5 * (y & 1)) + (SQRT3 * size) / 2,
-    offY + 1.5 * size * (y - y0) + size,
+    offY + 1.5 * size * projection.row(y) + size,
   ];
   const verts = (cx, cy, r) => {
     const hw = (SQRT3 / 2) * r;
@@ -728,7 +763,7 @@ function drawMap() {
       g.strokeStyle = (colors[owner] || UNKNOWN_COLORS)[1];
       for (let d = 0; d < 6; d++) {
         if (ownerAt(x + deltas[d][0], y + deltas[d][1]) === owner) continue;
-        const [a, b] = EDGE_VERTICES[d];
+        const [a, b] = projection.edge(d);
         g.beginPath();
         g.moveTo(v[a][0], v[a][1]);
         g.lineTo(v[b][0], v[b][1]);
@@ -905,7 +940,8 @@ function start() {
   new ResizeObserver(() => fitGlance()).observe($("brief"));
   // Canvas labels and the glance block's fit both depend on the real faces.
   document.fonts.ready.then(() => { drawMap(); fitGlance(); });
-  watchMapPointer();
+  watchMapCities();
+  $("game-orientation").addEventListener("change", drawMap);
   // "/?once" draws the current state and stops: for screenshots and for
   // checking the page without holding a stream open.
   if (new URLSearchParams(location.search).has("once")) {

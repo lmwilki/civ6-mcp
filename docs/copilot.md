@@ -25,9 +25,7 @@ The daemon connects to the broker's port only. Without `--direct` it never opens
 
 The broker, the daemon and the game can be started in any order.
 
-Civ VI can crash if the tuner is spoken to while the game is still initialising. An earlier version of the daemon did exactly that: from the moment the tuner port opened it handshook with the game every five seconds (two requests, `APP:` and `LSQ:`, each time, and twice per attempt while no game was loaded), and the game died during "Setting up modding". It never sent a command before a game was loaded, and the hook install could not fire at the menu; the handshakes alone were enough.
-
-Now nothing reaches a starting game:
+The tuner port can open before the Lua contexts are ready. The daemon used to repeat its handshake every five seconds during startup. A Windows DX12 startup crash also occurred before any broker requests reached the game, with Windows reporting a fault in `amdxc64.dll`. The following precautions reduce early traffic. They do not establish the cause of the crash.
 
 1. **The daemon asks the broker, not the game.** While it has no game to read it sends the broker a status request every 3 seconds. The broker answers that itself. The status says whether the game is connected and for how long.
 2. **A settle period.** Until the broker has held the game's connection for 30 seconds (`--settle`, `CIV_MCP_COPILOT_SETTLE`; the broker's own `--settle` applies too, and the longer wins) the daemon sends the game nothing. The page says "Civilization VI is starting".
@@ -35,7 +33,7 @@ Now nothing reaches a starting game:
 4. **Commands only in a game.** When `GameCore_Tuner` and `InGame` appear it waits 5 more seconds, then starts reading. Hooks are installed only at this point.
 5. **Backoff.** A failed attempt doubles the wait before the next: 5, 10, 20, 40, then 60 seconds.
 
-The broker enforces the same thing for every client, so an MCP server or a script cannot do it either: for its settle period after taking the game's connection it hangs up on any request without passing it on, and while the game has no game loaded it passes a handshake on at most once every 15 seconds and answers the others from memory. Taking the connection itself, with nothing sent, is harmless and happens as soon as the port opens.
+The broker enforces the same thing for every client, so an MCP server or a script cannot do it either: for its settle period after taking the game's connection it hangs up on any request without passing it on, and while the game has no game loaded it passes a handshake on at most once every 15 seconds and answers the others from memory. The broker connects as soon as the port opens.
 
 With `--direct` there is no broker to ask, so the daemon cannot tell a starting game from a running one. It still handshakes at most every 15 seconds and backs off, but start it only once the game is at the menu or in a game.
 
@@ -97,7 +95,9 @@ fog               "player_view"
 
 Written by the daemon: connection, game, turn, brief, map, orders. Written by the agent through the API: panels, highlights, recommendations. `copilot_clear` only removes the agent's content. A recommendation is dropped when its turns run out. Loading a different game clears the agent's content; the same game restarted keeps it. Agent content is in memory only and is lost when the daemon restarts.
 
-Map coordinates increase east and south, with row zero at the top. The military comparison runs every five turns.
+The default map follows the project coordinate guide, with row zero at the top. Select **Match game orientation** to show higher rows at the top as in Civ VI. Tab to the map and use the arrow keys to inspect city names, owners and populations. Escape dismisses the details.
+
+The military comparison runs every five turns.
 
 The page shows cards that need attention in rank order, blockers first, and folds the quiet ones into one table. The agent's panel body is a small subset of Markdown (paragraphs, `- ` lists, `**bold**`, `` `code` ``) built as DOM nodes, never as HTML.
 

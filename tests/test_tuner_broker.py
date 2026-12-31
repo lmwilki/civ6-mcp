@@ -682,8 +682,9 @@ class TestHandshakesAtTheMenu:
             assert broker.handshakes_from_memory == 14  # 7 handshakes x 2 frames
             assert broker.has_game_states is False
 
-            broker._lsq_at -= 61  # a minute later
-            await clients[0].refresh_states()
+            for key, (at, reply) in broker._handshake_replies.items():
+                broker._handshake_replies[key] = (at - 61, reply)
+            await asyncio.gather(*(client.refresh_states() for client in clients))
             assert game.received == ["APP:", "LSQ:", "APP:", "LSQ:"]
             for c in clients:
                 await c.disconnect()
@@ -702,7 +703,8 @@ class TestHandshakesAtTheMenu:
             game.tokens = list(TOKENS)  # a save finishes loading
             await c.refresh_states()
             assert not c.has_game_states  # still the remembered answer
-            broker._lsq_at -= 61  # a minute later
+            for key, (at, reply) in broker._handshake_replies.items():
+                broker._handshake_replies[key] = (at - 61, reply)
             await c.refresh_states()
             assert c.has_game_states and broker.has_game_states is True
             assert await c.execute_read("hi") == ["echo hi"]

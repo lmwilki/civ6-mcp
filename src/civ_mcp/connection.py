@@ -176,7 +176,9 @@ class GameConnection:
         async with self._lock:
             try:
                 app_identity, raw_states = await tuner_client.handshake(
-                    self._reader, self._writer
+                    self._reader,
+                    self._writer,
+                    reply_timeout=5.0 + (_BROKER_QUEUE_WAIT if self.via_broker else 0),
                 )
             except (asyncio.IncompleteReadError, OSError) as e:
                 await self.disconnect()

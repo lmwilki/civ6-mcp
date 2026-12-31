@@ -156,10 +156,14 @@ def _event(f: Finding) -> lq.TurnEvent:
     )
 
 
-async def victory_proximity_findings(gs: GameState) -> list[Finding]:
+async def victory_proximity_findings(
+    gs: GameState, *, strict: bool = False
+) -> list[Finding]:
     """Lightweight per-turn check for foreign victory threats, as facts."""
     found: list[Finding] = []
     lines = await gs.conn.execute_write(lq.build_victory_proximity_query())
+    if strict and "VICTORY_END" not in lines:
+        raise ValueError("Incomplete victory reply")
     enabled: set[str] = set()
     for line in lines:
         if line.startswith("VENABLED|"):

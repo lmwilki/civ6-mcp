@@ -14,8 +14,7 @@ the sentinel line, an ``ERR:`` reply, that client's next message, or a
 period of silence. Output that arrives outside any request (a ``print``
 from a game event handler, say) is dropped, as the MCP server drops it.
 
-A starting game is left alone. Talking to the tuner while Civ VI is still
-initialising can crash it, so for a settle period after the broker takes the
+A starting game is left alone. For a settle period after the broker takes the
 game's connection (30 seconds unless told otherwise) nothing a client sends
 is passed on: the client is hung up on, as it is when there is no game.
 While the game is at the main menu, with no game loaded, the handshake is
@@ -114,12 +113,11 @@ class TunerBroker:
         self.idle_timeout = idle_timeout
         # How long after taking the game's connection before the first byte
         # goes to it, and how often a handshake goes to a game at the menu.
-        self.settle = max(0.0, settle)
+        self.settle = settings.settle_seconds(settle)
         self.menu_handshake_interval = menu_handshake_interval
         self._up_since: float | None = None  # monotonic time of that connect
-        # The game's last answers to APP: and LSQ:, and when LSQ: was asked.
-        self._handshake_replies: dict[str, str] = {}
-        self._lsq_at = 0.0
+        # The game's last answers to APP: and LSQ:, and when each arrived.
+        self._handshake_replies: dict[str, tuple[float, str]] = {}
         self.has_game_states: bool | None = None  # None: not asked yet
         self.refused_settling = 0
         self.handshakes_from_memory = 0
@@ -188,20 +186,20 @@ class TunerBroker:
         """The remembered answer to APP: or LSQ:, if the game should not be
         asked again yet. Only while it has no game loaded: in a game the
         state list can change under a client, so it is always asked."""
-        if request not in _HANDSHAKE_REQUESTS or self.has_game_states is not False:
+        if self.has_game_states or request not in self._handshake_replies:
             return None
-        if time.monotonic() - self._lsq_at >= self.menu_handshake_interval:
+        received, reply = self._handshake_replies[request]
+        if time.monotonic() - received >= self.menu_handshake_interval:
             return None
-        return self._handshake_replies.get(request)
+        return reply
 
     def _remember_handshake(self, request: str, reply: str) -> None:
         if request not in _HANDSHAKE_REQUESTS:
             return
-        self._handshake_replies[request] = reply
+        self._handshake_replies[request] = (time.monotonic(), reply)
         if request == "LSQ:":
             tokens = [t.strip() for t in reply.split("\x00") if t.strip()]
             states = tuner_client.pair_lua_states(tokens)
-            self._lsq_at = time.monotonic()
             self.has_game_states = (
                 tuner_client.find_lua_state(states, tuner_client.GAMECORE_STATE)
                 is not None
@@ -560,11 +558,10 @@ def main() -> None:
     ap.add_argument("--idle-timeout", type=float, default=30.0)
     ap.add_argument(
         "--settle",
-        type=float,
+        type=settings.settle_seconds,
         default=settings.broker_settle(),
         help="seconds to leave the game alone after taking its connection "
-        f"(default {DEFAULT_SETTLE:.0f}; ${settings.BROKER_SETTLE_ENV}). A game "
-        "that is still starting can crash if it is spoken to.",
+        f"(default {DEFAULT_SETTLE:.0f}; ${settings.BROKER_SETTLE_ENV}).",
     )
     ap.add_argument(
         "--status", action="store_true", help="report on a running broker and exit"

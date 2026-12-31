@@ -45,3 +45,45 @@ test("map requests, retries and reconnections follow the newest state", async ()
   await reply(4,2,"restarted");
   assert.deepEqual([...ctx.drawnMap],["restarted","B"]);
 });
+
+
+test("row orientation keeps territorial borders on the matching edges", () => {
+  const ctx = vm.createContext({fetch: () => new Promise(() => {})});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../src/civ_mcp/copilot/static/copilot.js"), "utf8"), ctx);
+  const guide = ctx.mapProjection(3, 7, false);
+  const game = ctx.mapProjection(3, 7, true);
+  assert.equal(guide.row(3), 0);
+  assert.equal(game.row(7), 0);
+  for (let i = 0; i < 6; i++) {
+    assert.deepEqual([...game.edge(i)], [...guide.edge((6 - i) % 6)]);
+  }
+});
+
+test("arrow keys expose foreign cities and skip cities outside the map", () => {
+  const events = {};
+  const tip = { style: {}, replaceChildren: (...items) => { tip.items = items; } };
+  const frame = {
+    addEventListener: (event, fn) => { events[event] = fn; },
+    matches: () => true,
+  };
+  const ctx = vm.createContext({
+    fetch: () => new Promise(() => {}),
+    document: { getElementById: id => id === "map-frame" ? frame : tip },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../src/civ_mcp/copilot/static/copilot.js"), "utf8"), ctx);
+  vm.runInContext(`
+    h = (_, attrs, value) => value;
+    mapGeom = {inView: x => x > 0, center: () => [10, 10]};
+    mapData = {
+      cities: [{name:"Rome", x:1}, {name:"Hidden", x:0}, {name:"Paris", x:2, slot:"F", population:5}],
+      players: [{name:"France", slot:"F"}],
+    };
+    watchMapCities();
+  `, ctx);
+  events.focus();
+  assert.equal(tip.items[0], "Rome");
+  events.keydown({key: "ArrowRight", preventDefault() {}});
+  assert.deepEqual(tip.items, ["Paris", "France · Pop 5"]);
+  events.keydown({key: "Escape"});
+  assert.equal(tip.hidden, true);
+});

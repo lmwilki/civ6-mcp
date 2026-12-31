@@ -68,6 +68,7 @@ end
 """
         + _LUA_VICTORY_ENABLED
         + """
+print("VICTORY_END")
 print("{SENTINEL}")
 """
     ).replace("{SENTINEL}", SENTINEL)

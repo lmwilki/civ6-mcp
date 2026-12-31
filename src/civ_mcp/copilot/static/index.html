@@ -25,11 +25,11 @@
 
   <div class="col-right">
     <section class="map" aria-label="Map of what you have explored">
-      <div class="section-head"><h2>Explored map</h2><span class="meta" id="map-meta"></span></div>
-      <div class="map-frame" id="map-frame">
+      <div class="section-head"><h2>Explored map</h2><label class="meta"><input type="checkbox" id="game-orientation"> Match game orientation</label><span class="meta" id="map-meta"></span></div>
+      <div class="map-frame" id="map-frame" tabindex="0" role="group" aria-label="Explored cities. Use the arrow keys to inspect cities.">
         <canvas id="map"></canvas>
         <p class="placeholder meta" id="map-empty"></p>
-        <div class="map-tip" id="map-tip" role="tooltip" hidden></div>
+        <div class="map-tip" id="map-tip" role="status" aria-live="polite" aria-atomic="true" hidden></div>
       </div>
       <div class="legend meta" id="legend"></div>
     </section>

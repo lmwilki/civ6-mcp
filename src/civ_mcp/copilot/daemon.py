@@ -16,8 +16,7 @@ commands a unit or city, never dismisses a popup, never ends the turn and
 never moves the camera, and it starts neither the popup watcher nor the
 camera controller.
 
-It is careful with a game that is starting. Talking to the tuner while Civ
-VI is still initialising can crash it, so the daemon first asks only the
+During startup the Lua contexts may not be ready. The daemon first asks the
 broker (which answers by itself) whether the game is connected and for how
 long. Until the broker has held the game's connection for a settle period
 (30 seconds) the daemon sends the game nothing. After that it does one
@@ -128,7 +127,7 @@ class CopilotDaemon:
         # Asks the broker for its status without touching the game; None
         # when the daemon talks to the game directly and has nobody to ask.
         self._broker_status = broker_status
-        self.settle = settle
+        self.settle = settings.settle_seconds(settle)
         self.loaded_settle = loaded_settle
         self._talking = False  # a game is loaded and answering commands
         self._next_contact = 0.0  # monotonic time before which the game is not asked
@@ -173,8 +172,8 @@ class CopilotDaemon:
             if not self._talking:
                 log.info("A game is in progress; reading it")
             self._talking = True
-            self._failures = 0
             await self._on_tick(tick)
+            self._failures = 0
             return TICK_SECONDS
         except (ConnectionError, OSError, asyncio.IncompleteReadError) as e:
             self._lost(str(e))
@@ -185,7 +184,7 @@ class CopilotDaemon:
             log.exception("Co-pilot step failed")
             self._lost("unexpected error; see the daemon's log")
         # Back off: 5, 10, 20, 40, then 60 seconds between attempts.
-        self._failures += 1
+        self._failures = min(5, self._failures + 1)
         delay = min(MAX_BACKOFF, RETRY_SECONDS * 2 ** (self._failures - 1))
         self._next_contact = time.monotonic() + delay
         return min(delay, STATUS_POLL_SECONDS) if self._broker_status else delay
@@ -249,8 +248,8 @@ class CopilotDaemon:
         self._next_contact = now + MENU_HANDSHAKE_SECONDS
         self.game_contacts += 1
         await conn.refresh_states()
-        self._failures = 0
         if not conn.has_game_states:
+            self._failures = 0
             self._states_since = None
             self._say(
                 NO_GAME,
@@ -370,7 +369,8 @@ class CopilotDaemon:
             if _content(brief.to_dict()) != _content(self.state.brief):
                 self.state.set_brief(brief.to_dict())
             return
-        self._seed, self._turn = tick.seed, brief.turn
+        self._seed = tick.seed
+        self._turn = brief.turn if tick.turn_active else None
         self.brief = brief
 
         civ, seed = game_id(brief.civ_type, tick.seed)
@@ -442,11 +442,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--settle",
-        type=float,
+        type=settings.settle_seconds,
         default=settings.copilot_settle(),
         help="seconds the game's tuner connection must have been up before "
-        f"the daemon sends it anything (default 30; ${settings.COPILOT_SETTLE_ENV}). "
-        "A game that is still starting can crash if it is spoken to.",
+        f"the daemon sends it anything (default 30; ${settings.COPILOT_SETTLE_ENV}).",
     )
     parser.add_argument(
         "--no-hooks",

@@ -7,6 +7,7 @@ in ``evals/civbench.py``; an interactive user gets the conservative default.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 
@@ -46,16 +47,20 @@ def broker_port(environ: Mapping[str, str] | None = None) -> int:
 BROKER_SETTLE_ENV = "CIV_MCP_BROKER_SETTLE"
 
 
+def settle_seconds(value: str | float) -> float:
+    seconds = float(value)
+    return max(0.0, seconds) if math.isfinite(seconds) else 30.0
+
+
 def broker_settle(environ: Mapping[str, str] | None = None) -> float:
     """Seconds a broker leaves the game alone after taking its connection.
 
-    A game that is still starting can crash if the tuner is spoken to, so
-    the default is 30. Set CIV_MCP_BROKER_SETTLE=0 only for a game that is
-    known to be fully up.
+    Allow time for the Lua contexts to initialize. Set CIV_MCP_BROKER_SETTLE=0
+    only for a game that is known to be fully up.
     """
     env = os.environ if environ is None else environ
     try:
-        return max(0.0, float(env.get(BROKER_SETTLE_ENV, "") or 30.0))
+        return settle_seconds(env.get(BROKER_SETTLE_ENV, "") or 30.0)
     except ValueError:
         return 30.0
 
@@ -158,7 +163,7 @@ def copilot_settle(environ: Mapping[str, str] | None = None) -> float:
     settle period as well; the longer of the two applies."""
     env = os.environ if environ is None else environ
     try:
-        return max(0.0, float(env.get(COPILOT_SETTLE_ENV, "") or 30.0))
+        return settle_seconds(env.get(COPILOT_SETTLE_ENV, "") or 30.0)
     except ValueError:
         return 30.0
 
