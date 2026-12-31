@@ -102,8 +102,13 @@ if inSession then
         for _, prop in ipairs(props) do
             local sid = prop.SenderID or -1
             local tid = prop.TargetID or -1
-            local sName = sid >= 0 and Locale.Lookup(PlayerConfigurations[sid]:GetCivilizationShortDescription()) or "Unknown"
-            local tName = tid >= 0 and Locale.Lookup(PlayerConfigurations[tid]:GetCivilizationShortDescription()) or "Unknown"
+            local function propName(pid)
+                if pid < 0 or not PlayerConfigurations[pid] then return "Unknown" end
+                if pid ~= me and not pDiplo:HasMet(pid) then return "Unmet Player" end
+                return Locale.Lookup(PlayerConfigurations[pid]:GetCivilizationShortDescription())
+            end
+            local sName = propName(sid)
+            local tName = propName(tid)
             local pType = prop.Type or 0
             local desc = prop.Description and Locale.Lookup(prop.Description) or ""
             desc = desc:gsub("|", "/"):gsub("~", "-")

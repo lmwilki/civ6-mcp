@@ -74,12 +74,17 @@ if list then
                             local wPlot = Map.GetPlot(wx, wy)
                             if wPlot then
                                 local wOwner = wPlot:GetOwner()
-                                if wOwner and wOwner >= 0 and PlayerConfigurations[wOwner] then
+                                -- Name the owner only if the player could: met, and the tile seen.
+                                local wKnown = (wOwner == me)
+                                if not wKnown and wOwner and wOwner >= 0 then
+                                    wKnown = Players[me]:GetDiplomacy():HasMet(wOwner) and PlayersVisibility[me]:IsRevealed(wx, wy)
+                                end
+                                if wKnown and wOwner >= 0 and PlayerConfigurations[wOwner] then
                                     local civShort = Locale.Lookup(PlayerConfigurations[wOwner]:GetCivilizationShortDescription())
                                     if civShort then msg = msg .. " [" .. civShort .. "]" end
                                 end
                                 local dt = wPlot:GetDistrictType()
-                                if dt and dt >= 0 and GameInfo.Districts[dt] then
+                                if wKnown and dt and dt >= 0 and GameInfo.Districts[dt] then
                                     local dName = Locale.Lookup(GameInfo.Districts[dt].Name)
                                     if dName then msg = msg .. " (" .. dName .. ")" end
                                 end

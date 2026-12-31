@@ -625,7 +625,13 @@ def narrate_settle_candidates(candidates: list[lq.SettleCandidate]) -> str:
             loy_warn = (
                 f" | !! Loyalty: ~{c.loyalty_pressure:+.0f}/turn (enemy pressure)"
             )
-        header = f"  #{i} ({c.x},{c.y}): Score {c.score:.0f} — F:{c.total_food} P:{c.total_prod} — {water}, defense:{c.defense_score}{loy_warn}"
+        fog_note = ""
+        if c.unexplored_tiles > 0:
+            fog_note = (
+                f" | {c.unexplored_tiles} of {c.radius_tiles} tiles unexplored"
+                " (score is partial)"
+            )
+        header = f"  #{i} ({c.x},{c.y}): Score {c.score:.0f} — F:{c.total_food} P:{c.total_prod} — {water}, defense:{c.defense_score}{loy_warn}{fog_note}"
         lines.append(header)
         if c.resources:
             # Format: [S] IRON, [L] DIAMONDS, [B] WHEAT
@@ -1310,8 +1316,11 @@ def narrate_district_advisor(
     for i, p in enumerate(placements, 1):
         adj_parts = [f"{v} {k}" for k, v in p.adjacency.items()]
         adj_str = ", ".join(adj_parts) if adj_parts else "no adjacency"
+        fog_note = ""
+        if p.unexplored_adjacent > 0:
+            fog_note = f" — {p.unexplored_adjacent} of 6 neighbours unexplored"
         lines.append(
-            f"  #{i} ({p.x},{p.y}) Adj: +{p.total_adjacency} ({adj_str}) — {p.terrain_desc}"
+            f"  #{i} ({p.x},{p.y}) Adj: +{p.total_adjacency} ({adj_str}) — {p.terrain_desc}{fog_note}"
         )
     return "\n".join(lines)
 
