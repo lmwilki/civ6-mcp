@@ -215,7 +215,14 @@ The server is configured through environment variables set in your MCP client's 
 | `CIV_MCP_REPLAY_EVENTS` | unset | With `CIV_MCP_REPLAY`, set to `1` to also record what happened between turns (unit moves, combat, cities founded or captured) from in-game event hooks. |
 | `CIV_MCP_BROKER` | on | Before connecting to the game, the server checks for a tuner broker (below) and uses it if one answers. Set to `0` to always connect to the game directly. |
 | `CIV_MCP_BROKER_PORT` | `43180` | Port to look for the broker on. |
+| `CIV_MCP_BROKER_SETTLE` | `30` | Seconds the broker leaves the game alone after taking its tuner connection. |
 | `CIV_MCP_TUNER_HOST` / `CIV_MCP_TUNER_PORT` | `127.0.0.1` / unset | Pin the host and port to connect to, instead of "broker if running, else the game on 4318". |
+| `CIV_MCP_COPILOT` | unset | Set to `1` when a person is playing and the agent advises (see [Co-pilot mode](#co-pilot-mode-you-play-the-agent-advises)). Adds the `copilot_*` tools, stops the server closing popups and moving the camera, and turns off the tools that would play for you. |
+| `CIV_MCP_COPILOT_ALLOW` | unset | In co-pilot mode, a comma-separated list of turned-off tool groups to allow: `end_turn`, `popups`, `lifecycle`, `diplomacy`. |
+| `CIV_MCP_COPILOT_HOST` / `CIV_MCP_COPILOT_PORT` | `127.0.0.1` / `43181` | Where the co-pilot daemon listens, and where the `copilot_*` tools look for it. |
+| `CIV_MCP_COPILOT_SETTLE` | `30` | Seconds the game's tuner connection must have been up before the co-pilot daemon sends the game anything. The longer of this and the broker's applies. |
+| `CIV_MCP_COPILOT_IMAGES` | unset | A folder with `leaders/` and `civs/` artwork for the co-pilot page. Unset, the daemon uses `web/public/images` of the checkout it runs from, and draws coloured discs when there is none. |
+| `CIV_MCP_COPILOT_ALLOW_REMOTE` | unset | The co-pilot daemon refuses to listen on anything but loopback unless this is `1`. Its API has no authentication. |
 | `CIV_MCP_AUTO_RECOVER` | unset | Set to `1` to let the server force-kill, relaunch and reload the game by itself: after 5 consecutive tool calls that cannot reach the game, and when `end_turn` detects a stuck AI turn. Unset, those cases return an explanation and leave the game alone; `restart_and_load` remains available as an explicit tool. The benchmark harness sets it. |
 | `CIV_MCP_PRUNE_OLD_SAVES` | unset | `end_turn` writes a `0_MCP_NNNN` save each turn and keeps the newest eight. Unset, only saves written by the running server process are rotated; `0_MCP_*` saves from earlier sessions are left alone (delete them yourself when you no longer want them). Set to `1` to rotate across every `0_MCP_*` save in the save folder, and to delete them all when the server auto-boots a scenario (`CIV_MCP_SAVE_FILE`). The benchmark harness sets it. |
 | `CIV_MCP_LINUX_SKIP_LUA_LOAD` | unset | Linux only. Set to `1` to make `load_game_save` skip the in-game Lua load and always use OCR menu navigation, as it did before. The benchmark harness sets it. |
@@ -232,7 +239,46 @@ The game accepts one tuner connection and stops listening while it is held, so n
 uv run civ-mcp-broker
 ```
 
-It holds the game's connection (retaking it whenever the game restarts) and serves clients on `127.0.0.1:43180`. The MCP server and the scripts in `scripts/` find it on their own, so several of them can run at once and any of them can be restarted without touching the game. `uv run civ-mcp-broker --status` reports whether a broker is running and whether it has the game. The broker listens on loopback only and has no authentication: anything that can reach the port can run Lua in the game, the same as the tuner port itself.
+It holds the game's connection (retaking it whenever the game restarts) and serves clients on `127.0.0.1:43180`. The MCP server and the scripts in `scripts/` find it on their own, so several of them can run at once and any of them can be restarted without touching the game. `uv run civ-mcp-broker --status` reports whether a broker is running, whether it has the game and for how long.
+
+The broker can be started before or after the game. It takes the game's connection as soon as the port opens, and then sends the game nothing for 30 seconds (`--settle`, `CIV_MCP_BROKER_SETTLE`) to give the Lua contexts time to initialize. A client that asks during that time is told to try again shortly. While the game sits at the main menu the broker passes a handshake on at most once every 15 seconds and answers the rest from memory, however many clients ask. The broker listens on loopback only and has no authentication: anything that can reach the port can run Lua in the game, the same as the tuner port itself.
+
+### Co-pilot mode: you play, the agent advises
+
+An optional mode for playing Civ VI yourself with an agent beside you. A page on a second monitor shows a brief of each turn (what blocks ending it, idle cities, research about to finish, hostile units near your cities, unused trade routes, rivals close to winning) and a map of what you have explored. The agent, for example Claude Code with voice, puts its advice on that page as you talk: panels, marked tiles, and recommendations that stay pinned for a few turns.
+
+Three things run, each in its own terminal, and stay running:
+
+```
+uv run civ-mcp-broker      # shares the game's one tuner connection
+uv run civ-mcp-copilot     # the daemon; open http://127.0.0.1:43181/ on the side monitor
+```
+
+and your MCP client, with `CIV_MCP_COPILOT=1` in the server's `env`. Start the game whenever you like, before or after the other two: the page waits for it and picks up again after a restart. The daemon does not speak to a game that is still starting (it waits 30 seconds after the tuner port opens), so expect the page to say "Civilization VI is starting" for half a minute after launch.
+
+The daemon only reads the game. It never commands a unit or city, dismisses a popup, ends a turn or moves the camera. It shows only what you have revealed or can see: the map leaves unexplored tiles blank, and threats are units in view.
+
+With `CIV_MCP_COPILOT=1` the MCP server:
+
+- adds `copilot_status`, `copilot_show_panel`, `copilot_highlight_tiles`, `copilot_pin_recommendation`, `copilot_clear` and `copilot_set_autonomy`;
+- does not start the popup watcher (which closes popups after a second) or the camera controller;
+- tells the agent, in the server's instructions, that a person is playing and it is there to advise;
+- turns off these tools unless `CIV_MCP_COPILOT_ALLOW` names their group. They stay in the tool list; calling one does nothing to the game and returns a message saying why it is off and which setting allows it:
+
+| Group | Tools |
+|-------|-------|
+| `end_turn` | `end_turn`, `skip_remaining_units` |
+| `popups` | `dismiss_popup` |
+| `lifecycle` | `load_save`, `load_game_save`, `load_save_from_menu`, `kill_game`, `launch_game`, `restart_and_load` |
+| `diplomacy` | `respond_to_diplomacy`, `respond_to_trade` |
+
+The other action tools (`unit_action`, `set_city_production` and so on) are still there, so the agent can do something when you ask it to. A few of them close a popup as a side effect; see [docs/copilot.md](docs/copilot.md).
+
+The page shows leader portraits and civ symbols when the daemon runs from a checkout of this repository (it reads them from `web/public/images`) or when `CIV_MCP_COPILOT_IMAGES` points at a folder with `leaders/` and `civs/`. The artwork is not part of the Python package; without it the page draws coloured discs.
+
+The strip at the foot of the page lists what the co-pilot may do on its own, per task. Those settings are saved per game in `~/.civ6-mcp/copilot_{civ}_{seed}.json` and nothing acts on them yet: automation is not built.
+
+The daemon listens on `127.0.0.1:43181` and has no authentication, like the dashboard API and the broker: anything on your machine that can reach the port can change what the page shows. It cannot reach the game through it. The daemon will not listen on another address unless `CIV_MCP_COPILOT_ALLOW_REMOTE=1` is set. `uv run civ-mcp-copilot --help` lists its options; [docs/copilot.md](docs/copilot.md) describes how it works.
 
 ## As a benchmark
 

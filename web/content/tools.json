@@ -614,6 +614,20 @@
     "category": "query"
   },
   {
+    "name": "list_map_pins",
+    "description": "List the map pins on the player's map.\n\n    Shows each pin's id, tile, name and icon, and whether this server placed\n    it (\"mine\") or the player did. Pins placed by set_map_pins have names that\n    start with \"~\". Does not move the camera or open any screen.\n    ",
+    "parameters": {
+      "properties": {},
+      "title": "list_map_pinsArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "category": "query"
+  },
+  {
     "name": "list_saves",
     "description": "List available save files (normal, autosave).\n\n    Returns indexed list of saves. Use load_save(save_index=N) to load one.\n    Call this before load_save to see what's available.\n    ",
     "parameters": {
@@ -785,6 +799,46 @@
         "action"
       ],
       "title": "city_actionArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "category": "action"
+  },
+  {
+    "name": "clear_map_pins",
+    "description": "Remove map pins.\n\n    Args:\n        scope: \"mine\" (default) removes only pins this server placed. \"all\"\n            also removes the player's own pins \u2014 use it only when asked to.\n        ids: Optional pin ids (from list_map_pins) to limit the removal to.\n            With scope=\"mine\", ids of the player's pins are refused.\n        key_prefix: Optional. Limit to this server's pins whose key starts\n            with this prefix (e.g. \"site-2\").\n\n    Does not move the camera or open any screen.\n    ",
+    "parameters": {
+      "properties": {
+        "scope": {
+          "default": "mine",
+          "title": "Scope",
+          "type": "string"
+        },
+        "ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ids"
+        },
+        "key_prefix": {
+          "default": "",
+          "title": "Key Prefix",
+          "type": "string"
+        }
+      },
+      "title": "clear_map_pinsArguments",
       "type": "object"
     },
     "annotations": {
@@ -1414,6 +1468,44 @@
         "item_name"
       ],
       "title": "set_city_productionArguments",
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    },
+    "category": "action"
+  },
+  {
+    "name": "set_map_pins",
+    "description": "Place or update map pins (the game's own map tacks) on the player's map.\n\n    Use it to mark planned city sites and district placements where the human\n    player can see them. Pins are notes only \u2014 they do not change the game.\n\n    Args:\n        pins: List of pins (or the same list as a JSON string), each\n            {\"x\": 12, \"y\": 8, \"label\": \"Campus +4\", \"icon\": \"ICON_DISTRICT_CAMPUS\", \"key\": \"site-1/campus\"}\n            x, y  = tile (one pin per tile)\n            label = text shown under the pin, at most 18 characters; shown\n                    in game as \"~ label\" (the \"~\" marks pins placed here)\n            icon  = optional, default circle. Stock: strength, ranged,\n                    bombard, district, charges, defense, movement, no, plus,\n                    circle, triangle, sun, square, diamond. Also goody_hut,\n                    barbarian_camp, city, wonder, or a game type:\n                    ICON_DISTRICT_CAMPUS, ICON_BUILDING_PYRAMIDS,\n                    ICON_IMPROVEMENT_MINE, ICON_UNIT_SETTLER\n            key   = optional stable name for the pin, e.g. \"site-1\" or\n                    \"site-1/campus\". Setting a key again on another tile\n                    moves that pin instead of adding a second one.\n        prune_key_prefix: Optional. Also remove this server's pins whose key\n            starts with this prefix and is not in this call \u2014 pass the plan's\n            prefix (e.g. \"site-\") when re-sending a whole plan.\n\n    A tile that already holds the player's own pin is skipped and reported;\n    their pins are never overwritten. Up to 60 pins per call. Does not move\n    the camera or open any screen.\n    ",
+    "parameters": {
+      "properties": {
+        "pins": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Pins"
+        },
+        "prune_key_prefix": {
+          "default": "",
+          "title": "Prune Key Prefix",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pins"
+      ],
+      "title": "set_map_pinsArguments",
       "type": "object"
     },
     "annotations": {

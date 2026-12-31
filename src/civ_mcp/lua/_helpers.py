@@ -295,12 +295,41 @@ def _int(s: str) -> int:
 # Interpolate into f-string builders with {_LUA_RES_VISIBLE} etc.
 # ---------------------------------------------------------------------------
 
-# Resource visibility check — expects ``pTech`` in scope.
+# Fog of war: what a read query may report
+#
+# Tools give the player's view, not the engine's. The bars below are the ones
+# the game's own UI applies (paths under the Civ VI install directory):
+#   * tile contents, borders, cities: the plot is revealed
+#     (Base/Assets/UI/ToolTips/PlotToolTip.lua, WorldView/CityBannerManager.lua
+#     CityBanner:IsVisible)
+#   * resources: revealed plot AND the resource is visible to the player
+#     (PlotToolTip.lua, Popups/MapSearchPanel.lua: IsResourceVisible)
+#   * other players' units: the plot is visible right now
+#   * anything naming another player: HasMet
+#     (Base/Assets/UI/PartialScreens/WorldRankings.lua GetCivNameAndIcon)
+# A tile that is not revealed is unknown: it is neither counted nor assumed
+# empty, and advisors say how much of what they scored was unknown.
+
+# Resource visibility check — expects ``pTech`` in scope. A resource is hidden
+# until its PrereqTech is known (Iron before Bronze Working) or its PrereqCivic
+# is complete (antiquity sites before Natural History). Works in GameCore and
+# InGame; Players[..]:GetResources():IsResourceVisible is the game UI's call
+# but is not used here because the settle scans run in GameCore.
 _LUA_RES_VISIBLE = """\
 local function resVisible(resEntry)
-    if not resEntry.PrereqTech then return true end
-    local t = GameInfo.Technologies[resEntry.PrereqTech]
-    return t and pTech:HasTech(t.Index)
+    if not resEntry then return false end
+    if resEntry.PrereqTech then
+        local t = GameInfo.Technologies[resEntry.PrereqTech]
+        if not (t and pTech:HasTech(t.Index)) then return false end
+    end
+    if resEntry.PrereqCivic then
+        local c = GameInfo.Civics[resEntry.PrereqCivic]
+        local okC, hasC = pcall(function()
+            return Players[Game.GetLocalPlayer()]:GetCulture():HasCivic(c.Index)
+        end)
+        if not (okC and hasC) then return false end
+    end
+    return true
 end"""
 
 # Victory-enabled check — prints VENABLED| lines for each enabled victory type.
