@@ -47,10 +47,13 @@ from civ_mcp.telemetry import (
     LocalSink,
     TelemetryEmitter,
 )
+from civ_mcp.copilot import tools as copilot_tools
 from civ_mcp.settings import (
     AUTO_RECOVER_ENV,
+    COPILOT_ENV,
     TRANSPORT_MODBRIDGE,
     auto_recover_enabled,
+    copilot_enabled,
     env_flag,
     replay_enabled,
     replay_events_enabled,
@@ -376,6 +379,27 @@ def _web_server(gs: GameState) -> uvicorn.Server | None:
     return uvicorn.Server(uvi_config)
 
 
+def _start_spectator_services(
+    camera: CameraController, popup_watcher: PopupWatcher
+) -> bool:
+    """Start the camera controller and popup watcher, unless a person is playing.
+
+    In co-pilot mode (CIV_MCP_COPILOT=1) closing the player's popups after a
+    second and moving their camera would fight them, so neither starts. Both
+    objects still exist, and a tool that queues a camera hop does so
+    harmlessly. Returns whether they were started.
+    """
+    if copilot_enabled():
+        log.info(
+            "%s is set: popup watcher and camera controller not started",
+            COPILOT_ENV,
+        )
+        return False
+    camera.start()
+    popup_watcher.start()
+    return True
+
+
 @asynccontextmanager
 async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
     conn = create_connection()  # FireTuner unless CIV_MCP_TRANSPORT=modbridge
@@ -423,8 +447,7 @@ async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
     camera = CameraController(conn)
     popup_watcher = PopupWatcher(conn)
     watchdog = GameOverWatchdog(gs, logger)
-    camera.start()
-    popup_watcher.start()
+    _start_spectator_services(camera, popup_watcher)
     watchdog.start()
 
     # Start the web dashboard API as a background task, only when
@@ -458,7 +481,8 @@ async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
 
 mcp = MCPServer(
     "Civilization VI",
-    instructions="Read game state and issue commands to a running Civ 6 game. Call get_game_overview first to orient yourself.",
+    # In co-pilot mode (CIV_MCP_COPILOT=1) these say a person is playing.
+    instructions=copilot_tools.server_instructions(),
     version=VERSION,
     lifespan=lifespan,
 )
@@ -3238,5 +3262,11 @@ def main():
 
     if os.environ.get("CIV_MCP_DISABLE_LUA"):
         mcp._tool_manager.remove_tool("run_lua")
+
+    # Co-pilot mode (CIV_MCP_COPILOT=1): add the copilot_* tools and make the
+    # ones that would take the game out of a human player's hands refuse.
+    withheld = copilot_tools.configure(mcp)
+    if withheld:
+        log.info("Co-pilot mode: tools turned off %s", withheld)
 
     mcp.run(transport="stdio")
