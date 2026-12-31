@@ -357,3 +357,46 @@ print("{lq.SENTINEL}")
 """
     # Code of Laws is complete in the stub; Nationalism is not.
     assert run_fog(lua, FOGGED) == ["false", "true", "false", "true", "false"]
+
+
+# Put a wartime enemy beside unit 7 and within Roma's wall range. Force
+# visibility independently of range so both sides of the filter are tested.
+def enemy_in_range(visible: bool) -> str:
+    return f"""
+local egyptian = Map.GetUnitsAt(7,7)
+local unitsAt = Map.GetUnitsAt
+Map.GetUnitsAt = function(x,y)
+    if x==5 and y==2 then return egyptian end
+    return unitsAt(x,y)
+end
+Players[0]:GetDiplomacy().IsAtWarWith = function(_, pid) return pid == 1 end
+PlayersVisibility[0].IsVisible = function(_, x,y)
+    return x==5 and y==2 and {str(visible).lower()}
+end
+"""
+
+
+@pytest.mark.parametrize("name", ["units", "cities"])
+@pytest.mark.parametrize("visible", [False, True])
+def test_in_range_attack_targets_require_sight(name, visible):
+    lines = run_fog(enemy_in_range(visible) + BUILDERS[name]())
+    assert any("UNIT_WARRIOR@5,2(100hp)" in line for line in lines) == visible
+
+
+@pytest.mark.parametrize("visible", [False, True])
+def test_move_only_requests_capture_for_a_visible_enemy(visible):
+    setup = (
+        enemy_in_range(visible)
+        + """
+UnitOperationMoveModifiers = {ATTACK = 123}
+UnitManager.RequestOperation = function(_, op, params)
+    assert(op == UnitOperationTypes.MOVE_TO)
+    print("modifier|" .. tostring(params[UnitOperationTypes.PARAM_MODIFIERS]))
+end
+"""
+    )
+    lines = run_fog(setup + lq.build_move_unit(OUR_UNIT, 5, 2))
+    assert lines == [
+        "modifier|123" if visible else "modifier|nil",
+        ("OK:CAPTURE_MOVE" if visible else "OK:MOVING_TO") + "|5,2|from:6,2",
+    ]
