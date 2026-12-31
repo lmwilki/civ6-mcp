@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The bridge draws nothing. The context exists to own a Lua state and an update tick. -->
+<Context Name="C6HotseatBridge" />

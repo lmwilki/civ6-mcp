@@ -107,6 +107,31 @@ def prune_old_saves_enabled(environ: Mapping[str, str] | None = None) -> bool:
     return env_flag(PRUNE_OLD_SAVES_ENV, environ)
 
 
+TRANSPORT_ENV = "CIV_MCP_TRANSPORT"
+TRANSPORT_TUNER = "tuner"
+TRANSPORT_MODBRIDGE = "modbridge"
+
+
+def transport_name(environ: Mapping[str, str] | None = None) -> str:
+    """How the server reaches the game: ``tuner`` (default) or ``modbridge``.
+
+    ``tuner`` is the FireTuner TCP port, which the game only keeps open in
+    single player. ``modbridge`` is the hotseat bridge UI mod, driven
+    through a command file and Lua.log (see ``civ_mcp.mod_bridge``). An
+    unknown value is an error, not a silent fall back to the default.
+    """
+    env = os.environ if environ is None else environ
+    value = env.get(TRANSPORT_ENV, "").strip().lower()
+    if value in ("", TRANSPORT_TUNER):
+        return TRANSPORT_TUNER
+    if value == TRANSPORT_MODBRIDGE:
+        return TRANSPORT_MODBRIDGE
+    raise ValueError(
+        f"{TRANSPORT_ENV} must be {TRANSPORT_TUNER!r} or {TRANSPORT_MODBRIDGE!r}, "
+        f"got {value!r}"
+    )
+
+
 COPILOT_ENV = "CIV_MCP_COPILOT"
 COPILOT_ALLOW_ENV = "CIV_MCP_COPILOT_ALLOW"
 COPILOT_HOST_ENV = "CIV_MCP_COPILOT_HOST"

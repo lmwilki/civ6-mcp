@@ -839,11 +839,26 @@ print("{SENTINEL}")
 """
 
 
+# UnitManager.FinishMoves exists only in GameCore. A UI context (the hotseat
+# bridge has no other) asks for the SKIP_TURN operation instead, as the
+# unit panel's own Skip Turn button does. Single line, so it does not move
+# the line numbers of the chunk it is prepended to.
+LUA_SKIP_UNIT = (
+    "local function civmcpSkipUnit(u) "
+    "if UnitManager.FinishMoves ~= nil then UnitManager.FinishMoves(u) return true end "
+    'local op = GameInfo.UnitOperations["UNITOPERATION_SKIP_TURN"] '
+    "if op == nil then return false end "
+    "local ok, can = pcall(function() return UnitManager.CanStartOperation(u, op.Hash, nil, true) end) "
+    "if not ok or not can then return false end "
+    "UnitManager.RequestOperation(u, op.Hash) return true end"
+)
+
+
 def build_skip_unit(unit_index: int) -> str:
-    """Skip a unit's turn (GameCore context — uses FinishMoves)."""
-    return f"""
+    """Skip a unit's turn (FinishMoves in GameCore, SKIP_TURN in a UI context)."""
+    return f"""{LUA_SKIP_UNIT}
 {_lua_get_unit_gamecore(unit_index)}
-UnitManager.FinishMoves(unit)
+if not civmcpSkipUnit(unit) then {_bail("ERR:CANNOT_SKIP|The game does not allow this unit to skip its turn right now")} end
 print("OK:SKIPPED")
 print("{SENTINEL}")
 """
@@ -890,20 +905,22 @@ print("{SENTINEL}")
 
 
 def build_skip_remaining_units() -> str:
-    """Skip all units with moves remaining (GameCore context — FinishMoves for each)."""
-    return """
+    """Skip all units with moves remaining (FinishMoves in GameCore, SKIP_TURN in a UI context)."""
+    return (
+        LUA_SKIP_UNIT
+        + """
 local me = Game.GetLocalPlayer()
 local count = 0
 for _, unit in Players[me]:GetUnits():Members() do
     local x = unit:GetX()
     if x ~= -9999 and unit:GetMovesRemaining() > 0 then
-        UnitManager.FinishMoves(unit)
-        count = count + 1
+        if civmcpSkipUnit(unit) then count = count + 1 end
     end
 end
 print("OK:SKIPPED|" .. count .. " units")
 print("{SENTINEL}")
-""".replace("{SENTINEL}", SENTINEL)
+"""
+    ).replace("{SENTINEL}", SENTINEL)
 
 
 def build_automate_explore(unit_index: int) -> str:

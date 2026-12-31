@@ -34,6 +34,8 @@ from civ_mcp.diary import (
 from civ_mcp.game_state import GameState
 from civ_mcp.logger import GameLogger
 from civ_mcp.map_capture import MapCapture
+from civ_mcp import hotseat
+from civ_mcp.mod_bridge import SeatNotLocalError, create_connection
 from civ_mcp.pins import parse_pin_requests
 from civ_mcp.replay_capture import ReplayCapture
 from civ_mcp.spatial import SpatialTracker
@@ -50,11 +52,13 @@ from civ_mcp.copilot import tools as copilot_tools
 from civ_mcp.settings import (
     AUTO_RECOVER_ENV,
     COPILOT_ENV,
+    TRANSPORT_MODBRIDGE,
     auto_recover_enabled,
     copilot_enabled,
     env_flag,
     replay_enabled,
     replay_events_enabled,
+    transport_name,
 )
 from civ_mcp.web_api import (
     DISABLE_WEB_ENV,
@@ -399,7 +403,7 @@ def _start_spectator_services(
 
 @asynccontextmanager
 async def lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
-    conn = GameConnection()
+    conn = create_connection()  # FireTuner unless CIV_MCP_TRANSPORT=modbridge
 
     # Telemetry emitter — routes events to local JSONL + optional cloud sink
     emitter = TelemetryEmitter()
@@ -629,6 +633,10 @@ async def _logged(
     start = time.monotonic()
     try:
         result = await fn()
+    except SeatNotLocalError as e:
+        # Hotseat: another player is at the keyboard. Not a failure and not a
+        # lost connection; the tool answers "waiting" and nothing was run.
+        result = str(e)
     except (LuaError, ValueError) as e:
         result = f"Error: {e}"
         ms = int((time.monotonic() - start) * 1000)
@@ -654,6 +662,13 @@ async def _logged(
             _result_summary(result),
         )
         await logger.log_error(tool_name, result)
+
+        if hotseat.bridge(_get_game(ctx).conn) is not None:
+            return (
+                f"{result}\nCheck that the local hotseat game and bridge mod are running, "
+                "then check the Mods and Lua.log paths and retry hotseat_status. "
+                "The shared game was left running."
+            )
 
         # Connection-loss recovery: after consecutive failures,
         # the game has likely crashed. With CIV_MCP_AUTO_RECOVER set,
@@ -2354,6 +2369,15 @@ async def end_turn(
                 log.debug("Map capture failed", exc_info=True)
         # Replay — entity change log for the turn that just started
         await _get_replay_capture(ctx).capture(gs.conn)
+    elif result.startswith(hotseat.HANDOFF_PREFIX):
+        # Hotseat: this seat's turn ended and another seat is at the
+        # keyboard. The diary row was written above, before the request. The
+        # game turn has usually not advanced, and anything read now would be
+        # the next seat's view (or refused by the seat pin), so the logger
+        # turn, map capture and replay capture wait until this seat's next
+        # turn (begin_hotseat_turn / get_game_overview).
+        _get_camera(ctx).clear()
+        gs._end_turn_blocked = False
     elif "Turn paused" in result or "World Congress fires" in result:
         gs._end_turn_blocked = True
         # Safety net: if WC blocker fires repeatedly on the same turn,
@@ -3259,6 +3283,68 @@ async def _narrate(
     """Helper: call a query function then narrate the result."""
     data = await query_fn()
     return narrate_fn(data)
+
+
+# ---------------------------------------------------------------------------
+# Hotseat tools — registered only with CIV_MCP_TRANSPORT=modbridge, so the
+# default (FireTuner, single player) tool list is unchanged.
+# ---------------------------------------------------------------------------
+
+
+async def hotseat_status(ctx: Context) -> str:
+    """Who is at the keyboard in this hotseat game, and is it your turn?
+
+    Reports the local seat, the game turn, whether a Start Turn (hand-off)
+    screen is showing and whether that seat has a hotseat password. Works
+    whoever's turn it is. Call it when another tool answers "Waiting: it is
+    seat N's turn", and before begin_hotseat_turn.
+    """
+    gs = _get_game(ctx)
+
+    async def _run():
+        conn = hotseat.bridge(gs.conn)
+        if conn is None:
+            return "Not a hotseat session: this server is connected through FireTuner."
+        return hotseat.describe(await hotseat.get_status(conn), conn.required_seat)
+
+    return await _logged(ctx, "hotseat_status", {}, _run)
+
+
+async def begin_hotseat_turn(ctx: Context) -> str:
+    """Press Start Turn on your seat's hand-off screen.
+
+    In hotseat every turn begins on a "<PLAYER> - Save Game / Start Turn"
+    screen with the game paused. This does what the Start Turn button does,
+    for this server's seat only. If the seat has a hotseat password it does
+    nothing: a person must type the password at the PC.
+    """
+    gs = _get_game(ctx)
+
+    async def _run():
+        text = await hotseat.begin_turn(gs)
+        if text.startswith("Turn "):
+            # A new turn for this seat: same bookkeeping as a turn advance.
+            _get_camera(ctx).clear()
+            gs._end_turn_blocked = False
+            conn = hotseat.bridge(gs.conn)
+            if conn is not None and conn.game_turn is not None:
+                _get_logger(ctx).set_turn(conn.game_turn)
+                _get_spatial(ctx).set_turn(conn.game_turn)
+                heartbeat.write("playing", turn=conn.game_turn)
+            # Replay: the state this seat's turn starts from (never raises)
+            await _get_replay_capture(ctx).capture(gs.conn)
+        return text
+
+    return await _logged(ctx, "begin_hotseat_turn", {}, _run)
+
+
+def _register_hotseat_tools() -> None:
+    mcp.tool(annotations=READ_ONLY)(hotseat_status)
+    mcp.tool()(begin_hotseat_turn)
+
+
+if transport_name() == TRANSPORT_MODBRIDGE:
+    _register_hotseat_tools()
 
 
 def main():

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from civ_mcp.lua._helpers import (
+    _LUA_COMPAT,
     _LUA_XP_THRESHOLD,
     SENTINEL,
     _bail,
@@ -393,7 +394,7 @@ def build_promote_unit(unit_index: int, promotion_type: str) -> str:
     silently fails (persistent bug across Games 1, 4, and 5).
     """
     lua_ident(promotion_type, "promotion_type")
-    return f"""
+    return f"""{_LUA_COMPAT}
 {_lua_get_unit_gamecore(unit_index)}
 local x, y = unit:GetX(), unit:GetY()
 if x == -9999 then {_bail("ERR:UNIT_CONSUMED")} end
@@ -406,6 +407,23 @@ local ui = GameInfo.Units[unit:GetType()]
 local promClass = ui and ui.PromotionClass or ""
 {_LUA_XP_THRESHOLD}
 if xp < xpNeeded then {_bail_lua('"ERR:INSUFFICIENT_XP|Have " .. xp .. " XP, need " .. xpNeeded .. " for promotion " .. (xpPromoCount + 1) .. " (have " .. xpPromoCount .. " already)"')} end
+if not civmcpHas(exp, "SetPromotion") then
+    -- UI context (hotseat bridge): SetPromotion is GameCore only. Ask for
+    -- the promotion the way the game's promotion popup does.
+    local can, res = UnitManager.CanStartCommand(unit, UnitCommandTypes.PROMOTE, true, true)
+    if not can then {_bail("ERR:CANNOT_PROMOTE|The game does not offer this unit a promotion right now")} end
+    local offered = res and res[UnitCommandResults.PROMOTIONS]
+    if offered ~= nil then
+        local found = false
+        for _, p in ipairs(offered) do if p == promo.Index then found = true end end
+        if not found then {_bail("ERR:CANNOT_PROMOTE|Unit cannot receive this promotion (wrong class or missing prerequisite)")} end
+    end
+    local params = {{}}
+    params[UnitCommandTypes.PARAM_PROMOTION_TYPE] = promo.Index
+    UnitManager.RequestCommand(unit, UnitCommandTypes.PROMOTE, params)
+    print("OK:PROMOTE_REQUESTED|" .. Locale.Lookup(promo.Name) .. "|sent through the UI (no GameCore in this session); confirm with get_unit_promotions")
+    print("{SENTINEL}"); return
+end
 local canPromote = false
 pcall(function() canPromote = exp:CanPromote(promo.Index) end)
 if not canPromote then {_bail("ERR:CANNOT_PROMOTE|Unit cannot receive this promotion (wrong class, missing prereq, or insufficient XP)")} end
