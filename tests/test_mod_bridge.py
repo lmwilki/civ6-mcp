@@ -86,7 +86,8 @@ def test_round_trip_through_the_real_mod_lua(env):
         assert conn.lua_states == {} and conn.has_gamecore is False
         assert conn.status.active and conn.status.mode == "raw-lua"
         written = await conn.execute_write(
-            f'print("A|1|x") print("B|2|y") print("{SENTINEL}") print("late")'
+            f'print("A|1|x") print("B|2|y") print("{SENTINEL}") print("late")',
+            replay_on_disconnect=False,
         )
         read = await conn.execute_read('print(1 + 1) print("---END---")')
         no_sentinel = await conn.execute_write('print("z")')

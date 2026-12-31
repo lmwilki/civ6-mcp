@@ -502,8 +502,10 @@ class ModBridgeConnection:
         """Run Lua in the UI context (there is no GameCore state in hotseat)."""
         return await self._execute(lua_code, timeout)
 
-    async def execute_write(self, lua_code: str, timeout: float = 5.0) -> list[str]:
-        """Run Lua in the UI context. Returns the printed lines."""
+    async def execute_write(
+        self, lua_code: str, timeout: float = 5.0, *, replay_on_disconnect: bool = False
+    ) -> list[str]:
+        """Match GameConnection's write API. The bridge never replays commands."""
         return await self._execute(lua_code, timeout)
 
     async def execute_in_state(
