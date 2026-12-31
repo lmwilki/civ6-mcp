@@ -1026,6 +1026,34 @@ class TestEndTurnReentry:
         game._last_snapshot = SimpleNamespace(turn=T, cities={}, stockpiles=None)
         return game
 
+    def test_reconcile_missed_close_on_active_reentry(self, run):
+        stale = waiting(turn_active=True, open_seq=9)
+        game = self.pending(
+            FakeGame(watch=[stale, reopened(), reopened()], advance_after_sleep=4)
+        )
+        assert run(game) == f"REPORT {T}->{T + 1}"
+        assert game.installs == game.end_turn_requests == 1
+
+    def test_war_dismissal_keeps_a_slow_ai_turn_pending(self, run):
+        war = DiplomacySession(
+            session_id=7,
+            other_player_id=2,
+            other_civ_name="Rome",
+            other_leader_name="Trajan",
+            choices=[],
+            dialogue_text="War!",
+            is_at_war=True,
+        )
+        game = FakeGame(
+            watch=[waiting(wkind="war"), quiet()],
+            sessions=[[], [war], []],
+            advance_after_sleep=32,
+        )
+        assert run(game).startswith("WAR DECLARED")
+        assert game._pending_end_turn and game._pending_end_turn_from == T
+        assert run(game) == f"REPORT {T}->{T + 1}"
+        assert game.end_turn_requests == game.installs == 1
+
     def test_request_in_flight_is_not_sent_again(self, run):
         game = self.pending(FakeGame(watch=[quiet()], advance_after_sleep=6))
         assert run(game) == f"REPORT {T}->{T + 1}"
@@ -1348,7 +1376,8 @@ def test_initial_delivery_is_checked_in_the_ui(world, delivered):
     assert world.lua.globals().sent == 1
 
 
-def test_undelivered_initial_command_recovers_without_a_reopen(run):
+@pytest.mark.parametrize("failure", [ConnectionResetError, asyncio.CancelledError])
+def test_undelivered_initial_command_recovers_without_a_reopen(run, failure):
     game = FakeGame(
         watch=[quiet(turn_active=True, open_seq=0, close_seq=0)], advance_after_sleep=4
     )
@@ -1356,11 +1385,12 @@ def test_undelivered_initial_command_recovers_without_a_reopen(run):
 
     async def drop_first(lua, **kwargs):
         if lua == END_TURN_LUA:
-            raise ConnectionResetError()
+            raise failure()
         return await write(lua, **kwargs)
 
     game.conn.execute_write = drop_first
-    with pytest.raises(ConnectionError):
+    expected = ConnectionError if failure is ConnectionResetError else failure
+    with pytest.raises(expected):
         run(game)
     assert game.end_turn_requests == 0
     assert run(game) == f"REPORT {T}->{T + 1}"

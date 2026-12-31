@@ -80,9 +80,12 @@ async def _check_mid_turn_diplomacy(
                         break
                 if advanced:
                     return None, True  # turn advanced, caller handles snapshot
-                # Original ACTION_ENDTURN was consumed — next call must re-send
-                gs._pending_end_turn = False
-                gs._pending_end_turn_from = None
+                # Slow AI turns can outlast the short war-screen wait. Keep
+                # the request pending until the watcher confirms a reopening.
+                # Hotseat uses its own handoff checks instead of the watcher.
+                if hotseat.bridge(gs.conn) is not None:
+                    gs._pending_end_turn = False
+                    gs._pending_end_turn_from = None
                 return (
                     f"WAR DECLARED by {war_msg}! Session dismissed.\n"
                     f"Turn did not advance — call end_turn again.\n"
@@ -205,6 +208,7 @@ class _DiplomacyWatchPoll:
         self._candidate: tuple[str, int] | None = None
         self._reopened_for = 0.0
         self._resends = 0
+        self._reconciled: set[tuple[str, int]] = set()
 
     def _opening(self, state: lq.DiplomacyWatchState | None) -> tuple[str, int] | None:
         if (
@@ -228,15 +232,30 @@ class _DiplomacyWatchPoll:
         key = (state.epoch, state.open_seq)
         return key if key != self.gs._last_reopen else None
 
+    async def _read(self) -> lq.DiplomacyWatchState | None:
+        state = await _read_diplomacy_watch(self.gs)
+        # A missed close leaves a waiting flag even after the local turn
+        # reopens. Reconcile it once per screen, only on our active turn.
+        if (
+            state is not None
+            and state.waiting
+            and state.turn_active is True
+            and state.local_player == self.gs._local_player_id
+            and state.game_turn == self.turn_before
+            and (state.epoch, state.wseq) not in self._reconciled
+        ):
+            self._reconciled.add((state.epoch, state.wseq))
+            if await _install_diplomacy_watch(self.gs):
+                return await _read_diplomacy_watch(self.gs)
+        return state
+
     async def resume(self) -> None:
         """On re-entry check immediately, then confirm after the usual delay."""
-        first = await _read_diplomacy_watch(self.gs)
+        first = await self._read()
         await self._observe(first, 0)
         if self._candidate is not None:
             await asyncio.sleep(_REOPEN_CONFIRM_SECONDS)
-            await self._observe(
-                await _read_diplomacy_watch(self.gs), _REOPEN_CONFIRM_SECONDS
-            )
+            await self._observe(await self._read(), _REOPEN_CONFIRM_SECONDS)
 
     async def _observe(
         self, state: lq.DiplomacyWatchState | None, waited: float
@@ -277,7 +296,7 @@ class _DiplomacyWatchPoll:
         Returns (turn number, message for the agent, turn advanced).
         """
         gs, before = self.gs, self.turn_before
-        state = await _read_diplomacy_watch(gs)
+        state = await self._read()
         await self._observe(state, waited)
         if state is None or state.game_turn < 0:
             return await _get_turn_number(gs), None, False
@@ -1093,16 +1112,20 @@ async def _execute_end_turn(gs: GameState) -> str:
             hotseat_turn.mark()
         gs._pending_end_turn = True
         gs._pending_end_turn_from = turn_before
+        # Cancellation can occur before dispatch or after the game acts.
+        # Keep the original UI epoch until we receive a definite result.
+        gs._uncertain_epoch = epoch or ""
         try:
             await gs.conn.execute_write(lua, replay_on_disconnect=False)
+            gs._uncertain_epoch = None
         except (OSError, asyncio.IncompleteReadError) as exc:
-            gs._uncertain_epoch = epoch or ""
             # The action might have reached the game. Leave it pending for
             # re-entry. A dead tuner must still reach normal connection recovery.
             raise ConnectionError(
                 "Lost the end-turn reply. Call end_turn again to check for advancement."
             ) from exc
         except LuaError:
+            gs._uncertain_epoch = None
             gs._pending_end_turn = False
             gs._pending_end_turn_from = None
             raise
