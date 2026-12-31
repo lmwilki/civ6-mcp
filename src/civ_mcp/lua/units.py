@@ -1821,6 +1821,15 @@ local resImpMap = {
     RESOURCE_WHALES="IMPROVEMENT_FISHING_BOATS",
 }
 
+local function markLocked(imp)
+    local row = GameInfo.Improvements[imp]
+    local tech = row and row.PrereqTech and GameInfo.Technologies[row.PrereqTech]
+    if tech and not pTech:HasTech(tech.Index) then return imp .. "_LOCKED" end
+    local civic = row and row.PrereqCivic and GameInfo.Civics[row.PrereqCivic]
+    if civic and not Players[me]:GetCulture():HasCivic(civic.Index) then return imp .. "_LOCKED" end
+    return imp
+end
+
 -- Scan city territory for tasks
 local seen = {}
 local normalCount = 0
@@ -1871,16 +1880,7 @@ for _, city in pCities:Members() do
                             end
                             -- Find valid improvement via resource lookup table
                             local validImp = resImpMap[resInfo.ResourceType] or "UNKNOWN"
-                            -- Check tech prerequisite
-                            if validImp ~= "UNKNOWN" then
-                                local impInfo = GameInfo.Improvements[validImp]
-                                if impInfo and impInfo.PrereqTech then
-                                    local techInfo = GameInfo.Technologies[impInfo.PrereqTech]
-                                    if techInfo and not Players[me]:GetTechs():HasTech(techInfo.Index) then
-                                        validImp = validImp .. "_LOCKED"
-                                    end
-                                end
-                            end
+                            validImp = markLocked(validImp)
                             -- Find nearest builder
                             local nearId, nearDist = -1, 999
                             for _, b in ipairs(builders) do
@@ -1918,6 +1918,7 @@ for _, city in pCities:Members() do
                             bestImp = "IMPROVEMENT_FARM"
                         end
                         if bestImp then
+                            bestImp = markLocked(bestImp)
                             local nearId, nearDist = -1, 999
                             for _, b in ipairs(builders) do
                                 local d = Map.GetPlotDistance(b.x, b.y, px, py)

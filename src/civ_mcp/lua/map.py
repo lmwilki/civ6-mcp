@@ -75,7 +75,8 @@ local candidates = {}
 # resVisible in scope. Appends to `candidates` table. Tiles in the radius that
 # are not revealed add nothing to the score and are counted in `unex`.
 _SETTLE_SCORE_BODY = """
-                local tooClose = false
+                local owner = cPlot:GetOwner()
+                local tooClose = owner >= 0 and owner ~= me
                 for _, city in ipairs(allCities) do
                     if Map.GetPlotDistance(cx, cy, city.x, city.y) <= 3 then tooClose = true; break end
                 end

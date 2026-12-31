@@ -400,3 +400,37 @@ end
         "modifier|123" if visible else "modifier|nil",
         ("OK:CAPTURE_MOVE" if visible else "OK:MOVING_TO") + "|5,2|from:6,2",
     ]
+
+
+@pytest.mark.parametrize("name", ["settle_advisor", "global_settle"])
+def test_known_foreign_border_excludes_unknown_city_site(name):
+    lua = """
+local original = Map.GetPlot
+Map.GetPlot = function(x,y)
+    local plot = original(x,y)
+    if x==8 and y==2 then plot.GetOwner = function() return 3 end end
+    return plot
+end
+"""
+    assert (8, 2) in settle(name)
+    assert not any(
+        line.startswith("SETTLE|8,2|") for line in run_fog(lua + BUILDERS[name]())
+    )
+
+
+def test_mine_on_unrevealed_iron_hill_needs_mining():
+    lua = """
+Players[0]:GetTechs().HasTech = function() return false end
+local original = Map.GetPlot
+Map.GetPlot = function(x,y)
+    local plot = original(x,y)
+    if x==5 and y==4 then plot.IsHills = function() return true end end
+    return plot
+end
+"""
+    lines = run_fog(lua + BUILDERS["builder_tasks"]())
+    assert any(
+        line.startswith("TASK|normal|5,4|IMPROVEMENT_MINE_LOCKED||none|")
+        for line in lines
+    )
+    assert not any("IRON" in line for line in lines)
