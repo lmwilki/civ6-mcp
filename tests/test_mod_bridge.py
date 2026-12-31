@@ -561,3 +561,29 @@ def test_turn_lines_are_counted_and_can_be_waited_for(env):
     mod = env.scripted()
     with mod.thread():
         asyncio.run(run())
+
+
+@lua_mod
+def test_concurrent_first_calls_share_one_named_handshake(env, monkeypatch):
+    conn = env.connection()
+    handshakes = []
+    orig = conn._round_trip
+
+    async def record(**kw):
+        if kw.get("name") == "ping":
+            handshakes.append(kw)
+        return await orig(**kw)
+
+    monkeypatch.setattr(conn, "_round_trip", record)
+
+    async def run():
+        assert await asyncio.gather(
+            conn.call("echo", "one"), conn.call("echo", "two")
+        ) == [["one"], ["two"]]
+        with pytest.raises(LuaError, match="disabled"):
+            await conn.execute_read("print(1)")
+
+    with lua_game_thread(env.command_file, env.log, allow_raw_lua=False):
+        asyncio.run(run())
+    assert len(handshakes) == 1
+    assert env.command_file.with_suffix(".txt").read_bytes() == b""

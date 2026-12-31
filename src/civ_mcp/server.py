@@ -638,6 +638,13 @@ async def _logged(
         )
         await logger.log_error(tool_name, result)
 
+        if hotseat.bridge(_get_game(ctx).conn) is not None:
+            return (
+                f"{result}\nCheck that the local hotseat game and bridge mod are running, "
+                "then check the Mods and Lua.log paths and retry hotseat_status. "
+                "The shared game was left running."
+            )
+
         # Connection-loss recovery: after consecutive failures,
         # the game has likely crashed. With CIV_MCP_AUTO_RECOVER set,
         # auto-restart from autosave; otherwise say how to recover and

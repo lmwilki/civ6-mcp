@@ -175,6 +175,7 @@ def test_begin_turn_on_fire_tuner_is_a_no_op():
 def _end_turn(env, pin, **game_options):
     async def run():
         gs = game_state(env.connection(seat=pin))
+        gs._advisor_calls_this_turn = 4
         started = time.monotonic()
         try:
             result = await gs.end_turn()
@@ -195,6 +196,7 @@ def test_end_turn_returns_at_the_handoff_to_the_next_seat(env, fast):
         "Your tools are locked until your seat comes round: check with "
         "hotseat_status, then call begin_hotseat_turn."
     )
+    assert gs._advisor_calls_this_turn == 0
     assert "->" not in result and "Error" not in result  # not a single-player advance
     assert seconds < 5
     assert game.stub.end_requests == 1
@@ -430,3 +432,47 @@ def test_audit_lua_line_lookup():
         "lua:9  (the Lua"
     )
     assert audit_script.lua_line("ERR:something else", code) is None
+
+
+def test_connection_failures_do_not_restart_a_shared_game(harness, env):
+    from test_auto_recover import failing_read
+
+    harness.game.conn = env.connection()
+    harness.enable()
+    result = failing_read(harness, 6)
+    assert "hotseat_status" in result[-1]
+    assert harness.calls == []
+
+
+@pytest.mark.parametrize("trade", [True, False])
+def test_inactive_seat_reports_proposal_without_resending(env, fast, trade):
+    from civ_mcp.lua.models import DiplomacySession, PendingDeal
+
+    async def run():
+        gs = game_state(env.connection(seat=5))
+        gs._advisor_calls_this_turn = 3
+        if trade:
+            gs.get_pending_deals.side_effect = [[], [PendingDeal(2, "Rome", "Trajan")]]
+        else:
+            gs.get_diplomacy_sessions.side_effect = [
+                [],
+                [DiplomacySession(1, 2, "Rome", "Trajan", [])],
+            ]
+        return gs, await asyncio.wait_for(gs.end_turn(), timeout=6)
+
+    with env.game(seat=5, ai_ticks=10000) as thread:
+        gs, result = asyncio.run(run())
+        assert thread.box["game"].stub.end_requests == 1
+    assert "Turn paused" in result and "Rome" in result
+    assert ("respond_to_trade" if trade else "respond_to_diplomacy") in result
+    assert gs._pending_end_turn and gs._advisor_calls_this_turn == 3
+
+
+def test_game_over_fallback_when_ui_is_unavailable():
+    conn = MagicMock()
+    conn.execute_write = AsyncMock(side_effect=LuaError("no UI"))
+    conn.execute_read = AsyncMock(
+        return_value=["GAME_OVER|DEFEAT|Unknown|Elimination|dead|Unknown|-1"]
+    )
+    assert asyncio.run(GameState(conn).check_game_over()).is_defeat
+    conn.execute_read.assert_awaited_once()

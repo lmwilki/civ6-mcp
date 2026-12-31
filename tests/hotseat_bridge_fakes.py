@@ -194,6 +194,10 @@ class LuaGame:
         assert core.count(RAW_LUA_SWITCH) == 1
         if not allow_raw_lua:
             core = core.replace(RAW_LUA_SWITCH, "local ALLOW_RAW_LUA = false")
+            core = core.replace(
+                "local DATA_PATH = nil",
+                f"local DATA_PATH = [[{command_file.with_suffix('.txt').as_posix()}]]",
+            )
         self._core = core
         self.game_print = g.print
 
@@ -353,9 +357,9 @@ class ScriptedMod:
             return
         request_id = m.group(1)
         self.seen.append(request_id)
-        if "C6HB_PONG" in text:
+        if 'name = "ping"' in text:
             if self.answer_ping:
-                self.append(reply_frames(request_id, ["C6HB_PONG"]))
+                self.append(reply_frames(request_id, ["pong"]))
             return
         lines = self.responder(request_id, text)
         if lines:

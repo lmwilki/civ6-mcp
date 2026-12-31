@@ -1190,6 +1190,7 @@ async def execute_end_turn(gs: GameState) -> str:
                 hotseat_msg.startswith(hotseat.HANDOFF_PREFIX)
                 or "GAME OVER" in hotseat_msg
             ):
+                gs._advisor_calls_this_turn = 0
                 gs._pending_end_turn = False
                 gs._pending_end_turn_from = None
             return hotseat_msg
@@ -1367,6 +1368,7 @@ async def execute_end_turn(gs: GameState) -> str:
         # The checks above may have let the request through after all.
         hotseat_msg = await hotseat_turn.recheck(turn_before)
         if hotseat_msg is not None:
+            gs._advisor_calls_this_turn = 0
             gs._pending_end_turn = False
             gs._pending_end_turn_from = None
             return hotseat_msg

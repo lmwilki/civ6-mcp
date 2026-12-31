@@ -24,6 +24,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from civ_mcp import narrate as nr
 from civ_mcp.connection import LuaError
 from civ_mcp.mod_bridge import ModBridgeConnection, SeatNotLocalError
 
@@ -266,7 +267,7 @@ class EndTurn:
 
         Returns ``(message, ended)``. A message means the call is over: the
         turn was handed off (the message starts with HANDOFF_PREFIX), the
-        game ended, or the hand-off never came. ``(None, False)`` means the
+        game ended, diplomacy paused play, or the hand-off never came. ``(None, False)`` means the
         seat's turn is still active, so the request did not take and the
         caller should report what is blocking it.
 
@@ -317,6 +318,31 @@ class EndTurn:
                 if gameover is not None:
                     gs._last_game_over = gameover
                     return _game_over_text(gameover), True
+                # Unlike FireTuner the bridge stays in the UI context. Check
+                # only on the slow status poll and never answer for the player.
+                try:
+                    sessions = await gs.get_diplomacy_sessions()
+                    if sessions:
+                        return (
+                            "Turn paused for diplomacy. Use respond_to_diplomacy "
+                            "or respond_to_trade, then call end_turn again.\n"
+                            + nr.narrate_diplomacy_sessions(sessions)
+                        ), True
+                except SeatNotLocalError:
+                    continue
+                except (ConnectionError, LuaError, ValueError):
+                    log.debug("Hotseat diplomacy probe failed", exc_info=True)
+                try:
+                    deals = await gs.get_pending_deals()
+                    if deals:
+                        return (
+                            "Turn paused for trade. Use respond_to_trade, then "
+                            "call end_turn again.\n" + nr.narrate_pending_deals(deals)
+                        ), True
+                except SeatNotLocalError:
+                    continue
+                except (ConnectionError, LuaError, ValueError):
+                    log.debug("Hotseat deal probe failed", exc_info=True)
         waited = int(time.monotonic() - start)
         if not ended:
             return None, False

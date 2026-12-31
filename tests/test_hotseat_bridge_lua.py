@@ -19,7 +19,7 @@ pytest.importorskip("lupa.lua51")
 
 from hotseat_bridge_fakes import MOD_SOURCE, LuaGame  # noqa: E402
 
-from civ_mcp.mod_bridge import render_command  # noqa: E402
+from civ_mcp.mod_bridge import render_command, render_named_request  # noqa: E402
 
 
 @pytest.fixture
@@ -31,9 +31,17 @@ def command_file(tmp_path):
 
 def send(game: LuaGame, request_id: str, code: str | None = None, **kw) -> list[str]:
     """Write a command, tick once, return that request's frames."""
-    game.command_file.write_text(
-        render_command(request_id, code=code, **kw), encoding="utf-8"
-    )
+    if "|allow-list|" in game.frames()[0]:
+        game.command_file.with_suffix(".txt").write_text(
+            render_named_request(
+                request_id, kw["name"], kw.get("args", ()), kw.get("seat")
+            ),
+            encoding="utf-8",
+        )
+    else:
+        game.command_file.write_text(
+            render_command(request_id, code=code, **kw), encoding="utf-8"
+        )
     game.tick()
     return game.frames(request_id)
 
@@ -320,24 +328,28 @@ def test_named_commands_work_in_both_modes(command_file):
         )
 
 
-def test_allow_list_mode_refuses_raw_lua(command_file):
+def test_named_mode_never_includes_or_evaluates_requests(command_file):
+    command_file.write_text("RAN = true; C6HB_COMMAND = nil")
+    data = command_file.with_suffix(".txt")
+    data.write_text("RAN = true")
     game = _start_with(command_file, allow_raw_lua=False)
-    assert game.frames()[0] == "C6HB|0|S|on|1|allow-list|3|local hotseat session"
-    frames = send(game, "a1", "RAN = true print('x')")
+    for bad in ("RAN = true", "C6HB|bad|3|ping|;RAN=true", "C6HB|bad|--|begin_turn|"):
+        data.write_text(bad)
+        game.tick()
+    assert not game.frames("bad")
+    assert game.includes("c6hb_command") == 0
     assert game.lua.globals().RAN is None
-    assert frames[1].startswith("C6HB|a1|E|1|raw Lua is disabled")
-    assert frames[2] == "C6HB|a1|X|1|error|3|41"
+    data.write_text("C6HB|a|5|begin_turn|")
+    game.tick()
+    assert "seat: command is for seat 5" in game.frames("a")[1]
+    data.write_text("C6HB|b|3|loadstring|")
+    game.tick()
+    assert "unknown command" in game.frames("b")[1]
 
 
-def test_allow_list_rejects_unknown_names_and_bad_arguments(command_file):
-    game = _start_with(command_file, allow_raw_lua=False)
-    assert send(game, "c1", name="loadstring", args=("RAN = true",))[1] == (
-        "C6HB|c1|E|1|call: unknown command 'loadstring'"
-    )
-    assert send(game, "c2", name="echo", args=(5,))[1].startswith(
-        "C6HB|c2|E|1|call echo: echo takes one string"
-    )
-    assert game.lua.globals().RAN is None
+def test_named_mode_without_data_reader_is_off(command_file):
+    game = _start_with(command_file, "io = nil", allow_raw_lua=False)
+    _assert_off(game, "data file reader")
 
 
 # ---------------------------------------------------------------------------

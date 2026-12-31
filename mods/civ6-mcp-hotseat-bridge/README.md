@@ -92,6 +92,7 @@ turn number only goes up after every human seat has played:
 | Another seat is at the keyboard | `Waiting: it is seat T's turn at the keyboard, not seat S's. Nothing was sent to the game. ...` |
 | Own Start Turn screen still up | `Cannot end turn: seat S's Start Turn screen is still up ... Call begin_hotseat_turn first.` (or, with a password, that a person must type it) |
 | The request did not take (turn still active after 8 s) | The usual blocker report, or `End turn requested (turn is still N) but seat S's turn is still active and no blocker was found...`. Never the single-player `HANG:` result, which would trigger kill-and-reload recovery. |
+| AI proposal during the wait | The server reports the pending offer. Answer it and call `end_turn` again. The original request stays in flight. |
 | Turn ended but no hand-off within 10 minutes | `End turn was accepted for seat S (turn N), but the game has not handed off to another seat after 600s...` |
 | The game ended while the AI players moved | The usual `GAME OVER` text |
 
@@ -119,22 +120,23 @@ and a switch at the top of the file, `ALLOW_RAW_LUA`.
   that any program on the PC writes into the mod's folder. That is
   acceptable for a mod installed by hand by the person running the server;
   it is **not** something to publish on the Steam Workshop.
-- **`ALLOW_RAW_LUA = false`: allow-list mode.** Kind `lua` is refused with an
-  error reply. Only kind `call` works: a name looked up in the `COMMANDS`
-  table plus a list of plain arguments (strings, numbers, booleans). Nothing
-  from the command file is compiled. Each command checks its own arguments.
-  The table has `ping`, `status`, `begin_turn` and `echo` today. A
-  publishable mod needs one entry per thing the server may do (read units,
-  move a unit, set production, end turn and so on), and the server's Lua
-  builders moved into the mod to match. `ModBridgeConnection.call(name,
-  *args)` is the Python side of it.
+- **`ALLOW_RAW_LUA = false` (experimental)** reads only data from
+  `UI/c6hb_command.txt`. Set `DATA_PATH` in the core to that file's absolute
+  path. This requires a host with `io.open`. The bridge stays off if the
+  reader is unavailable. Only the Lua test host has been verified to
+  provide it. The mod never includes the writable request file in this mode.
+  Each record is `C6HB|id|seat|name|payload`. Seat is a number or `-`.
+  Commands are `ping`, `status`, `begin_turn` and `echo`. Only echo accepts
+  a payload (up to 200 bytes, hex encoded). Both modes use a named ping
+  handshake. Raw mode requires a trusted local folder, since include runs
+  before seat validation. Neither configuration is ready for publication.
 
 Named commands work in both modes. The start line in `Lua.log` says which
 mode the running mod is in (`raw-lua` or `allow-list`).
 
 ## Protocol
 
-Request: `UI/c6hb_command.lua`, replaced in one step by the server (write a
+Raw mode uses `UI/c6hb_command.lua`, replaced in one step by the server (write a
 temporary file, then rename over), so the mod never reads half a file.
 
 ```lua

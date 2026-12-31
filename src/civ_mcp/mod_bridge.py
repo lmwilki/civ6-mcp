@@ -15,7 +15,8 @@ the ``civ6-mcp-hotseat-bridge`` UI mod instead (``mods/`` in this repo):
 Lua builders and parsers work unchanged. Select it with
 ``CIV_MCP_TRANSPORT=modbridge``.
 
-Request file (``UI/c6hb_command.lua``), replaced atomically::
+In allow-list mode the mod reads only the data format in render_named_request.
+The default raw mode uses the following request file (``UI/c6hb_command.lua``), replaced atomically::
 
     C6HB_COMMAND = { id = "<id>", kind = "lua", code = "<Lua source>" }
     C6HB_COMMAND = { id = "<id>", kind = "call", name = "ping", args = { ... } }
@@ -227,6 +228,22 @@ def _lua_value(value: object) -> str:
     )
 
 
+def render_named_request(
+    request_id: str, name: str, args: tuple[object, ...], seat: int | None
+) -> str:
+    """Data only. The named API currently takes no arguments except echo's string."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request_id) or request_id == "0":
+        raise ValueError("invalid request id")
+    if not re.fullmatch(r"[a-z_]{1,32}", name):
+        raise ValueError("invalid command name")
+    if args and (name != "echo" or len(args) != 1 or not isinstance(args[0], str)):
+        raise ValueError("only echo accepts one string argument")
+    payload = args[0].encode("utf-8").hex() if args else ""
+    if len(payload) > 400:
+        raise ValueError("echo argument too long")
+    return f"C6HB|{request_id}|{seat if seat is not None else '-'}|{name}|{payload}"
+
+
 def render_command(
     request_id: str,
     *,
@@ -425,6 +442,11 @@ class ModBridgeConnection:
 
     async def connect(self) -> None:
         """Check the mod is installed and answering in a hotseat game."""
+        async with self._lock:
+            if not self._connected:
+                await self._connect_locked()
+
+    async def _connect_locked(self) -> None:
         self._forget_game()
         if not self.command_path.parent.is_dir():
             raise ConnectionError(
@@ -447,20 +469,14 @@ class ModBridgeConnection:
                 "The hotseat bridge mod is loaded but switched itself off: "
                 f"{self.status.reason}. It only runs in a local hotseat game."
             )
-        async with self._lock:
-            try:
-                # Not pinned: the handshake only proves the bridge is alive,
-                # which it is whoever's turn it happens to be.
-                lines = await self._round_trip(
-                    code='print("C6HB_PONG")',
-                    timeout=self.connect_timeout,
-                    pinned=False,
-                )
-            except LuaError as e:
-                raise ConnectionError(
-                    f"Hotseat bridge answered with an error: {e}"
-                ) from e
-        if lines != ["C6HB_PONG"]:
+        try:
+            # The handshake must work for either seat and in either mode.
+            lines = await self._round_trip(
+                name="ping", timeout=self.connect_timeout, pinned=False
+            )
+        except LuaError as e:
+            raise ConnectionError(f"Hotseat bridge answered with an error: {e}") from e
+        if lines != ["pong"]:
             raise ConnectionError(f"Hotseat bridge gave an unexpected answer: {lines}")
         self._connected = True
         mode = self.status.mode if self.status else "unknown mode"
@@ -471,7 +487,8 @@ class ModBridgeConnection:
         log.info("Hotseat bridge connected, local seat %s", self.local_seat)
 
     async def disconnect(self) -> None:
-        self._forget_game()
+        async with self._lock:
+            self._forget_game()
 
     async def ensure_connected(self) -> None:
         if not self._connected:
@@ -573,21 +590,24 @@ class ModBridgeConnection:
     async def _replace_command_file(self, text: str) -> None:
         """Put ``text`` in the command file in one step, so the mod never
         includes half of it."""
-        tmp = self.command_path.with_suffix(".tmp")
+        path = self.command_path
+        if self.status and self.status.mode == "allow-list":
+            path = path.with_suffix(".txt")
+        tmp = path.with_suffix(".tmp")
         data = text.encode("utf-8")
         last: OSError | None = None
         for _ in range(self.write_attempts):
             try:
                 with open(tmp, "wb") as f:
                     f.write(data)
-                os.replace(tmp, self.command_path)
+                os.replace(tmp, path)
                 return
             except PermissionError as e:  # Windows: the game has it open right now
                 last = e
                 await asyncio.sleep(self.write_retry_delay)
             except OSError as e:
-                raise ConnectionError(f"Cannot write {self.command_path}: {e}") from e
-        raise ConnectionError(f"Cannot write {self.command_path}: {last}")
+                raise ConnectionError(f"Cannot write {path}: {e}") from e
+        raise ConnectionError(f"Cannot write {path}: {last}")
 
     def _note_unsolicited(self, kind: str, rest: str) -> None:
         """Take in a start (S) or turn (T) line. Raises if the bridge went off."""
@@ -622,25 +642,29 @@ class ModBridgeConnection:
     ) -> list[str]:
         """Send one command and return its printed lines. Hold the lock."""
         request_id = self._next_id()
-        text = render_command(
-            request_id,
-            code=code,
-            name=name,
-            args=args,
-            seat=self.required_seat if pinned else None,
-        )
         timeout = max(timeout, self.min_timeout)
         # Whatever was logged before this command is not its reply.
         for line in self._tail.read_lines():
             m = _FRAME_RE.match(line)
             if m and m.group("id") == "0":
                 self._note_unsolicited(m.group("kind"), m.group("rest"))
+        seat = self.required_seat if pinned else None
+        if self.status and self.status.mode == "allow-list":
+            if code is not None or name is None:
+                raise LuaError("Raw Lua is disabled by the hotseat bridge")
+            text = render_named_request(request_id, name, args, seat)
+            idle = ""
+        else:
+            text = render_command(
+                request_id, code=code, name=name, args=args, seat=seat
+            )
+            idle = IDLE_COMMAND
         await self._replace_command_file(text)
         try:
             return await self._collect(request_id, timeout)
         finally:
             try:
-                await self._replace_command_file(IDLE_COMMAND)
+                await self._replace_command_file(idle)
             except ConnectionError as e:
                 log.warning("Could not clear the bridge command file: %s", e)
 

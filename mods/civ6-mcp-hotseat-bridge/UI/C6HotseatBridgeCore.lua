@@ -43,6 +43,9 @@ C6HB_PROTOCOL = 1
 --        from the command file is ever compiled.
 -- ---------------------------------------------------------------------------
 local ALLOW_RAW_LUA = true
+-- For a host offering read-only file access, configure the absolute path
+-- to UI/c6hb_command.txt here. Never include the writable file in this mode.
+local DATA_PATH = nil
 
 local POLL_SECONDS = 0.2 -- how often the command file is re-read
 local MAX_TEXT = 1200 -- most text bytes in one printed line (Lua.log cuts lines near 2000)
@@ -452,7 +455,31 @@ end
 
 -- Re-reads the command file. Returns the command table, or nil when the file
 -- holds no command or one that is not well formed.
+local function readNamedRequest()
+	local file = io.open(DATA_PATH, "rb")
+	if not file then return nil end
+	local text = file:read(512)
+	file:close()
+	if not text or #text >= 512 then return nil end
+	local id, seat, name, hex = text:match("^C6HB|([%w_%-]+)|([%d%-]+)|([a-z_]+)|(%x*)$")
+	if not id or #id > 64 or id == "0" or #name > 32 then return nil end
+	if seat ~= "-" and not seat:match("^%d%d?$") then return nil end
+	local args = {}
+	if name == "echo" then
+		if #hex > 400 or #hex % 2 ~= 0 then return nil end
+		args[1] = hex:gsub("%x%x", function(pair) return string.char(tonumber(pair, 16)) end)
+	elseif hex ~= "" then
+		return nil
+	end
+	return { id = id, seat = tonumber(seat), kind = "call", name = name, args = args }
+end
+
 local function readCommand()
+	if not ALLOW_RAW_LUA then
+		local ok, cmd = pcall(readNamedRequest)
+		if ok then return cmd end
+		return nil
+	end
 	C6HB_COMMAND = nil
 	local ok = pcall(include, COMMAND_FILE)
 	local cmd = C6HB_COMMAND
@@ -532,6 +559,10 @@ function C6HB_Start()
 	local allowed, reason = sessionCheck()
 	if not allowed then
 		rawPrint(TAG .. "|0|S|off|" .. C6HB_PROTOCOL .. "|" .. mode .. "|" .. localSeat() .. "|" .. reason)
+		return false
+	end
+	if not ALLOW_RAW_LUA and (not DATA_PATH or not io or type(io.open) ~= "function") then
+		rawPrint(TAG .. "|0|S|off|" .. C6HB_PROTOCOL .. "|" .. mode .. "|" .. localSeat() .. "|named mode needs DATA_PATH and a data file reader")
 		return false
 	end
 	-- A command left in the file from before this game was loaded is old news.
