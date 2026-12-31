@@ -349,6 +349,10 @@ def narrate_cities(
                 else ""
             )
             loyalty_str = f" | !! Loyalty: {c.loyalty:.0f}/{c.loyalty_max:.0f} ({c.loyalty_per_turn:+.1f}/turn{flip_info})"
+        amenities = str(c.amenities)
+        if c.amenities_needed is not None:
+            net = c.amenities - c.amenities_needed
+            amenities += f"/{c.amenities_needed} (net {net:+d})"
         # Growth display: show surplus and progress, not just turns
         if c.turns_to_grow <= 0 or c.food_surplus <= 0:
             growth_str = f"STAGNANT ({c.food_surplus:+.1f} food/t)"
@@ -360,7 +364,7 @@ def narrate_cities(
             f"  {c.name} (pop {c.population}) at ({c.x},{c.y}) — "
             f"Food {c.food:.0f} Prod {c.production:.0f} Gold {c.gold:.0f} "
             f"Sci {c.science:.0f} Cul {c.culture:.0f} | "
-            f"Housing {c.housing:.0f} Amenities {c.amenities} | "
+            f"Housing {c.housing:.0f} Amenities {amenities} | "
             f"Growth: {growth_str} | {prod_str}{defense}{loyalty_str} "
             f"[id:{c.city_id}]"
         )
