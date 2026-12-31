@@ -18,7 +18,8 @@ are the ones the base game performs (Base/Assets/UI):
 
 Nothing here opens the popup, moves the camera or plays a sound.
 
-NOT yet verified against a live game: run ``scripts/map_pin_probe.py``.
+Verified in a live single-player game with ``scripts/map_pin_probe.py``.
+In a separate save and reload check, all 35 wonder pins remained visible.
 
 Wire format (one line each, pipe-delimited, free text last and cleaned of
 ``|`` and control characters so it cannot break a line):
