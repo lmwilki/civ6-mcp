@@ -95,7 +95,8 @@
  ],
  "threat_scan": [
   "THREAT|1|Egypt|UNIT_WARRIOR|7,7|100/100|CS:20|RS:0|dist:4|cs:0|uid:131080",
-  "THREAT|3|Greece|UNIT_WARRIOR|10,3|100/100|CS:20|RS:0|dist:3|cs:0|uid:262150"
+  "THREAT|3|Greece|UNIT_WARRIOR|10,3|100/100|CS:20|RS:0|dist:3|cs:0|uid:262150",
+  "THREATS_END"
  ],
  "victory_proximity": [
   "SCI_THREAT|Egypt|2|4",
@@ -105,7 +106,8 @@
   "VENABLED|VICTORY_CULTURE",
   "VENABLED|VICTORY_RELIGIOUS",
   "VENABLED|VICTORY_DIPLOMATIC",
-  "VENABLED|VICTORY_CONQUEST"
+  "VENABLED|VICTORY_CONQUEST",
+  "VICTORY_END"
  ],
  "victory_progress": [
   "PLAYER|0|Rome|100|2|4|6|4|150|8|5|1|12|false|1|25.5|18.5|30.0",
