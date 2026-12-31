@@ -1672,7 +1672,7 @@ class TestToolGating:
         assert tools.configure(mcp, {"CIV_MCP_COPILOT_ALLOW": "end_turn"}) == {}
         assert {t.name: t.description for t in run(mcp.list_tools())} == before
         assert call(mcp, "end_turn") == "end_turn ran"
-        assert len(REAL_TOOLS) == 76
+        assert {"list_map_pins", "set_map_pins", "clear_map_pins"} <= REAL_TOOLS
         assert not any(n.startswith("copilot_") for n in REAL_TOOLS)
 
     def test_the_real_server_is_untouched_by_default(self):

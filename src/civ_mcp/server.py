@@ -36,6 +36,7 @@ from civ_mcp.logger import GameLogger
 from civ_mcp.map_capture import MapCapture
 from civ_mcp import hotseat
 from civ_mcp.mod_bridge import SeatNotLocalError, create_connection
+from civ_mcp.pins import parse_pin_requests
 from civ_mcp.replay_capture import ReplayCapture
 from civ_mcp.spatial import SpatialTracker
 from civ_mcp.spectator import CameraController, PopupWatcher
@@ -2645,6 +2646,109 @@ async def get_wonder_advisor(ctx: Context, city_id: int, wonder_name: str) -> st
         ctx,
         "get_wonder_advisor",
         {"city_id": city_id, "wonder_name": wonder_name},
+        _run,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Map pins
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_map_pins(ctx: Context) -> str:
+    """List the map pins on the player's map.
+
+    Shows each pin's id, tile, name and icon, and whether this server placed
+    it ("mine") or the player did. Pins placed by set_map_pins have names that
+    start with "~". Does not move the camera or open any screen.
+    """
+    gs = _get_game(ctx)
+
+    async def _run():
+        return nr.narrate_map_pins(await gs.list_map_pins())
+
+    return await _logged(ctx, "list_map_pins", {}, _run)
+
+
+@mcp.tool()
+async def set_map_pins(
+    ctx: Context, pins: list[dict[str, Any]] | str, prune_key_prefix: str = ""
+) -> str:
+    """Place or update map pins (the game's own map tacks) on the player's map.
+
+    Use it to mark planned city sites and district placements where the human
+    player can see them. Pins are notes only — they do not change the game.
+
+    Args:
+        pins: List of pins (or the same list as a JSON string), each
+            {"x": 12, "y": 8, "label": "Campus +4", "icon": "ICON_DISTRICT_CAMPUS", "key": "site-1/campus"}
+            x, y  = tile (one pin per tile)
+            label = text shown under the pin, at most 18 characters; shown
+                    in game as "~ label" (the "~" marks pins placed here)
+            icon  = optional, default circle. Stock: strength, ranged,
+                    bombard, district, charges, defense, movement, no, plus,
+                    circle, triangle, sun, square, diamond. Also goody_hut,
+                    barbarian_camp, city, wonder, or a game type:
+                    ICON_DISTRICT_CAMPUS, ICON_BUILDING_PYRAMIDS,
+                    ICON_IMPROVEMENT_MINE, ICON_UNIT_SETTLER
+            key   = optional stable name for the pin, e.g. "site-1" or
+                    "site-1/campus". Setting a key again on another tile
+                    moves that pin instead of adding a second one.
+        prune_key_prefix: Optional. Also remove this server's pins whose key
+            starts with this prefix and is not in this call — pass the plan's
+            prefix (e.g. "site-") when re-sending a whole plan.
+
+    A tile that already holds the player's own pin is skipped and reported;
+    their pins are never overwritten. Up to 60 pins per call. Does not move
+    the camera or open any screen.
+    """
+    gs = _get_game(ctx)
+
+    async def _run():
+        requests = parse_pin_requests(pins)
+        return nr.narrate_set_map_pins(
+            await gs.set_map_pins(requests, prune_key_prefix)
+        )
+
+    return await _logged(
+        ctx,
+        "set_map_pins",
+        {"pins": pins, "prune_key_prefix": prune_key_prefix},
+        _run,
+    )
+
+
+@mcp.tool()
+async def clear_map_pins(
+    ctx: Context,
+    scope: str = "mine",
+    ids: list[int] | None = None,
+    key_prefix: str = "",
+) -> str:
+    """Remove map pins.
+
+    Args:
+        scope: "mine" (default) removes only pins this server placed. "all"
+            also removes the player's own pins — use it only when asked to.
+        ids: Optional pin ids (from list_map_pins) to limit the removal to.
+            With scope="mine", ids of the player's pins are refused.
+        key_prefix: Optional. Limit to this server's pins whose key starts
+            with this prefix (e.g. "site-2").
+
+    Does not move the camera or open any screen.
+    """
+    gs = _get_game(ctx)
+
+    async def _run():
+        return nr.narrate_clear_map_pins(
+            await gs.clear_map_pins(scope, ids, key_prefix)
+        )
+
+    return await _logged(
+        ctx,
+        "clear_map_pins",
+        {"scope": scope, "ids": ids, "key_prefix": key_prefix},
         _run,
     )
 
